@@ -1,6 +1,7 @@
 package io.github.bartkrauler.regenschirm
 
 import io.github.bartkrauler.regenschirm.ui.frameLabel
+import io.github.bartkrauler.regenschirm.ui.frameLabelWidthCandidates
 import io.github.bartkrauler.regenschirm.ui.nowFrameIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -25,5 +26,32 @@ class RadarCardTest {
         assertTrue(frameLabel("2026-01-01T14:09:00Z", { it }, { it }, now).contains("+5"))
         assertTrue(frameLabel("2026-01-01T13:59:00Z", { it }, { it }, now).contains("-5"))
         assertEquals("", frameLabel(null, { it }, { it }, now))
+    }
+
+    @Test
+    fun frameLabelWidthCandidatesCoverActualFramesAndBounds() {
+        val now = Instant.parse("2026-01-01T11:00:00Z")
+        assertTrue(frameLabelWidthCandidates(emptyList(), { it }, { it }, now).isEmpty())
+
+        val frames = listOf(
+            "2026-01-01T09:00:00Z",
+            "2026-01-01T11:00:00Z",
+            "2026-01-01T13:00:00Z",
+        )
+        val clock: (String) -> String = { ts ->
+            when (ts) {
+                frames[0] -> "9:00 AM"
+                frames[1] -> "11:00 AM"
+                else -> "1:00 PM"
+            }
+        }
+        val candidates = frameLabelWidthCandidates(frames, clock, { it }, now)
+        // The real labels of every frame are covered.
+        assertTrue(candidates.contains("9:00 AM · -120 min"))
+        assertTrue(candidates.contains("11:00 AM · now"))
+        assertTrue(candidates.contains("1:00 PM · +120 min"))
+        // The widest clock (2-digit hour) bounds every reachable offset.
+        assertTrue(candidates.contains("11:00 AM · +120 min"))
+        assertTrue(candidates.contains("11:00 AM · -120 min"))
     }
 }

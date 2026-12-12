@@ -36,6 +36,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
@@ -57,10 +58,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path as ComposePath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -340,7 +345,42 @@ fun RadarCard(
                             }
                         },
                         label = {
-                            Text(frameLabel(radarFrames.getOrNull(frameIndex), viewModel::formatClock, tr))
+                            // Read the style inside the chip slot: Material3 applies
+                            // labelLarge only around the label content.
+                            val labelStyle = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                            val textMeasurer = rememberTextMeasurer()
+                            val density = LocalDensity.current
+                            // Fixed width for every frame: a shrinking "now" label would
+                            // resize the weight(1f) slider mid-drag and make the thumb
+                            // jump back and forth around the middle.
+                            val labelWidth = remember(
+                                radarFrames, dataVersion, labelStyle, density, textMeasurer,
+                            ) {
+                                val maxPx = frameLabelWidthCandidates(
+                                    radarFrames, viewModel::formatClock, tr,
+                                ).maxOfOrNull { candidate ->
+                                    textMeasurer.measure(
+                                        text = candidate,
+                                        style = labelStyle,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    ).size.width
+                                } ?: 0
+                                if (maxPx > 0) with(density) { maxPx.toDp() } + 1.dp else 0.dp
+                            }
+                            Text(
+                                text = frameLabel(
+                                    radarFrames.getOrNull(frameIndex),
+                                    viewModel::formatClock,
+                                    tr,
+                                ),
+                                style = labelStyle,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.width(labelWidth),
+                            )
                         },
                     )
                 } else {
@@ -556,6 +596,29 @@ internal fun frameLabel(
         diffMin > 0 -> "$time · +$diffMin ${tr("min")}"
         else -> "$time · -${-diffMin} ${tr("min")}"
     }
+}
+
+/**
+ * Every label the time chip can show for this frame set plus the widest
+ * "now"/"±120 min" bounds, used to reserve one fixed chip width so the
+ * adjacent slider cannot resize while the user scrubs.
+ */
+internal fun frameLabelWidthCandidates(
+    timestamps: List<String>,
+    clock: (String) -> String,
+    tr: (String) -> String,
+    now: Instant = Instant.now(),
+): List<String> {
+    if (timestamps.isEmpty()) return emptyList()
+    val formatted = timestamps.map { ts -> ts to clock(ts) }
+    val labels = formatted.map { (ts, time) -> frameLabel(ts, { time }, tr, now) }
+    val widestTime = formatted.maxByOrNull { it.second.length }?.second ?: return labels
+    if (widestTime.isEmpty()) return labels
+    return (labels + listOf(
+        "$widestTime · ${tr("now")}",
+        "$widestTime · +120 ${tr("min")}",
+        "$widestTime · -120 ${tr("min")}",
+    )).distinct()
 }
 
 @Composable
