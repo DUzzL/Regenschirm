@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import io.github.bartkrauler.regenschirm.BuildConfig
 import uniffi.regenschirm_ffi.FfiSource
 
 @Composable
@@ -33,7 +34,7 @@ fun AboutDialog(
                     .verticalScroll(rememberScrollState())
                     .padding(vertical = 4.dp),
             ) {
-                Text("Regenschirm 1.4.0")
+                Text("Regenschirm ${BuildConfig.VERSION_NAME}")
                 Text(
                     text = tr("Weather forecast and rain radar for Germany, using DWD data via Bright Sky."),
                     style = MaterialTheme.typography.bodyMedium,

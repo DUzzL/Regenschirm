@@ -60,6 +60,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import io.github.bartkrauler.regenschirm.BuildConfig
 import uniffi.regenschirm_ffi.FfiMetricKind
 import uniffi.regenschirm_ffi.formatPlaceName
 import io.github.bartkrauler.regenschirm.core.metricIconRes
@@ -385,7 +386,7 @@ private fun GeneralTab(
     ) {
         Text(text = tr("About Regenschirm"), style = MaterialTheme.typography.bodyLarge)
         Text(
-            text = "1.4.0",
+            text = BuildConfig.VERSION_NAME,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
