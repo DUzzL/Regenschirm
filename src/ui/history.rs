@@ -1,5 +1,5 @@
 //! "Past weather" dialog: five years of one calendar day, or a single past
-//! year, from DWD station observations via Bright Sky.
+//! year, from the active provider's station observations or archive.
 
 use super::section::Section;
 use crate::history::{self, HistoryEntry, Summary, YearChoice};
@@ -135,12 +135,28 @@ impl HistoryUi {
         let single_year = matches!(self.choice(), YearChoice::Year(_));
         self.section.content.append(&year_card(entries, &self.units, single_year));
 
-        let source = gtk::Label::new(Some(&tr("DWD via Bright Sky")));
+        let source = gtk::Label::new(Some(&source_name(self.lat, self.lon)));
         source.add_css_class("caption");
         source.add_css_class("dim-label");
         source.set_xalign(0.0);
         self.section.content.append(&source);
         self.section.show();
+    }
+}
+
+/// Data source of the history view; NWS history is served by the Open-Meteo
+/// archive, SMHI and MET Norway do not expose history here.
+fn source_name(lat: f64, lon: f64) -> String {
+    use regenschirm_core::provider::ProviderId;
+    match regenschirm_core::provider::resolve(lat, lon) {
+        ProviderId::Dwd => tr("DWD via Bright Sky"),
+        ProviderId::Nws | ProviderId::OpenMeteo | ProviderId::Smhi | ProviderId::MetNo => {
+            "Open-Meteo".to_string()
+        }
+        ProviderId::GeoSphere => "GeoSphere Austria".to_string(),
+        ProviderId::Eccc => "Environment and Climate Change Canada".to_string(),
+        ProviderId::Dmi => "DMI".to_string(),
+        ProviderId::Fmi => "FMI".to_string(),
     }
 }
 

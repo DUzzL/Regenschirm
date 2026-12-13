@@ -33,6 +33,7 @@ pub struct MetricDetail {
     pub uv_peak_time: Option<String>,
     pub biowetter: Option<BiowetterReport>,
     pub fire_danger: Option<FireDangerReport>,
+    pub provider: Option<regenschirm_core::provider::ProviderId>,
     pub settings: Option<Settings>,
 }
 
@@ -608,24 +609,11 @@ fn pollen_level_text(level: Option<crate::pollen::PollenLevel>) -> String {
 }
 
 fn source_text(detail: &MetricDetail) -> String {
-    match detail.kind {
-        MetricKind::Pressure => {
-            tr("DWD via Bright Sky; regional analysis: DWD ICON via Open-Meteo")
-        }
-        MetricKind::UvIndex => {
-            if detail.dwd_uv.is_some() {
-                tr("Deutscher Wetterdienst (DWD); hourly curve: Open-Meteo (CAMS)")
-            } else {
-                "Open-Meteo (CAMS)".to_string()
-            }
-        }
-        MetricKind::AirQuality => "Open-Meteo (CAMS)".to_string(),
-        MetricKind::Sun | MetricKind::Moon => "sunrise-sunset.org".to_string(),
-        MetricKind::Pollen | MetricKind::Biowetter | MetricKind::FireDanger => {
-            tr("Deutscher Wetterdienst (DWD)")
-        }
-        _ => tr("DWD via Bright Sky"),
-    }
+    regenschirm_core::viewmodel::source_text_for(
+        detail.kind,
+        detail.dwd_uv.is_some(),
+        detail.provider,
+    )
 }
 
 fn assessment(detail: &MetricDetail, units: Units) -> String {
@@ -1334,6 +1322,7 @@ mod tests {
             uv_peak_time: None,
             biowetter: None,
             fire_danger: None,
+            provider: None,
             settings: None,
         };
         let text = assessment(&detail, units());

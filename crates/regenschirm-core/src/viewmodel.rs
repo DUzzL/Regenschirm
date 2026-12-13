@@ -249,17 +249,6 @@ impl MetricKind {
     }
 }
 
-/// All mandatory attributions shown in About dialogs and map footers.
-pub const SOURCE_ATTRIBUTION: &[(&str, &str)] = &[
-    ("Deutscher Wetterdienst (DWD) via Bright Sky", "https://brightsky.dev"),
-    ("Open-Meteo (CAMS)", "https://open-meteo.com"),
-    ("sunrise-sunset.org", "https://sunrise-sunset.org"),
-    ("OpenStreetMap contributors (Nominatim)", "https://www.openstreetmap.org/copyright"),
-    ("OpenFreeMap", "https://openfreemap.org"),
-    ("© OpenMapTiles", "https://openmaptiles.org"),
-    ("Data from OpenStreetMap", "https://www.openstreetmap.org/copyright"),
-    ("BBK / NINA (warnung.bund.de)", "https://warnung.bund.de"),
-];
 
 /// Where the dashboard briefing pill leads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -410,13 +399,34 @@ pub struct MetricInputs<'a> {
     pub uv_peak_time: Option<&'a str>,
     pub biowetter: Option<&'a BiowetterReport>,
     pub fire_danger: Option<&'a FireDangerReport>,
+    /// Active weather provider (None = legacy DWD behaviour).
+    pub provider: Option<crate::provider::ProviderId>,
 }
 
-pub fn source_text(kind: MetricKind, has_dwd_uv: bool) -> String {
+pub fn source_text_for(kind: MetricKind, has_official_uv: bool, provider: Option<crate::provider::ProviderId>) -> String {
+    use crate::provider::ProviderId;
+    if let Some(id) = provider.filter(|id| *id != ProviderId::Dwd) {
+        return match kind {
+            MetricKind::Pressure if id == ProviderId::OpenMeteo => {
+                tr("Open-Meteo; regional analysis: Open-Meteo")
+            }
+            MetricKind::Pressure => tr_fmt(
+                "{provider}; regional analysis: Open-Meteo",
+                &[("provider", id.display_name())],
+            ),
+            MetricKind::UvIndex if has_official_uv => tr_fmt(
+                "{provider}; hourly curve: Open-Meteo (CAMS)",
+                &[("provider", id.display_name())],
+            ),
+            MetricKind::UvIndex | MetricKind::AirQuality => "Open-Meteo (CAMS)".to_string(),
+            MetricKind::Sun | MetricKind::Moon => "sunrise-sunset.org".to_string(),
+            _ => id.display_name().to_string(),
+        };
+    }
     match kind {
         MetricKind::Pressure => tr("DWD via Bright Sky; regional analysis: DWD ICON via Open-Meteo"),
         MetricKind::UvIndex => {
-            if has_dwd_uv {
+            if has_official_uv {
                 tr("Deutscher Wetterdienst (DWD); hourly curve: Open-Meteo (CAMS)")
             } else {
                 "Open-Meteo (CAMS)".to_string()
@@ -526,7 +536,7 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
         value: input.value.clone(),
         description: description(kind),
         good_to_know: good_to_know(kind),
-        source: source_text(kind, input.dwd_uv.is_some()),
+        source: source_text_for(kind, input.dwd_uv.is_some(), input.provider),
         scale_bands: scale_bands(kind, units),
         ..Default::default()
     };
@@ -1285,6 +1295,7 @@ mod tests {
             uv_peak_time: Some("13:00"),
             biowetter: None,
             fire_danger: None,
+            provider: None,
         };
         let today = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
         let u = test_units();
@@ -1345,5 +1356,30 @@ mod tests {
         assert!((0.45..0.55).contains(&mid), "{mid}");
         assert!(visibility_clarity(1_000.0) < mid);
         assert!(visibility_clarity(10_000.0) > mid);
+    }
+
+    #[test]
+    fn source_text_credits_national_providers() {
+        use crate::provider::ProviderId;
+        let pressure = source_text_for(MetricKind::Pressure, false, Some(ProviderId::GeoSphere));
+        assert!(pressure.contains("GeoSphere Austria"), "{pressure}");
+        assert!(pressure.contains("Open-Meteo"), "{pressure}");
+        assert_eq!(
+            source_text_for(MetricKind::Pressure, false, Some(ProviderId::OpenMeteo)),
+            tr("Open-Meteo; regional analysis: Open-Meteo")
+        );
+        let uv = source_text_for(MetricKind::UvIndex, true, Some(ProviderId::Eccc));
+        assert!(uv.contains("Environment and Climate Change Canada"), "{uv}");
+        assert!(uv.contains("Open-Meteo"), "{uv}");
+        assert_eq!(
+            source_text_for(MetricKind::UvIndex, false, Some(ProviderId::Eccc)),
+            "Open-Meteo (CAMS)"
+        );
+        assert_eq!(
+            source_text_for(MetricKind::Wind, false, Some(ProviderId::Smhi)),
+            "SMHI"
+        );
+        assert!(source_text_for(MetricKind::Pressure, false, Some(ProviderId::Dwd))
+            .contains("DWD via Bright Sky"));
     }
 }

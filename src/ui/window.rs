@@ -40,6 +40,8 @@ struct State {
     have_location: bool,
     /// The place came from the device, not from a city the user picked.
     automatic: bool,
+    /// The automatic fix came from the IP fallback, not the system location.
+    ip_location: bool,
     /// Last automatic location resolution, for the periodic re-check.
     t_location: Option<SystemTime>,
     units: Units,
@@ -176,6 +178,7 @@ struct Ctx {
     civil_banner: gtk::Box,
     civil_banner_label: gtk::Label,
     map: MapSection,
+    footer: gtk::Label,
     win: glib::WeakRef<adw::ApplicationWindow>,
     city_label: gtk::Label,
     rain_btn: gtk::Button,
@@ -297,24 +300,10 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     tiles_head.append(&customize_btn);
     content.append(&tiles_head);
     content.append(&current.tiles);
-    // One consolidated source list at the very bottom. The sun-times link used
-    // to sit under the dashboard and duplicated sunrise-sunset.org.
-    let source = |label: &str, url: &str| format!("<a href=\"{url}\">{label}</a>");
-    let links = [
-        source(&tr("DWD via Bright Sky"), "https://brightsky.dev"),
-        source("DWD Open Data", "https://opendata.dwd.de"),
-        source("DWD GeoServer", "https://maps.dwd.de"),
-        source("Open-Meteo (CAMS)", "https://open-meteo.com"),
-        source("DWD Pollenflug", "https://www.dwd.de/DE/leistungen/pollenflug/pollenflug.html"),
-        source("BBK / NINA (warnung.bund.de)", "https://warnung.bund.de"),
-        source("sunrise-sunset.org", "https://sunrise-sunset.org"),
-        source("OpenFreeMap", "https://openfreemap.org"),
-        source("OpenStreetMap", "https://www.openstreetmap.org/copyright"),
-        source("Nominatim", "https://nominatim.org"),
-        source("ipwho.is", "https://ipwho.is"),
-    ].join(" · ");
+    // One consolidated source list at the very bottom, rebuilt from the
+    // resolved provider and the data actually loaded for this place.
     let footer = gtk::Label::new(None);
-    footer.set_markup(&tr_fmt("Sources: {links}", &[("links", &links)]));
+    footer.set_visible(false);
     footer.add_css_class("caption");
     footer.add_css_class("dim-label");
     footer.set_wrap(true);
@@ -370,7 +359,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let ctx = Ctx {
         state: Rc::new(RefCell::new(State {
             lat: 0.0, lon: 0.0, place: tr("My location"), have_location: false,
-            automatic: false, t_location: None,
+            automatic: false, ip_location: false, t_location: None,
             units, tz, current: None, weather: None, alerts: None,
             air: None, uv: None, sun: None, pressure: None, pollen: None,
             biowetter: None, fire_danger: None, report: None, report_state: None,
@@ -384,6 +373,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         })),
         settings: settings.clone(),
         current, hourly, daily, alerts, civil_banner, civil_banner_label, map,
+        footer: footer.clone(),
         win: win.downgrade(),
         city_label: city_label.clone(),
         rain_btn: rain_btn.clone(),
@@ -821,7 +811,7 @@ fn location_popover(
                             crate::cache::save("current", lat, lon, &cur);
                             any = true;
                         }
-                        if let Ok(al) = regenschirm_core::alerts::fetch_combined(lat, lon, &tz) {
+                        if let Ok(al) = regenschirm_core::provider::alerts(lat, lon, &tz) {
                             crate::cache::save("alerts", lat, lon, &al);
                             any = true;
                         }
@@ -1066,7 +1056,7 @@ impl Ctx {
         if mode == "city" {
             if !name.is_empty() || lat != 0.0 || lon != 0.0 {
                 let place = if name.is_empty() { tr("My location") } else { name };
-                self.set_location(lat, lon, place, false);
+                self.set_location(lat, lon, place, false, false);
             } else {
                 // Automatic is off but no city was chosen: never fall back to
                 // the device location behind the user's back.
@@ -1085,7 +1075,7 @@ impl Ctx {
             match res {
                 Ok(loc) => {
                     let place = loc.city.unwrap_or_else(|| tr("My location"));
-                    c.set_location(loc.lat, loc.lon, place, true);
+                    c.set_location(loc.lat, loc.lon, place, true, loc.ip);
                     if loc.ip && explicit {
                         c.toast(&tr("Location estimated from your IP address"));
                     }
@@ -1098,7 +1088,7 @@ impl Ctx {
                         tr("Location unavailable. Choose a city in the settings.")
                     };
                     if !explicit && !name.is_empty() {
-                        c.set_location(c.settings.double("city-lat"), c.settings.double("city-lon"), name, false);
+                        c.set_location(c.settings.double("city-lat"), c.settings.double("city-lon"), name, false, false);
                         c.toast(&msg);
                     } else {
                         // Keep the place that matches the data still on screen.
@@ -1130,6 +1120,15 @@ impl Ctx {
         // "My location, North Rhine-Westphalia".
         let hint = if place == tr("My location") { None } else { state_hint };
         location::format_place(place, hint, self.settings.boolean("show-state"))
+    }
+
+    fn capabilities(&self) -> regenschirm_core::provider::Capabilities {
+        let s = self.state.borrow();
+        if s.have_location {
+            regenschirm_core::provider::capabilities_for(s.lat, s.lon)
+        } else {
+            regenschirm_core::provider::capabilities(regenschirm_core::provider::ProviderId::Dwd)
+        }
     }
 
     /// Open umbrella when rain is due within the radar window (two hours ahead),
@@ -1235,6 +1234,7 @@ impl Ctx {
             let mut s = self.state.borrow_mut();
             s.have_location = false;
             s.automatic = false;
+            s.ip_location = false;
             s.t_location = None;
             s.place = tr("My location");
             s.current = None; s.weather = None; s.alerts = None;
@@ -1252,6 +1252,8 @@ impl Ctx {
         }
         self.set_place(&tr("My location"), None);
         self.history_btn.set_sensitive(false);
+        self.current.set_provider(None);
+        self.map.section.root.set_visible(true);
         let units = self.state.borrow().units;
         self.set_rain(None, &units);
         self.current.clear_briefing();
@@ -1262,9 +1264,10 @@ impl Ctx {
         self.map.update(Vec::new());
         self.map.update_storms(storms::StormData::default());
         self.map.update_warnings(warning_map::WarningMap::default());
+        self.update_footer();
     }
 
-    fn set_location(&self, lat: f64, lon: f64, place: String, automatic: bool) {
+    fn set_location(&self, lat: f64, lon: f64, place: String, automatic: bool, ip_location: bool) {
         // Invalidate any location lookup still in flight.
         self.loc_gen.set(self.loc_gen.get() + 1);
         self.clear_location();
@@ -1272,10 +1275,15 @@ impl Ctx {
             let mut s = self.state.borrow_mut();
             s.lat = lat; s.lon = lon; s.place = place.clone(); s.have_location = true;
             s.automatic = automatic;
+            s.ip_location = ip_location;
             s.t_location = Some(SystemTime::now());
         }
         self.set_place(&place, None);
-        self.history_btn.set_sensitive(true);
+        let caps = regenschirm_core::provider::capabilities_for(lat, lon);
+        self.current.set_provider(Some(regenschirm_core::provider::resolve(lat, lon)));
+        self.map.section.root.set_visible(caps.radar);
+        self.map.set_storms_available(caps.storms);
+        self.history_btn.set_sensitive(caps.history);
         self.sync_widget_config(automatic.then_some((lat, lon, place.as_str())));
         self.map.set_location(lat, lon);
         self.load_cached(lat, lon);
@@ -1379,7 +1387,7 @@ impl Ctx {
             };
             if !have_location || (loc.lat - lat).abs() > 0.01 || (loc.lon - lon).abs() > 0.01 {
                 let place = loc.city.unwrap_or_else(|| tr("My location"));
-                c.set_location(loc.lat, loc.lon, place, true);
+                c.set_location(loc.lat, loc.lon, place, true, loc.ip);
             } else if refresh_if_same {
                 c.refresh_all_sources();
             }
@@ -1389,20 +1397,21 @@ impl Ctx {
     fn refresh_all_sources(&self) {
         // Retry loading the vector basemap if startup happened offline.
         self.map.set_dark(adw::StyleManager::default().is_dark());
+        let caps = self.capabilities();
         self.fetch_current();
         self.fetch_weather();
-        self.fetch_alerts();
-        self.fetch_radar(false);
-        self.fetch_storms();
-        self.fetch_warning_map();
+        if caps.warnings { self.fetch_alerts(); }
+        if caps.radar || caps.rain_nowcast { self.fetch_radar(false); }
+        if caps.storms { self.fetch_storms(); }
+        if caps.radar && caps.warning_map { self.fetch_warning_map(); }
         self.fetch_air();
         self.fetch_uv(true);
         self.fetch_sun();
         self.fetch_pressure(true);
-        self.fetch_pollen(true);
-        self.fetch_biowetter(true);
-        self.fetch_fire_danger(true);
-        self.fetch_report(false);
+        if caps.pollen { self.fetch_pollen(true); }
+        if caps.biowetter { self.fetch_biowetter(true); }
+        if caps.fire_danger { self.fetch_fire_danger(true); }
+        if caps.report { self.fetch_report(false); }
     }
 
     fn check_ttl(&self) {
@@ -1499,6 +1508,48 @@ impl Ctx {
         }
     }
 
+    /// Rebuild the footer from the place's provider and the data actually on
+    /// screen, so DWD/Open-Meteo/map credits never leak into other countries.
+    fn update_footer(&self) {
+        let s = self.state.borrow();
+        let id = s.have_location
+            .then(|| regenschirm_core::provider::resolve(s.lat, s.lon));
+        let used = regenschirm_core::provider::UsedSources {
+            air: s.air.is_some(),
+            pressure: s.pressure.is_some(),
+            sun: s.sun.is_some(),
+            alerts: s.alerts.is_some(),
+            civil_failed: s.alerts.as_ref().is_some_and(|a| a.civil_failed),
+            // A manual city was found through Nominatim; SMHI's VMA filter
+            // reverse-geocodes the county there as well.
+            nominatim: !s.automatic
+                || (id == Some(regenschirm_core::provider::ProviderId::Smhi)
+                    && s.alerts.is_some()),
+            ip_location: s.ip_location,
+        };
+        let list = regenschirm_core::provider::active_attribution(id, used);
+        drop(s);
+        if list.is_empty() {
+            self.footer.set_visible(false);
+            return;
+        }
+        let links: Vec<String> = list
+            .iter()
+            .map(|(label, url)| {
+                format!(
+                    "<a href=\"{}\">{}</a>",
+                    glib::markup_escape_text(url),
+                    glib::markup_escape_text(label),
+                )
+            })
+            .collect();
+        self.footer.set_markup(&tr_fmt(
+            "Sources: {links}",
+            &[("links", &links.join(" · "))],
+        ));
+        self.footer.set_visible(true);
+    }
+
     fn render_all(&self) {
         let pollen_filter = PollenKind::from_keys(&self.settings.strv("pollen-filter"));
         let s = self.state.borrow();
@@ -1531,6 +1582,7 @@ impl Ctx {
         if let Some(a) = &s.alerts { self.alerts.update(a, &units); }
         self.set_place(&s.place, s.report_state.as_deref());
         drop(s);
+        self.update_footer();
         self.apply_weather_bg();
     }
 
@@ -1575,6 +1627,7 @@ impl Ctx {
             );
         }
         drop(s);
+        self.update_footer();
         self.apply_weather_bg();
     }
 
@@ -1697,6 +1750,10 @@ impl Ctx {
     }
 
     fn fetch_alerts(&self) {
+        if !self.capabilities().warnings {
+            self.alerts.section.root.set_visible(false);
+            return;
+        }
         let (lat, lon, tz) = { let s = self.state.borrow(); (s.lat, s.lon, s.tz.clone()) };
         let Some(generation) = self.begin_fetch(&self.fetch_gen.alerts, &self.fetch_gen.alerts_flying) else { return; };
         self.state.borrow_mut().t_alerts = Some(SystemTime::now());
@@ -1707,7 +1764,7 @@ impl Ctx {
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || {
-                let resp = regenschirm_core::alerts::fetch_combined(lat, lon, &tz)?;
+                let resp = regenschirm_core::provider::alerts(lat, lon, &tz)?;
                 Ok::<_, String>(resp)
             }).await;
             c.fetch_gen.finish(&c.fetch_gen.alerts_flying, generation);
@@ -1942,21 +1999,74 @@ impl Ctx {
             "pollen",
             POLLEN_TTL_SECS,
             |s| s.pollen.is_some() && is_fresh(s.t_pollen, POLLEN_TTL_SECS),
-            |lat, lon| pollen::fetch(lat, lon),
+            |lat, lon| regenschirm_core::provider::pollen(lat, lon),
             |s, value| s.pollen = value,
             |s, time| s.t_pollen = time,
         );
     }
 
     fn fetch_radar(&self, supersede: bool) {
+        let caps = self.capabilities();
+        if !caps.radar && !caps.rain_nowcast { return; }
         let (lat, lon, tz) = { let s = self.state.borrow(); (s.lat, s.lon, s.tz.clone()) };
+        let coverage = self.settings.string("radar-coverage");
         let generation = if supersede {
             self.begin_fetch_supersede(&self.fetch_gen.radar, &self.fetch_gen.radar_flying)
         } else {
             self.begin_fetch(&self.fetch_gen.radar, &self.fetch_gen.radar_flying)
         };
         let Some(generation) = generation else { return; };
-        let coverage = self.settings.string("radar-coverage");
+        if regenschirm_core::provider::resolve(lat, lon) != regenschirm_core::provider::ProviderId::Dwd {
+            let first = {
+                let mut s = self.state.borrow_mut();
+                let first = s.t_radar_ok.is_none();
+                s.t_radar = Some(SystemTime::now());
+                first
+            };
+            if first && caps.radar { self.map.section.loading(); }
+            let c = self.clone();
+            glib::MainContext::default().spawn_local(async move {
+                let res = gio::spawn_blocking(move || {
+                    let frames = if caps.radar {
+                        regenschirm_core::provider::radar_frames(lat, lon, &coverage)?
+                    } else {
+                        regenschirm_core::radar::RadarFrames::default()
+                    };
+                    let nc = if caps.rain_nowcast {
+                        regenschirm_core::provider::rain_nowcast(lat, lon, &tz, chrono::Utc::now())?
+                    } else {
+                        None
+                    };
+                    Ok::<_, String>((frames, nc))
+                }).await;
+                c.fetch_gen.finish(&c.fetch_gen.radar_flying, generation);
+                if c.fetch_gen.radar.get() != generation { return; }
+                match res {
+                    Ok(Ok((frames, nc))) => {
+                        let units = {
+                            let mut s = c.state.borrow_mut();
+                            s.t_radar = Some(SystemTime::now());
+                            s.t_radar_ok = s.t_radar;
+                            s.rain_nowcast = nc;
+                            s.units
+                        };
+                        c.set_rain(nc.as_ref(), &units);
+                        if caps.radar {
+                            c.map.update(frames.frames);
+                        }
+                        c.render_current();
+                    }
+                    other => {
+                        log_fetch("radar", &other);
+                        if first && caps.radar {
+                            let cc = c.clone();
+                            c.map.section.error(&tr("Could not load the radar"), move || cc.fetch_radar(false));
+                        }
+                    }
+                }
+            });
+            return;
+        }
         let (bucket, req_lat, req_lon, distance) = radar_request_for(&coverage, lat, lon);
         let cache_name = format!("radar_{bucket}");
         // Show the spinner until a first set of frames has ever loaded, and
@@ -2001,7 +2111,7 @@ impl Ctx {
                         s.units
                     };
                     c.set_rain(nc.as_ref(), &units);
-                    c.map.update(frames);
+                    c.map.update(frames.into_iter().map(|(t, g)| (t, radar::RadarFrameData::Grid(g))).collect());
                     c.render_current();
                 }
             });
@@ -2042,7 +2152,7 @@ impl Ctx {
                         s.units
                     };
                     c.set_rain(nc.as_ref(), &units);
-                    c.map.update(frames);
+                    c.map.update(frames.into_iter().map(|(t, g)| (t, radar::RadarFrameData::Grid(g))).collect());
                     c.render_current();
                 }
                 // Keep the last good frames and retry on the normal TTL instead
@@ -2078,13 +2188,14 @@ impl Ctx {
     }
 
     fn fetch_storms(&self) {
+        if !self.capabilities().storms { return; }
         let (lat, lon) = { let s = self.state.borrow(); (s.lat, s.lon) };
         let Some(generation) = self.begin_fetch(&self.fetch_gen.storms, &self.fetch_gen.storms_flying) else { return; };
         self.state.borrow_mut().t_storms = Some(SystemTime::now());
         let now = chrono::Utc::now();
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
-            let res = gio::spawn_blocking(move || storms::fetch(lat, lon, now)).await;
+            let res = gio::spawn_blocking(move || regenschirm_core::provider::storms(lat, lon, now)).await;
             c.fetch_gen.finish(&c.fetch_gen.storms_flying, generation);
             if c.fetch_gen.storms.get() != generation { return; }
             match res {
@@ -2128,13 +2239,15 @@ impl Ctx {
     }
 
     fn fetch_warning_map(&self) {
+        let caps = self.capabilities();
+        if !caps.radar || !caps.warning_map { return; }
         let (lat, lon) = { let s = self.state.borrow(); (s.lat, s.lon) };
         let Some(generation) = self.begin_fetch(&self.fetch_gen.warning_map, &self.fetch_gen.warning_map_flying) else { return; };
         self.state.borrow_mut().t_warning_map = Some(SystemTime::now());
         let now = chrono::Utc::now();
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
-            let res = gio::spawn_blocking(move || warning_map::fetch(lat, lon, now)).await;
+            let res = gio::spawn_blocking(move || regenschirm_core::provider::warning_map(lat, lon, now)).await;
             c.fetch_gen.finish(&c.fetch_gen.warning_map_flying, generation);
             if c.fetch_gen.warning_map.get() != generation { return; }
             match res {
@@ -2173,7 +2286,7 @@ impl Ctx {
             "uv",
             UV_TTL_SECS,
             |s| s.uv.is_some() && is_fresh(s.t_uv, UV_TTL_SECS),
-            |lat, lon| uv::fetch(lat, lon),
+            |lat, lon| regenschirm_core::provider::official_uv(lat, lon),
             |s, value| s.uv = value,
             |s, time| s.t_uv = time,
         );
@@ -2187,7 +2300,7 @@ impl Ctx {
             "biowetter",
             BIOWETTER_TTL_SECS,
             |s| s.biowetter.is_some() && is_fresh(s.t_biowetter, BIOWETTER_TTL_SECS),
-            |lat, lon| biowetter::fetch(lat, lon),
+            |lat, lon| regenschirm_core::provider::biowetter(lat, lon),
             |s, value| s.biowetter = value,
             |s, time| s.t_biowetter = time,
         );
@@ -2201,7 +2314,7 @@ impl Ctx {
             "fire_danger",
             FIRE_DANGER_TTL_SECS,
             |s| s.fire_danger.is_some() && is_fresh(s.t_fire_danger, FIRE_DANGER_TTL_SECS),
-            |lat, lon| fire_danger::fetch(crate::cache::instance(), lat, lon),
+            |lat, lon| regenschirm_core::provider::fire_danger(crate::cache::instance(), lat, lon),
             |s, value| s.fire_danger = value,
             |s, time| s.t_fire_danger = time,
         );
@@ -2221,7 +2334,7 @@ impl Ctx {
         self.state.borrow_mut().t_report = Some(SystemTime::now());
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
-            let res = gio::spawn_blocking(move || report::fetch(lat, lon, state_name.as_deref())).await;
+            let res = gio::spawn_blocking(move || regenschirm_core::provider::report(lat, lon, state_name.as_deref())).await;
             c.fetch_gen.finish(&c.fetch_gen.report_flying, generation);
             if c.fetch_gen.report.get() != generation { return; }
             match res {

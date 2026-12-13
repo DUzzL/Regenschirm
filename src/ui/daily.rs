@@ -5,10 +5,10 @@ use super::{PrecipKind, weekday_short};
 use crate::api::WeatherRecord;
 use crate::i18n::{tr, tr_fmt};
 use crate::units::Units;
-use chrono::{Datelike, Timelike};
+use chrono::Datelike;
 use gtk::prelude::*;
 
-pub use regenschirm_core::daily::{Day, DayPeriod, aggregate};
+pub use regenschirm_core::daily::{Day, aggregate};
 
 #[derive(Clone)]
 pub struct DailySection {

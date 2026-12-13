@@ -105,6 +105,8 @@
         <choice value="100km"/>
         <choice value="150km"/>
         <choice value="200km"/>
+        <choice value="500km"/>
+        <!-- Legacy value from releases before 1.4.2; mapped to 500km. -->
         <choice value="germany"/>
       </choices>
       <default>"150km"</default>

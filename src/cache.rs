@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 use std::time::SystemTime;
 
 pub use regenschirm_core::cache::{
-    Cache, HISTORY_MAX_AGE_SECS, MAX_AGE_SECS, TILE_MAX_AGE_SECS, write_atomic,
+    Cache, MAX_AGE_SECS, TILE_MAX_AGE_SECS, write_atomic,
 };
 
 static CACHE: LazyLock<Cache> = LazyLock::new(|| {

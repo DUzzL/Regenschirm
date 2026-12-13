@@ -26,6 +26,9 @@ pub struct DwdReport {
     pub forecasts: Vec<ReportForecast>,
 }
 
+/// Provider-neutral name for the regional text report.
+pub type TextReport = DwdReport;
+
 const REGIONS: [(&str, f64, f64); 17] = [
     ("Baden-Wuerttemberg", 48.66, 9.05),
     ("Berlin", 52.52, 13.40),

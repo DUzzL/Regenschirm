@@ -53,6 +53,47 @@ impl WarningMap {
     }
 }
 
+/// Bounding-box warning polygons from a GeoJSON `Feature` or a bare geometry
+/// (`Polygon` / `MultiPolygon`), shared by the non-DWD providers.
+pub fn geojson_polygons(value: &serde_json::Value) -> Vec<WarningPoly> {
+    let geom = value.get("geometry").unwrap_or(value);
+    let kind = geom.get("type").and_then(|t| t.as_str()).unwrap_or("");
+    let Some(coords) = geom.get("coordinates") else { return Vec::new() };
+    let polygons: Vec<Vec<Vec<(f64, f64)>>> = match kind {
+        "Polygon" => parse_rings(coords).into_iter().collect(),
+        "MultiPolygon" => coords
+            .as_array()
+            .map(|arr| arr.iter().filter_map(parse_rings).collect())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    polygons
+        .into_iter()
+        .filter_map(|rings| {
+            let first = rings.first()?;
+            let (mut min_lat, mut max_lat) = (f64::INFINITY, f64::NEG_INFINITY);
+            let (mut min_lon, mut max_lon) = (f64::INFINITY, f64::NEG_INFINITY);
+            for &(la, lo) in first {
+                min_lat = min_lat.min(la);
+                max_lat = max_lat.max(la);
+                min_lon = min_lon.min(lo);
+                max_lon = max_lon.max(lo);
+            }
+            Some(WarningPoly { bbox: (min_lat, max_lat, min_lon, max_lon), rings })
+        })
+        .collect()
+}
+
+/// True when any polygon (outer ring minus holes) contains the point.
+pub fn point_in_polys(lat: f64, lon: f64, polys: &[WarningPoly]) -> bool {
+    polys.iter().any(|p| {
+        let (min_lat, max_lat, min_lon, max_lon) = p.bbox;
+        (min_lat..=max_lat).contains(&lat)
+            && (min_lon..=max_lon).contains(&lon)
+            && point_in_rings(lat, lon, &p.rings)
+    })
+}
+
 /// Fetch active German warning polygons around `(lat, lon)`. Outside Germany
 /// returns empty. The map is centred on the user, so a local bbox (about
 /// ±3.5 degrees, clamped to Germany) is enough for the visible area and far

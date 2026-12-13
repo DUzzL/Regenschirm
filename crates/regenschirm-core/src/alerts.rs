@@ -9,7 +9,7 @@ use chrono::{DateTime, Datelike, Utc};
 /// Bright Sky DWD alerts plus NINA/KATWARN/BIWAPP warnings for the location's
 /// Warncell. A failing civil endpoint never hides the DWD warnings.
 pub fn fetch_combined(lat: f64, lon: f64, tz: &str) -> ApiResult<AlertsResponse> {
-    let mut resp = api::alerts(lat, lon, tz)?;
+    let mut resp = api::brightsky_alerts(lat, lon, tz)?;
     if let Some(ars) = resp
         .location
         .as_ref()
@@ -30,7 +30,12 @@ pub fn fetch_combined(lat: f64, lon: f64, tz: &str) -> ApiResult<AlertsResponse>
 }
 
 pub fn is_civil(a: &Alert) -> bool {
-    a.source != AlertSource::Dwd
+    a.is_civil.unwrap_or(a.source != AlertSource::Dwd)
+}
+
+/// Display badge for one alert: provider override wins over the legacy enum.
+pub fn alert_source_label(a: &Alert) -> String {
+    a.alert_source_label.clone().unwrap_or_else(|| source_label(a.source))
 }
 
 /// True while at least one visible civil warning is active (not a cancellation).

@@ -50,6 +50,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -189,6 +190,7 @@ fun RadarCard(
     dark: Boolean,
     autoplay: Boolean,
     mapShowWarnings: Boolean,
+    hasStorms: Boolean,
     radarVersion: Int,
     focusToken: Int,
     dataVersion: Int,
@@ -197,12 +199,13 @@ fun RadarCard(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val autoplayState = rememberUpdatedState(autoplay)
     var frameIndex by remember(radarFrames) {
         mutableIntStateOf(nowFrameIndex(radarFrames))
     }
     var playing by remember { mutableStateOf(autoplay) }
     var showRain by remember { mutableStateOf(true) }
-    var showStorms by remember { mutableStateOf(true) }
+    var showStorms by remember { mutableStateOf(hasStorms) }
     var showWarnings by remember(mapShowWarnings) { mutableStateOf(mapShowWarnings) }
     var popup by remember { mutableStateOf<FfiWarningPopup?>(null) }
     var warningsGeoJson by remember { mutableStateOf("") }
@@ -220,10 +223,25 @@ fun RadarCard(
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) playing = false
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> playing = false
+                // Autoplay was switched off by the pause above; a resume (and
+                // a location change) must start it again.
+                Lifecycle.Event.ON_RESUME -> if (autoplayState.value) playing = true
+                else -> Unit
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(lat, lon) {
+        if (autoplayState.value) playing = true
+    }
+
+    LaunchedEffect(autoplay, hasStorms) {
+        if (autoplay) playing = true
+        if (!hasStorms) showStorms = false
     }
 
     LaunchedEffect(playing, frameCount) {
@@ -246,9 +264,14 @@ fun RadarCard(
     LaunchedEffect(mapShowWarnings, lat, lon, dataVersion) {
         warningsGeoJson = withContext(Dispatchers.IO) { viewModel.warningMapGeojson() }
     }
-    LaunchedEffect(frameIndex, frameCount, dataVersion) {
+    LaunchedEffect(frameIndex, frameCount, dataVersion, hasStorms) {
         // Also runs without radar frames: storms must clear when the location
         // changes to one without radar coverage.
+        if (!hasStorms) {
+            stormsPolygons = ""
+            stormsPoints = ""
+            return@LaunchedEffect
+        }
         val geo = withContext(Dispatchers.IO) { viewModel.stormsGeojson(frameIndex) }
         stormsPolygons = geo.polygons
         stormsPoints = geo.points
@@ -273,6 +296,7 @@ fun RadarCard(
                 showRain = showRain,
                 showStorms = showStorms,
                 showWarnings = showWarnings,
+                hasStorms = hasStorms,
                 onToggleRain = { showRain = !showRain },
                 onToggleStorms = { showStorms = !showStorms },
                 onToggleWarnings = {
@@ -408,7 +432,7 @@ fun RadarCard(
             }
 
             RadarLegend(
-                showStorms = showStorms,
+                showStorms = showStorms && hasStorms,
                 showWarnings = showWarnings,
                 decimalComma = decimalComma,
                 tr = tr,
@@ -535,7 +559,7 @@ private fun RadarLegend(
         }
     }
     Text(
-        text = tr("Radar covers Germany and nearby areas only"),
+        text = tr("Radar coverage depends on the national weather service"),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 4.dp),
@@ -630,6 +654,7 @@ private fun RadarMap(
     showRain: Boolean,
     showStorms: Boolean,
     showWarnings: Boolean,
+    hasStorms: Boolean,
     onToggleRain: () -> Unit,
     onToggleStorms: () -> Unit,
     onToggleWarnings: () -> Unit,
@@ -769,12 +794,14 @@ private fun RadarMap(
                 label = tr("Rain"),
                 onClick = onToggleRain,
             )
-            MapLayerPill(
-                selected = showStorms,
-                icon = Icons.Filled.Thunderstorm,
-                label = tr("Thunderstorm"),
-                onClick = onToggleStorms,
-            )
+            if (hasStorms) {
+                MapLayerPill(
+                    selected = showStorms,
+                    icon = Icons.Filled.Thunderstorm,
+                    label = tr("Thunderstorm"),
+                    onClick = onToggleStorms,
+                )
+            }
             MapLayerPill(
                 selected = showWarnings,
                 icon = Icons.Filled.Warning,
@@ -898,12 +925,14 @@ private fun RadarMap(
             )
         }
     }
+    var radarBounds by remember { mutableStateOf<List<Double>?>(null) }
     LaunchedEffect(style, frameIndex, showRain, dataVersion) {
         val current = style ?: return@LaunchedEffect
         // Hiding or a missing frame (outside radar coverage) must also hide the
         // previous city's overlay, not leave it on screen.
         val loaded = if (showRain) bitmapForFrame(frameIndex) else null
         if (loaded != null) {
+            val bounds = listOf(loaded.north, loaded.east, loaded.south, loaded.west)
             @Suppress("UNCHECKED_CAST")
             var source = current.getSourceAs<ImageSource>(RADAR_SOURCE)
             if (source == null) {
@@ -926,16 +955,21 @@ private fun RadarMap(
                 } else {
                     current.addLayer(raster)
                 }
+                radarBounds = bounds
+            } else {
+                if (radarBounds != bounds) {
+                    source.setCoordinates(
+                        LatLngQuad(
+                            LatLng(loaded.north, loaded.west),
+                            LatLng(loaded.north, loaded.east),
+                            LatLng(loaded.south, loaded.east),
+                            LatLng(loaded.south, loaded.west),
+                        ),
+                    )
+                    radarBounds = bounds
+                }
+                source.setImage(loaded.bitmap)
             }
-            source.setCoordinates(
-                LatLngQuad(
-                    LatLng(loaded.north, loaded.west),
-                    LatLng(loaded.north, loaded.east),
-                    LatLng(loaded.south, loaded.east),
-                    LatLng(loaded.south, loaded.west),
-                ),
-            )
-            source.setImage(loaded.bitmap)
         }
         current.getLayer(RADAR_LAYER)?.setProperties(
             PropertyFactory.visibility(

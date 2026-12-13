@@ -240,11 +240,13 @@ private fun RegenschirmApp(
                             }
                         },
                         actions = {
-                            IconButton(onClick = { showHistory = true }) {
-                                Icon(
-                                    Icons.Filled.CalendarMonth,
-                                    contentDescription = viewModel.tr("Past weather"),
-                                )
+                            if (snapshot?.capabilities?.history != false) {
+                                IconButton(onClick = { showHistory = true }) {
+                                    Icon(
+                                        Icons.Filled.CalendarMonth,
+                                        contentDescription = viewModel.tr("Past weather"),
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = {
@@ -376,6 +378,7 @@ private fun RegenschirmApp(
                                     dark = darkTheme,
                                     autoplay = settings?.autoplay ?: false,
                                     mapShowWarnings = settings?.mapShowWarnings ?: true,
+                                    hasStorms = snapshot.capabilities.storms,
                                     radarVersion = state.radarVersion,
                                     focusToken = radarFocusToken,
                                     dataVersion = state.dataVersion,
@@ -458,7 +461,9 @@ private fun RegenschirmApp(
                                             modifier = Modifier.weight(1f),
                                             verticalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
-                                            radarSection()
+                                            if (snapshot.capabilities.radar) {
+                                                radarSection()
+                                            }
                                         }
                                     }
                                     detailsItem()
@@ -476,7 +481,9 @@ private fun RegenschirmApp(
                                     heroItem()
                                     if (snapshot.alerts.isNotEmpty()) alertsItem()
                                     hourlySection()
-                                    radarSection()
+                                    if (snapshot.capabilities.radar) {
+                                        radarSection()
+                                    }
                                     dailyItem()
                                     detailsItem()
                                     sourcesItem()

@@ -793,19 +793,19 @@ class RegenschirmSection extends St.Button {
 
         const now = Date.now();
         const {lat, lon} = this._location;
-        const inGermany = lat >= 47.2 && lat <= 55.1 && lon >= 5.8 && lon <= 15.1;
+        const useDwd = Logic.usesDwd(this._config, lat, lon);
         const inEurope = lat >= 30.0 && lat <= 69.0 && lon >= -16.0 && lon <= 36.0;
-        const wantPollen = inGermany &&
+        const wantPollen = useDwd &&
             Array.isArray(this._config.pollen_filter) &&
             this._config.pollen_filter.length > 0;
 
         const needCurrent = now - this._data.tCurrent > TTL_SHORT_MS;
         const needWeather = now - this._data.tWeather > TTL_HOURLY_MS;
-        const needAlerts = now - this._data.tAlerts > TTL_SHORT_MS;
-        const needRadar = now - this._data.tRadar > TTL_SHORT_MS;
-        const needStorms = inEurope && (now - this._data.tStorms > TTL_SHORT_MS);
+        const needAlerts = useDwd && (now - this._data.tAlerts > TTL_SHORT_MS);
+        const needRadar = useDwd && (now - this._data.tRadar > TTL_SHORT_MS);
+        const needStorms = useDwd && inEurope && (now - this._data.tStorms > TTL_SHORT_MS);
         const needAir = now - this._data.tAir > TTL_AIR_MS;
-        const needDwdUv = inGermany && (now - this._data.tDwdUv > TTL_DWD_IDX_MS);
+        const needDwdUv = useDwd && (now - this._data.tDwdUv > TTL_DWD_IDX_MS);
         const needPollen = wantPollen && (now - this._data.tPollen > TTL_DWD_IDX_MS);
         const needSun = !this._data.tSun ||
             now - this._data.tSun > TTL_SUN_MS ||
@@ -824,6 +824,7 @@ class RegenschirmSection extends St.Button {
     async _fetchAll(needs) {
         const gen = this._fetchGen;
         const {lat, lon} = this._location;
+        const useDwd = Logic.usesDwd(this._config, lat, lon);
         const tz = localTimeZoneId();
         const now = new Date();
         const nowMs = now.getTime();
@@ -841,8 +842,14 @@ class RegenschirmSection extends St.Button {
         const tasks = [];
 
         if (needs.needCurrent) {
+            const currentReq = useDwd
+                ? this._getJson('https://api.brightsky.dev/current_weather', {lat, lon, tz}, gen)
+                : this._getJson('https://api.open-meteo.com/v1/forecast', {
+                    latitude: lat, longitude: lon, timezone: 'auto',
+                    current: 'temperature_2m,relative_humidity_2m,dew_point_2m,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,is_day,shortwave_radiation',
+                }, gen);
             tasks.push(
-                this._getJson('https://api.brightsky.dev/current_weather', {lat, lon, tz}, gen)
+                currentReq
                     .then(r => {
                         if (!r)
                             return;
@@ -852,9 +859,10 @@ class RegenschirmSection extends St.Button {
                             this._data.tCurrent = Date.now();
                             return;
                         }
-                        if (!r.weather)
+                        const converted = useDwd ? r : Logic.openMeteoCurrent(r);
+                        if (!converted?.weather)
                             return;
-                        this._data.current = r;
+                        this._data.current = converted;
                         this._data.tCurrent = Date.now();
                     })
                     .catch(() => {
@@ -866,12 +874,18 @@ class RegenschirmSection extends St.Button {
         }
 
         if (needs.needWeather) {
-            tasks.push(
-                this._getJson('https://api.brightsky.dev/weather', {
+            const weatherReq = useDwd
+                ? this._getJson('https://api.brightsky.dev/weather', {
                     lat, lon, tz,
                     date: toLocalIso(hourStart),
                     last_date: toLocalIso(weatherEnd),
                 }, gen)
+                : this._getJson('https://api.open-meteo.com/v1/forecast', {
+                    latitude: lat, longitude: lon, timezone: 'auto', forecast_days: 2,
+                    hourly: 'temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,shortwave_radiation,sunshine_duration,is_day',
+                }, gen);
+            tasks.push(
+                weatherReq
                     .then(r => {
                         if (!r)
                             return;
@@ -879,9 +893,10 @@ class RegenschirmSection extends St.Button {
                             this._data.tWeather = Date.now();
                             return;
                         }
-                        if (!Array.isArray(r.weather))
+                        const converted = useDwd ? r : Logic.openMeteoWeather(r);
+                        if (!Array.isArray(converted?.weather))
                             return;
-                        this._data.weather = r;
+                        this._data.weather = converted;
                         this._data.tWeather = Date.now();
                     })
                     .catch(() => {
@@ -892,7 +907,7 @@ class RegenschirmSection extends St.Button {
             );
         }
 
-        if (needs.needAlerts) {
+        if (needs.needAlerts && useDwd) {
             tasks.push(
                 this._getJson('https://api.brightsky.dev/alerts', {lat, lon, tz}, gen)
                     .then(r => {
@@ -947,7 +962,7 @@ class RegenschirmSection extends St.Button {
             );
         }
 
-        if (needs.needRadar) {
+        if (needs.needRadar && useDwd) {
             tasks.push(
                 this._getJson('https://api.brightsky.dev/radar', {
                     lat, lon, tz,
@@ -970,7 +985,7 @@ class RegenschirmSection extends St.Button {
             );
         }
 
-        if (needs.needStorms) {
+        if (needs.needStorms && useDwd) {
             const since = new Date(nowMs - 5 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
             const until = new Date(nowMs + 130 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
             const dlat = 0.15;

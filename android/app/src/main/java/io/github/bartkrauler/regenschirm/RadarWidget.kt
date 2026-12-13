@@ -75,7 +75,8 @@ private fun RadarWidgetContent(snapshot: FfiWidgetSnapshot?) {
     val size = LocalSize.current
     val dark = widgetIsDark()
     val description = context.getString(R.string.widget_radar_label)
-    val nowcast = snapshot?.rainNowcast ?: context.getString(R.string.widget_dry_two_hours)
+    val nowcast = snapshot?.rainNowcast?.takeIf { it.isNotBlank() }
+        ?: if (snapshot?.hasRainNowcast == true) context.getString(R.string.widget_dry_two_hours) else null
     val tint = Color(0xFF0284C7)
     val palette = widgetSurfacePalette(tint = tint, tintAlpha = 0.14f, civilAlert = civil)
     val wide = size.width >= size.height * 1.45f
@@ -113,7 +114,7 @@ private fun RadarWidgetContent(snapshot: FfiWidgetSnapshot?) {
                                 background = WidgetSkyBlue,
                                 foreground = WidgetOnSkyBlue,
                             )
-                        } else {
+                        } else if (snapshot.hasRainNowcast) {
                             WidgetPill(
                                 text = dry,
                                 background = palette.strip,
@@ -174,7 +175,7 @@ private fun RadarWidgetContent(snapshot: FfiWidgetSnapshot?) {
                         background = WidgetSkyBlue,
                         foreground = WidgetOnSkyBlue,
                     )
-                } else {
+                } else if (nowcast != null) {
                     WidgetText(
                         nowcast,
                         civilAlert = civil,

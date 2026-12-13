@@ -1,0 +1,544 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/" xml:lang="en-GB">
+  <title>Finnish Meteorological Institute warnings</title>
+  <link rel="alternate" type="application/atom+xml" href="https://alerts.fmi.fi/cap/feed/atom_fi-FI.xml" hreflang="fi-FI" />
+  <link rel="alternate" type="application/atom+xml" href="https://alerts.fmi.fi/cap/feed/atom_sv-FI.xml" hreflang="sv-FI" />
+  <link rel="related" href="https://en.ilmatieteenlaitos.fi/warnings" hreflang="en-GB" />
+  <link rel="self" href="https://alerts.fmi.fi/cap/feed/atom_en-GB.xml" />
+  <author>
+    <name>Finnish Meteorological Institute</name>
+    <uri>https://en.ilmatieteenlaitos.fi/</uri>
+    <email>cap@fmi.fi</email>
+  </author>
+  <subtitle>Finnish Meteorological Institute open data (CAP) warnings in effect for the next 0-5 days</subtitle>
+  <id>https://alerts.fmi.fi/cap/feed/atom_en-GB.xml</id>
+  <rights>Copyright Finnish Meteorological Institute. Licensed under Creative Commons BY 4.0</rights>
+  <updated>2026-12-13T12:31:54Z</updated>
+  <dc:rights>Copyright Finnish Meteorological Institute. Licensed under Creative Commons BY 4.0</dc:rights>
+  <entry>
+    <title>REMOVED: Yellow traffic weather warning: The eastern and locally in southern parts of the country, Sun 11.30 - Mon 0.00</title>
+    <link type="application/cap+xml" href="https://alerts.fmi.fi/cap/2026/12-13/12-31-54Z/2.49.0.1.246.0.0.2026.29939514.118416427494129599052569750328758430210.xml" />
+    <category term="MET" />
+    <author>
+      <name>Finnish Meteorological Institute</name>
+      <uri>https://en.ilmatieteenlaitos.fi/</uri>
+      <email>cap@fmi.fi</email>
+    </author>
+    <id>urn:oid:2.49.0.1.246.0.0.2026.29939514.118416427494129599052569750328758430210</id>
+    <updated>2026-12-13T12:31:54Z</updated>
+    <published>2026-12-13T12:31:54Z</published>
+    <content type="text/xml">
+      <alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+        <identifier>urn:oid:2.49.0.1.246.0.0.2026.29939514.118416427494129599052569750328758430210</identifier>
+        <sender>urn:oid:2.49.0.0.246.0</sender>
+        <sent>2026-12-13T14:31:54+02:00</sent>
+        <status>Actual</status>
+        <msgType>Cancel</msgType>
+        <scope>Public</scope>
+        <code>profile:cap:https://alerts.fmi.fi/cap/profile/v1.1.0</code>
+        <code>profile:cap:https://git.smhi.se/metcoop/metcoop-cap-profile/blob/version-1.0/metcoop-cap-profile.md</code>
+        <references>urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29928630.118416427494129599052569750328758430210,2026-12-13T11:30:30+02:00</references>
+        <info>
+          <language>fi-FI</language>
+          <category>Met</category>
+          <event>Liikennesää</event>
+          <urgency>Immediate</urgency>
+          <severity>Moderate</severity>
+          <certainty>Possible</certainty>
+          <eventCode>
+            <valueName>profile:cap:https://alerts.fmi.fi/cap/profile/v1.1.0</valueName>
+            <value>trafficWeather</value>
+          </eventCode>
+          <effective>2026-12-13T14:31:54+02:00</effective>
+          <senderName>Ilmatieteen laitos</senderName>
+          <headline>POISTETTU: Keltainen liikennesää: Maan itä- ja paikoin eteläosa, su 11.30 - ma 0.00</headline>
+          <description>POISTETTU: Liikennesää: Ajokeli on huono aluksi lumisateen ja pöllyävän lumen vuoksi.</description>
+          <web>https://www.ilmatieteenlaitos.fi/varoitukset</web>
+          <contact>https://www.ilmatieteenlaitos.fi/yhteystiedot</contact>
+          <parameter>
+            <valueName>eventCause</valueName>
+            <value>blowingSnow snow</value>
+          </parameter>
+          <parameter>
+            <valueName>color</valueName>
+            <value>yellow</value>
+          </parameter>
+          <parameter>
+            <valueName>probability</valueName>
+            <value>20</value>
+          </parameter>
+          <parameter>
+            <valueName>probabilityUom</valueName>
+            <value>%</value>
+          </parameter>
+          <parameter>
+            <valueName>typicalImpacts</valueName>
+            <value>Liikenteen sujuvuus heikentyy ja keskinopeus laskee. Onnettomuusriski on kohonnut.</value>
+          </parameter>
+          <area>
+            <areaDesc>Kymenlaakso</areaDesc>
+            <polygon>60.200339,26.875322 60.200191,26.764653 60.189234,26.74151 60.171326,26.656391 60.25248,26.600148 60.279407,26.582479 60.34224,26.568516 60.363833,26.560441 60.369475,26.545075 60.386106,26.5017 60.406501,26.474788 60.412031,26.492612 60.427774,26.492016 60.447411,26.485863 60.490427,26.45139 60.49083,26.449904 60.494721,26.448292 60.497327,26.462702 60.501143,26.461606 60.504483,26.46878 60.509567,26.466114 60.514424,26.470683 60.513482,26.490324 60.515025,26.494432 60.519341,26.490749 60.524209,26.498422 60.524891,26.508191 60.529611,26.512806 60.538233,26.502339 60.538954,26.490957</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-09</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Pohjois-Karjala</areaDesc>
+            <polygon>61.721883,29.559551 61.735768,29.570732 61.753426,29.609835 61.755836,29.615661 61.760444,29.638433 61.791068,29.675367 61.821955,29.68972 61.825781,29.690718 61.83065,29.691461 61.837978,29.68771 61.846589,29.677407 61.849702,29.673681 61.855252,29.665177 61.864554,29.696584 61.902779,29.631485 61.907916,29.630046 61.91339,29.614857 61.936042,29.615537 61.976977,29.66088 61.998041,29.615104 62.001676,29.610253 62.013133,29.594953 62.02485,29.56631 62.03008,29.574406 62.032976,29.56061 62.039923,29.514485 62.038801,29.506799 62.042271,29.502806 62.050423,29.4933 62.055946,29.48292</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-13</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Etelä-Karjala</areaDesc>
+            <polygon>61.188652,29.022932 61.173451,28.985653 61.168342,28.97869 61.151005,28.956752 61.15179,28.95071 61.147823,28.942437 61.143105,28.915111 61.144305,28.90251 61.141956,28.883039 61.135238,28.872568 61.12153,28.81921 61.096627,28.808491 61.093361,28.804602 61.09286,28.801656 61.07915,28.776902 61.044634,28.714547 61.033185,28.71177 61.026565,28.710165 61.011181,28.701347 60.978366,28.683649 60.950797,28.657466 60.949293,28.654623 60.947931,28.648599 60.955163,28.615097 60.951468,28.57335 60.954585,28.552518 60.954912,28.547038 60.956321,28.537661 60.954601,28.530663 60.956748,28.523198</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-02</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Uusimaa</areaDesc>
+            <polygon>59.651187,23.215335 59.635613,22.857419 59.621409,22.742512 59.611003,22.658909 59.671495,22.700898 59.686569,22.710222 59.719507,22.730032 59.790582,22.772914 59.80486,22.781614 59.851288,22.809955 59.877507,22.81396 59.933215,22.822491 59.956692,22.796155 59.959915,22.792536 59.977553,22.79083 60.002398,22.788424 60.025603,22.801422 60.030163,22.847887 59.995214,22.851008 59.999625,22.953558 60.034074,22.980202 60.042508,22.983468 60.06424,22.973902 60.071005,22.96032 60.09539,22.987185 60.105303,23.019861 60.088866,23.055867 60.088779,23.056057 60.091245,23.072917 60.100609,23.148824</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-18</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Etelä-Savo</areaDesc>
+            <polygon>61.322547,26.482815 61.325586,26.411267 61.322958,26.406878 61.322684,26.398499 61.325196,26.387865 61.328484,26.385957 61.328619,26.383418 61.338924,26.360953 61.350073,26.332352 61.359558,26.31613 61.37066,26.318264 61.369396,26.301368 61.365625,26.288054 61.367433,26.286015 61.371852,26.286004 61.375879,26.287195 61.398201,26.320051 61.425469,26.265518 61.44644,26.243081 61.447827,26.246951 61.461611,26.28547 61.463957,26.293464 61.508414,26.256304 61.514241,26.255628 61.513837,26.268519 61.503894,26.268258 61.50298,26.320284 61.506306,26.322688 61.50021,26.334707 61.504308,26.349973</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-04</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Päijät-Häme</areaDesc>
+            <polygon>60.757939,26.208252 60.729432,26.223774 60.716293,26.214184 60.70019,26.161434 60.69047,26.141572 60.686436,26.109639 60.716861,26.027745 60.706054,25.933259 60.735971,25.91508 60.731822,25.859003 60.714424,25.833634 60.711574,25.800468 60.708248,25.764814 60.707902,25.746731 60.718223,25.722889 60.707859,25.697208 60.691534,25.679823 60.690842,25.658649 60.693901,25.649418 60.691407,25.644281 60.680467,25.645699 60.678061,25.641518 60.680873,25.633905 60.680697,25.616783 60.677474,25.609964 60.673553,25.611738 60.671823,25.608544 60.699337,25.532096 60.703828,25.519594 60.719092,25.525391</polygon>
+            <polygon>61.322547,26.482815 61.328748,26.470587 61.338462,26.459441 61.339224,26.453523 61.343421,26.45116 61.348393,26.443809 61.352183,26.463248 61.339591,26.506852 61.334197,26.509832 61.328888,26.500851 61.322547,26.482815</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-16</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Pohjois-Savo</areaDesc>
+            <polygon>62.354298,28.31564 62.353902,28.32074 62.353035,28.335274 62.352432,28.364284 62.356841,28.401342 62.346312,28.435439 62.32869,28.422638 62.316713,28.437924 62.311478,28.481361 62.315625,28.499628 62.308947,28.522326 62.30072,28.538803 62.300284,28.539675 62.294755,28.539897 62.291713,28.549085 62.292759,28.560756 62.292378,28.563261 62.28975,28.566913 62.283051,28.566564 62.278278,28.580323 62.269595,28.582908 62.262196,28.601747 62.252387,28.607621 62.24046,28.637539 62.232915,28.652302 62.211923,28.658292 62.210229,28.658355 62.203943,28.65841 62.204286,28.64608 62.209045,28.631481</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-15</value>
+            </geocode>
+          </area>
+        </info>
+        <info>
+          <language>sv-FI</language>
+          <category>Met</category>
+          <event>Trafikvädret</event>
+          <urgency>Immediate</urgency>
+          <severity>Moderate</severity>
+          <certainty>Possible</certainty>
+          <eventCode>
+            <valueName>profile:cap:https://alerts.fmi.fi/cap/profile/v1.1.0</valueName>
+            <value>trafficWeather</value>
+          </eventCode>
+          <effective>2026-12-13T14:31:54+02:00</effective>
+          <senderName>Meteorologiska institutet</senderName>
+          <headline>AVLÄGSNAD:  Gul trafikvädret: Landets östra och lokalt i södra delar, sö 11.30 - må 0.00</headline>
+          <description>AVLÄGSNAD:  Trafikvädret: Väglaget är dåligt till en början p.g.a. Snöfall och uppvirvlande snö.</description>
+          <web>https://sv.ilmatieteenlaitos.fi/varningar</web>
+          <contact>https://sv.ilmatieteenlaitos.fi/kontaktuppgifter</contact>
+          <parameter>
+            <valueName>eventCause</valueName>
+            <value>blowingSnow snow</value>
+          </parameter>
+          <parameter>
+            <valueName>color</valueName>
+            <value>yellow</value>
+          </parameter>
+          <parameter>
+            <valueName>probability</valueName>
+            <value>20</value>
+          </parameter>
+          <parameter>
+            <valueName>probabilityUom</valueName>
+            <value>%</value>
+          </parameter>
+          <parameter>
+            <valueName>typicalImpacts</valueName>
+            <value>Trafikens smidighet försämras och medelhastigheten sjunker. Ökad olycksrisk.</value>
+          </parameter>
+          <area>
+            <areaDesc>Kymmenedalen</areaDesc>
+            <polygon>60.200339,26.875322 60.200191,26.764653 60.189234,26.74151 60.171326,26.656391 60.25248,26.600148 60.279407,26.582479 60.34224,26.568516 60.363833,26.560441 60.369475,26.545075 60.386106,26.5017 60.406501,26.474788 60.412031,26.492612 60.427774,26.492016 60.447411,26.485863 60.490427,26.45139 60.49083,26.449904 60.494721,26.448292 60.497327,26.462702 60.501143,26.461606 60.504483,26.46878 60.509567,26.466114 60.514424,26.470683 60.513482,26.490324 60.515025,26.494432 60.519341,26.490749 60.524209,26.498422 60.524891,26.508191 60.529611,26.512806 60.538233,26.502339 60.538954,26.490957</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-09</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Norra Karelen</areaDesc>
+            <polygon>61.721883,29.559551 61.735768,29.570732 61.753426,29.609835 61.755836,29.615661 61.760444,29.638433 61.791068,29.675367 61.821955,29.68972 61.825781,29.690718 61.83065,29.691461 61.837978,29.68771 61.846589,29.677407 61.849702,29.673681 61.855252,29.665177 61.864554,29.696584 61.902779,29.631485 61.907916,29.630046 61.91339,29.614857 61.936042,29.615537 61.976977,29.66088 61.998041,29.615104 62.001676,29.610253 62.013133,29.594953 62.02485,29.56631 62.03008,29.574406 62.032976,29.56061 62.039923,29.514485 62.038801,29.506799 62.042271,29.502806 62.050423,29.4933 62.055946,29.48292</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-13</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Södra Karelen</areaDesc>
+            <polygon>61.188652,29.022932 61.173451,28.985653 61.168342,28.97869 61.151005,28.956752 61.15179,28.95071 61.147823,28.942437 61.143105,28.915111 61.144305,28.90251 61.141956,28.883039 61.135238,28.872568 61.12153,28.81921 61.096627,28.808491 61.093361,28.804602 61.09286,28.801656 61.07915,28.776902 61.044634,28.714547 61.033185,28.71177 61.026565,28.710165 61.011181,28.701347 60.978366,28.683649 60.950797,28.657466 60.949293,28.654623 60.947931,28.648599 60.955163,28.615097 60.951468,28.57335 60.954585,28.552518 60.954912,28.547038 60.956321,28.537661 60.954601,28.530663 60.956748,28.523198</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-02</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Nyland</areaDesc>
+            <polygon>59.651187,23.215335 59.635613,22.857419 59.621409,22.742512 59.611003,22.658909 59.671495,22.700898 59.686569,22.710222 59.719507,22.730032 59.790582,22.772914 59.80486,22.781614 59.851288,22.809955 59.877507,22.81396 59.933215,22.822491 59.956692,22.796155 59.959915,22.792536 59.977553,22.79083 60.002398,22.788424 60.025603,22.801422 60.030163,22.847887 59.995214,22.851008 59.999625,22.953558 60.034074,22.980202 60.042508,22.983468 60.06424,22.973902 60.071005,22.96032 60.09539,22.987185 60.105303,23.019861 60.088866,23.055867 60.088779,23.056057 60.091245,23.072917 60.100609,23.148824</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-18</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Södra Savolax</areaDesc>
+            <polygon>61.322547,26.482815 61.325586,26.411267 61.322958,26.406878 61.322684,26.398499 61.325196,26.387865 61.328484,26.385957 61.328619,26.383418 61.338924,26.360953 61.350073,26.332352 61.359558,26.31613 61.37066,26.318264 61.369396,26.301368 61.365625,26.288054 61.367433,26.286015 61.371852,26.286004 61.375879,26.287195 61.398201,26.320051 61.425469,26.265518 61.44644,26.243081 61.447827,26.246951 61.461611,26.28547 61.463957,26.293464 61.508414,26.256304 61.514241,26.255628 61.513837,26.268519 61.503894,26.268258 61.50298,26.320284 61.506306,26.322688 61.50021,26.334707 61.504308,26.349973</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-04</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Päijänne-Tavastland</areaDesc>
+            <polygon>60.757939,26.208252 60.729432,26.223774 60.716293,26.214184 60.70019,26.161434 60.69047,26.141572 60.686436,26.109639 60.716861,26.027745 60.706054,25.933259 60.735971,25.91508 60.731822,25.859003 60.714424,25.833634 60.711574,25.800468 60.708248,25.764814 60.707902,25.746731 60.718223,25.722889 60.707859,25.697208 60.691534,25.679823 60.690842,25.658649 60.693901,25.649418 60.691407,25.644281 60.680467,25.645699 60.678061,25.641518 60.680873,25.633905 60.680697,25.616783 60.677474,25.609964 60.673553,25.611738 60.671823,25.608544 60.699337,25.532096 60.703828,25.519594 60.719092,25.525391</polygon>
+            <polygon>61.322547,26.482815 61.328748,26.470587 61.338462,26.459441 61.339224,26.453523 61.343421,26.45116 61.348393,26.443809 61.352183,26.463248 61.339591,26.506852 61.334197,26.509832 61.328888,26.500851 61.322547,26.482815</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-16</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Norra Savolax</areaDesc>
+            <polygon>62.354298,28.31564 62.353902,28.32074 62.353035,28.335274 62.352432,28.364284 62.356841,28.401342 62.346312,28.435439 62.32869,28.422638 62.316713,28.437924 62.311478,28.481361 62.315625,28.499628 62.308947,28.522326 62.30072,28.538803 62.300284,28.539675 62.294755,28.539897 62.291713,28.549085 62.292759,28.560756 62.292378,28.563261 62.28975,28.566913 62.283051,28.566564 62.278278,28.580323 62.269595,28.582908 62.262196,28.601747 62.252387,28.607621 62.24046,28.637539 62.232915,28.652302 62.211923,28.658292 62.210229,28.658355 62.203943,28.65841 62.204286,28.64608 62.209045,28.631481</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-15</value>
+            </geocode>
+          </area>
+        </info>
+        <info>
+          <language>en-GB</language>
+          <category>Met</category>
+          <event>Traffic weather warning</event>
+          <urgency>Immediate</urgency>
+          <severity>Moderate</severity>
+          <certainty>Possible</certainty>
+          <eventCode>
+            <valueName>profile:cap:https://alerts.fmi.fi/cap/profile/v1.1.0</valueName>
+            <value>trafficWeather</value>
+          </eventCode>
+          <effective>2026-12-13T14:31:54+02:00</effective>
+          <senderName>Finnish Meteorological Institute</senderName>
+          <headline>REMOVED: Yellow traffic weather warning: The eastern and locally in southern parts of the country, Sun 11.30 - Mon 0.00</headline>
+          <description>REMOVED: Traffic weather warning: Bad road conditions are expected at first because of snow and blowing snow.</description>
+          <web>https://en.ilmatieteenlaitos.fi/warnings</web>
+          <contact>https://en.ilmatieteenlaitos.fi/contact-information</contact>
+          <parameter>
+            <valueName>eventCause</valueName>
+            <value>blowingSnow snow</value>
+          </parameter>
+          <parameter>
+            <valueName>color</valueName>
+            <value>yellow</value>
+          </parameter>
+          <parameter>
+            <valueName>probability</valueName>
+            <value>20</value>
+          </parameter>
+          <parameter>
+            <valueName>probabilityUom</valueName>
+            <value>%</value>
+          </parameter>
+          <parameter>
+            <valueName>typicalImpacts</valueName>
+            <value>Disruptions in traffic flow. Enhanced risk of traffic accidents.</value>
+          </parameter>
+          <area>
+            <areaDesc>Kymenlaakso</areaDesc>
+            <polygon>60.200339,26.875322 60.200191,26.764653 60.189234,26.74151 60.171326,26.656391 60.25248,26.600148 60.279407,26.582479 60.34224,26.568516 60.363833,26.560441 60.369475,26.545075 60.386106,26.5017 60.406501,26.474788 60.412031,26.492612 60.427774,26.492016 60.447411,26.485863 60.490427,26.45139 60.49083,26.449904 60.494721,26.448292 60.497327,26.462702 60.501143,26.461606 60.504483,26.46878 60.509567,26.466114 60.514424,26.470683 60.513482,26.490324 60.515025,26.494432 60.519341,26.490749 60.524209,26.498422 60.524891,26.508191 60.529611,26.512806 60.538233,26.502339 60.538954,26.490957</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-09</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>North Karelia</areaDesc>
+            <polygon>61.721883,29.559551 61.735768,29.570732 61.753426,29.609835 61.755836,29.615661 61.760444,29.638433 61.791068,29.675367 61.821955,29.68972 61.825781,29.690718 61.83065,29.691461 61.837978,29.68771 61.846589,29.677407 61.849702,29.673681 61.855252,29.665177 61.864554,29.696584 61.902779,29.631485 61.907916,29.630046 61.91339,29.614857 61.936042,29.615537 61.976977,29.66088 61.998041,29.615104 62.001676,29.610253 62.013133,29.594953 62.02485,29.56631 62.03008,29.574406 62.032976,29.56061 62.039923,29.514485 62.038801,29.506799 62.042271,29.502806 62.050423,29.4933 62.055946,29.48292</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-13</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>South Karelia</areaDesc>
+            <polygon>61.188652,29.022932 61.173451,28.985653 61.168342,28.97869 61.151005,28.956752 61.15179,28.95071 61.147823,28.942437 61.143105,28.915111 61.144305,28.90251 61.141956,28.883039 61.135238,28.872568 61.12153,28.81921 61.096627,28.808491 61.093361,28.804602 61.09286,28.801656 61.07915,28.776902 61.044634,28.714547 61.033185,28.71177 61.026565,28.710165 61.011181,28.701347 60.978366,28.683649 60.950797,28.657466 60.949293,28.654623 60.947931,28.648599 60.955163,28.615097 60.951468,28.57335 60.954585,28.552518 60.954912,28.547038 60.956321,28.537661 60.954601,28.530663 60.956748,28.523198</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-02</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Uusimaa</areaDesc>
+            <polygon>59.651187,23.215335 59.635613,22.857419 59.621409,22.742512 59.611003,22.658909 59.671495,22.700898 59.686569,22.710222 59.719507,22.730032 59.790582,22.772914 59.80486,22.781614 59.851288,22.809955 59.877507,22.81396 59.933215,22.822491 59.956692,22.796155 59.959915,22.792536 59.977553,22.79083 60.002398,22.788424 60.025603,22.801422 60.030163,22.847887 59.995214,22.851008 59.999625,22.953558 60.034074,22.980202 60.042508,22.983468 60.06424,22.973902 60.071005,22.96032 60.09539,22.987185 60.105303,23.019861 60.088866,23.055867 60.088779,23.056057 60.091245,23.072917 60.100609,23.148824</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-18</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Etelä-Savo</areaDesc>
+            <polygon>61.322547,26.482815 61.325586,26.411267 61.322958,26.406878 61.322684,26.398499 61.325196,26.387865 61.328484,26.385957 61.328619,26.383418 61.338924,26.360953 61.350073,26.332352 61.359558,26.31613 61.37066,26.318264 61.369396,26.301368 61.365625,26.288054 61.367433,26.286015 61.371852,26.286004 61.375879,26.287195 61.398201,26.320051 61.425469,26.265518 61.44644,26.243081 61.447827,26.246951 61.461611,26.28547 61.463957,26.293464 61.508414,26.256304 61.514241,26.255628 61.513837,26.268519 61.503894,26.268258 61.50298,26.320284 61.506306,26.322688 61.50021,26.334707 61.504308,26.349973</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-04</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Päijät-Häme</areaDesc>
+            <polygon>60.757939,26.208252 60.729432,26.223774 60.716293,26.214184 60.70019,26.161434 60.69047,26.141572 60.686436,26.109639 60.716861,26.027745 60.706054,25.933259 60.735971,25.91508 60.731822,25.859003 60.714424,25.833634 60.711574,25.800468 60.708248,25.764814 60.707902,25.746731 60.718223,25.722889 60.707859,25.697208 60.691534,25.679823 60.690842,25.658649 60.693901,25.649418 60.691407,25.644281 60.680467,25.645699 60.678061,25.641518 60.680873,25.633905 60.680697,25.616783 60.677474,25.609964 60.673553,25.611738 60.671823,25.608544 60.699337,25.532096 60.703828,25.519594 60.719092,25.525391</polygon>
+            <polygon>61.322547,26.482815 61.328748,26.470587 61.338462,26.459441 61.339224,26.453523 61.343421,26.45116 61.348393,26.443809 61.352183,26.463248 61.339591,26.506852 61.334197,26.509832 61.328888,26.500851 61.322547,26.482815</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-16</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Pohjois-Savo</areaDesc>
+            <polygon>62.354298,28.31564 62.353902,28.32074 62.353035,28.335274 62.352432,28.364284 62.356841,28.401342 62.346312,28.435439 62.32869,28.422638 62.316713,28.437924 62.311478,28.481361 62.315625,28.499628 62.308947,28.522326 62.30072,28.538803 62.300284,28.539675 62.294755,28.539897 62.291713,28.549085 62.292759,28.560756 62.292378,28.563261 62.28975,28.566913 62.283051,28.566564 62.278278,28.580323 62.269595,28.582908 62.262196,28.601747 62.252387,28.607621 62.24046,28.637539 62.232915,28.652302 62.211923,28.658292 62.210229,28.658355 62.203943,28.65841 62.204286,28.64608 62.209045,28.631481</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-15</value>
+            </geocode>
+          </area>
+        </info>
+      </alert>
+    </content>
+    <summary type="text">REMOVED: Traffic weather warning: Bad road conditions are expected at first because of snow and blowing snow.</summary>
+  </entry><entry>
+    <title>Yellow traffic weather warning: Locally in the eastern part of the country, Sun 14.31 - Mon 14.00</title>
+    <link type="application/cap+xml" href="https://alerts.fmi.fi/cap/2026/12-13/12-31-54Z/2.49.0.1.246.0.0.2026.29939514.307836093589640890914035670134241187731.xml" />
+    <category term="MET" />
+    <author>
+      <name>Finnish Meteorological Institute</name>
+      <uri>https://en.ilmatieteenlaitos.fi/</uri>
+      <email>cap@fmi.fi</email>
+    </author>
+    <id>urn:oid:2.49.0.1.246.0.0.2026.29939514.307836093589640890914035670134241187731</id>
+    <updated>2026-12-13T12:31:54Z</updated>
+    <published>2026-12-13T12:31:54Z</published>
+    <content type="text/xml">
+      <alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+        <identifier>urn:oid:2.49.0.1.246.0.0.2026.29939514.307836093589640890914035670134241187731</identifier>
+        <sender>urn:oid:2.49.0.0.246.0</sender>
+        <sent>2026-12-13T14:31:54+02:00</sent>
+        <status>Actual</status>
+        <msgType>Update</msgType>
+        <scope>Public</scope>
+        <code>profile:cap:https://alerts.fmi.fi/cap/profile/v1.1.0</code>
+        <code>profile:cap:https://git.smhi.se/metcoop/metcoop-cap-profile/blob/version-1.0/metcoop-cap-profile.md</code>
+        <references>urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29768332.307836093589640890914035670134241187731,2026-12-11T14:58:52+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29906136.307836093589640890914035670134241187731,2026-12-13T05:15:36+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29787417.307836093589640890914035670134241187731,2026-12-11T20:16:57+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29819247.307836093589640890914035670134241187731,2026-12-12T05:07:27+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29746641.307836093589640890914035670134241187731,2026-12-11T08:57:21+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29800833.307836093589640890914035670134241187731,2026-12-12T00:00:33+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29841073.307836093589640890914035670134241187731,2026-12-12T11:11:13+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29887703.307836093589640890914035670134241187731,2026-12-13T00:08:23+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29928630.307836093589640890914035670134241187731,2026-12-13T11:30:30+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29831790.307836093589640890914035670134241187731,2026-12-12T08:36:30+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29819495.307836093589640890914035670134241187731,2026-12-12T05:11:35+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29854397.307836093589640890914035670134241187731,2026-12-12T14:53:17+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29874219.307836093589640890914035670134241187731,2026-12-12T20:23:39+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29732941.307836093589640890914035670134241187731,2026-12-11T05:09:01+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29757457.307836093589640890914035670134241187731,2026-12-11T11:57:37+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29779100.307836093589640890914035670134241187731,2026-12-11T17:58:20+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29917988.307836093589640890914035670134241187731,2026-12-13T08:33:08+02:00 urn:oid:2.49.0.0.246.0,urn:oid:2.49.0.1.246.0.0.2026.29864665.307836093589640890914035670134241187731,2026-12-12T17:44:25+02:00</references>
+        <info>
+          <language>fi-FI</language>
+          <category>Met</category>
+          <event>Liikennesää</event>
+          <urgency>Immediate</urgency>
+          <severity>Moderate</severity>
+          <certainty>Possible</certainty>
+          <eventCode>
+            <valueName>profile:cap:https://alerts.fmi.fi/cap/profile/v1.1.0</valueName>
+            <value>trafficWeather</value>
+          </eventCode>
+          <onset>2026-12-13T14:31:54+02:00</onset>
+          <expires>2026-12-14T14:00:00+02:00</expires>
+          <senderName>Ilmatieteen laitos</senderName>
+          <headline>Keltainen liikennesää: Paikoin maan itäosa, su 14.31 - ma 14.00</headline>
+          <description>Liikennesää: Ajokeli on huono aluksi lumisateen vuoksi.</description>
+          <web>https://www.ilmatieteenlaitos.fi/varoitukset</web>
+          <contact>https://www.ilmatieteenlaitos.fi/yhteystiedot</contact>
+          <parameter>
+            <valueName>eventCause</valueName>
+            <value>snow</value>
+          </parameter>
+          <parameter>
+            <valueName>color</valueName>
+            <value>yellow</value>
+          </parameter>
+          <parameter>
+            <valueName>probability</valueName>
+            <value>40</value>
+          </parameter>
+          <parameter>
+            <valueName>probabilityUom</valueName>
+            <value>%</value>
+          </parameter>
+          <parameter>
+            <valueName>typicalImpacts</valueName>
+            <value>Liikenteen sujuvuus heikentyy ja keskinopeus laskee. Onnettomuusriski on kohonnut.</value>
+          </parameter>
+          <area>
+            <areaDesc>Pohjois-Karjala</areaDesc>
+            <polygon>61.721883,29.559551 61.735768,29.570732 61.753426,29.609835 61.755836,29.615661 61.760444,29.638433 61.791068,29.675367 61.821955,29.68972 61.825781,29.690718 61.83065,29.691461 61.837978,29.68771 61.846589,29.677407 61.849702,29.673681 61.855252,29.665177 61.864554,29.696584 61.902779,29.631485 61.907916,29.630046 61.91339,29.614857 61.936042,29.615537 61.976977,29.66088 61.998041,29.615104 62.001676,29.610253 62.013133,29.594953 62.02485,29.56631 62.03008,29.574406 62.032976,29.56061 62.039923,29.514485 62.038801,29.506799 62.042271,29.502806 62.050423,29.4933 62.055946,29.48292</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-13</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Etelä-Karjala</areaDesc>
+            <polygon>61.188652,29.022932 61.173451,28.985653 61.168342,28.97869 61.151005,28.956752 61.15179,28.95071 61.147823,28.942437 61.143105,28.915111 61.144305,28.90251 61.141956,28.883039 61.135238,28.872568 61.12153,28.81921 61.096627,28.808491 61.093361,28.804602 61.09286,28.801656 61.07915,28.776902 61.044634,28.714547 61.033185,28.71177 61.026565,28.710165 61.011181,28.701347 60.978366,28.683649 60.950797,28.657466 60.949293,28.654623 60.947931,28.648599 60.955163,28.615097 60.951468,28.57335 60.954585,28.552518 60.954912,28.547038 60.956321,28.537661 60.954601,28.530663 60.956748,28.523198</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-02</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Etelä-Savo</areaDesc>
+            <polygon>61.322547,26.482815 61.325586,26.411267 61.322958,26.406878 61.322684,26.398499 61.325196,26.387865 61.328484,26.385957 61.328619,26.383418 61.338924,26.360953 61.350073,26.332352 61.359558,26.31613 61.37066,26.318264 61.369396,26.301368 61.365625,26.288054 61.367433,26.286015 61.371852,26.286004 61.375879,26.287195 61.398201,26.320051 61.425469,26.265518 61.44644,26.243081 61.447827,26.246951 61.461611,26.28547 61.463957,26.293464 61.508414,26.256304 61.514241,26.255628 61.513837,26.268519 61.503894,26.268258 61.50298,26.320284 61.506306,26.322688 61.50021,26.334707 61.504308,26.349973</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-04</value>
+            </geocode>
+          </area>
+        </info>
+        <info>
+          <language>sv-FI</language>
+          <category>Met</category>
+          <event>Trafikvädret</event>
+          <urgency>Immediate</urgency>
+          <severity>Moderate</severity>
+          <certainty>Possible</certainty>
+          <eventCode>
+            <valueName>profile:cap:https://alerts.fmi.fi/cap/profile/v1.1.0</valueName>
+            <value>trafficWeather</value>
+          </eventCode>
+          <onset>2026-12-13T14:31:54+02:00</onset>
+          <expires>2026-12-14T14:00:00+02:00</expires>
+          <senderName>Meteorologiska institutet</senderName>
+          <headline>Gul trafikvädret: Lokalt i landets östra del, sö 14.31 - må 14.00</headline>
+          <description>Trafikvädret: Väglaget är dåligt till en början p.g.a. Snöfall.</description>
+          <web>https://sv.ilmatieteenlaitos.fi/varningar</web>
+          <contact>https://sv.ilmatieteenlaitos.fi/kontaktuppgifter</contact>
+          <parameter>
+            <valueName>eventCause</valueName>
+            <value>snow</value>
+          </parameter>
+          <parameter>
+            <valueName>color</valueName>
+            <value>yellow</value>
+          </parameter>
+          <parameter>
+            <valueName>probability</valueName>
+            <value>40</value>
+          </parameter>
+          <parameter>
+            <valueName>probabilityUom</valueName>
+            <value>%</value>
+          </parameter>
+          <parameter>
+            <valueName>typicalImpacts</valueName>
+            <value>Trafikens smidighet försämras och medelhastigheten sjunker. Ökad olycksrisk.</value>
+          </parameter>
+          <area>
+            <areaDesc>Norra Karelen</areaDesc>
+            <polygon>61.721883,29.559551 61.735768,29.570732 61.753426,29.609835 61.755836,29.615661 61.760444,29.638433 61.791068,29.675367 61.821955,29.68972 61.825781,29.690718 61.83065,29.691461 61.837978,29.68771 61.846589,29.677407 61.849702,29.673681 61.855252,29.665177 61.864554,29.696584 61.902779,29.631485 61.907916,29.630046 61.91339,29.614857 61.936042,29.615537 61.976977,29.66088 61.998041,29.615104 62.001676,29.610253 62.013133,29.594953 62.02485,29.56631 62.03008,29.574406 62.032976,29.56061 62.039923,29.514485 62.038801,29.506799 62.042271,29.502806 62.050423,29.4933 62.055946,29.48292</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-13</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Södra Karelen</areaDesc>
+            <polygon>61.188652,29.022932 61.173451,28.985653 61.168342,28.97869 61.151005,28.956752 61.15179,28.95071 61.147823,28.942437 61.143105,28.915111 61.144305,28.90251 61.141956,28.883039 61.135238,28.872568 61.12153,28.81921 61.096627,28.808491 61.093361,28.804602 61.09286,28.801656 61.07915,28.776902 61.044634,28.714547 61.033185,28.71177 61.026565,28.710165 61.011181,28.701347 60.978366,28.683649 60.950797,28.657466 60.949293,28.654623 60.947931,28.648599 60.955163,28.615097 60.951468,28.57335 60.954585,28.552518 60.954912,28.547038 60.956321,28.537661 60.954601,28.530663 60.956748,28.523198</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-02</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Södra Savolax</areaDesc>
+            <polygon>61.322547,26.482815 61.325586,26.411267 61.322958,26.406878 61.322684,26.398499 61.325196,26.387865 61.328484,26.385957 61.328619,26.383418 61.338924,26.360953 61.350073,26.332352 61.359558,26.31613 61.37066,26.318264 61.369396,26.301368 61.365625,26.288054 61.367433,26.286015 61.371852,26.286004 61.375879,26.287195 61.398201,26.320051 61.425469,26.265518 61.44644,26.243081 61.447827,26.246951 61.461611,26.28547 61.463957,26.293464 61.508414,26.256304 61.514241,26.255628 61.513837,26.268519 61.503894,26.268258 61.50298,26.320284 61.506306,26.322688 61.50021,26.334707 61.504308,26.349973</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-04</value>
+            </geocode>
+          </area>
+        </info>
+        <info>
+          <language>en-GB</language>
+          <category>Met</category>
+          <event>Traffic weather warning</event>
+          <urgency>Immediate</urgency>
+          <severity>Moderate</severity>
+          <certainty>Possible</certainty>
+          <eventCode>
+            <valueName>profile:cap:https://alerts.fmi.fi/cap/profile/v1.1.0</valueName>
+            <value>trafficWeather</value>
+          </eventCode>
+          <onset>2026-12-13T14:31:54+02:00</onset>
+          <expires>2026-12-14T14:00:00+02:00</expires>
+          <senderName>Finnish Meteorological Institute</senderName>
+          <headline>Yellow traffic weather warning: Locally in the eastern part of the country, Sun 14.31 - Mon 14.00</headline>
+          <description>Traffic weather warning: Bad road conditions are expected at first because of snow.</description>
+          <web>https://en.ilmatieteenlaitos.fi/warnings</web>
+          <contact>https://en.ilmatieteenlaitos.fi/contact-information</contact>
+          <parameter>
+            <valueName>eventCause</valueName>
+            <value>snow</value>
+          </parameter>
+          <parameter>
+            <valueName>color</valueName>
+            <value>yellow</value>
+          </parameter>
+          <parameter>
+            <valueName>probability</valueName>
+            <value>40</value>
+          </parameter>
+          <parameter>
+            <valueName>probabilityUom</valueName>
+            <value>%</value>
+          </parameter>
+          <parameter>
+            <valueName>typicalImpacts</valueName>
+            <value>Disruptions in traffic flow. Enhanced risk of traffic accidents.</value>
+          </parameter>
+          <area>
+            <areaDesc>North Karelia</areaDesc>
+            <polygon>61.721883,29.559551 61.735768,29.570732 61.753426,29.609835 61.755836,29.615661 61.760444,29.638433 61.791068,29.675367 61.821955,29.68972 61.825781,29.690718 61.83065,29.691461 61.837978,29.68771 61.846589,29.677407 61.849702,29.673681 61.855252,29.665177 61.864554,29.696584 61.902779,29.631485 61.907916,29.630046 61.91339,29.614857 61.936042,29.615537 61.976977,29.66088 61.998041,29.615104 62.001676,29.610253 62.013133,29.594953 62.02485,29.56631 62.03008,29.574406 62.032976,29.56061 62.039923,29.514485 62.038801,29.506799 62.042271,29.502806 62.050423,29.4933 62.055946,29.48292</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-13</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>South Karelia</areaDesc>
+            <polygon>61.188652,29.022932 61.173451,28.985653 61.168342,28.97869 61.151005,28.956752 61.15179,28.95071 61.147823,28.942437 61.143105,28.915111 61.144305,28.90251 61.141956,28.883039 61.135238,28.872568 61.12153,28.81921 61.096627,28.808491 61.093361,28.804602 61.09286,28.801656 61.07915,28.776902 61.044634,28.714547 61.033185,28.71177 61.026565,28.710165 61.011181,28.701347 60.978366,28.683649 60.950797,28.657466 60.949293,28.654623 60.947931,28.648599 60.955163,28.615097 60.951468,28.57335 60.954585,28.552518 60.954912,28.547038 60.956321,28.537661 60.954601,28.530663 60.956748,28.523198</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-02</value>
+            </geocode>
+          </area>
+          <area>
+            <areaDesc>Etelä-Savo</areaDesc>
+            <polygon>61.322547,26.482815 61.325586,26.411267 61.322958,26.406878 61.322684,26.398499 61.325196,26.387865 61.328484,26.385957 61.328619,26.383418 61.338924,26.360953 61.350073,26.332352 61.359558,26.31613 61.37066,26.318264 61.369396,26.301368 61.365625,26.288054 61.367433,26.286015 61.371852,26.286004 61.375879,26.287195 61.398201,26.320051 61.425469,26.265518 61.44644,26.243081 61.447827,26.246951 61.461611,26.28547 61.463957,26.293464 61.508414,26.256304 61.514241,26.255628 61.513837,26.268519 61.503894,26.268258 61.50298,26.320284 61.506306,26.322688 61.50021,26.334707 61.504308,26.349973</polygon>
+            <geocode>
+              <valueName>ISO 3166-2</valueName>
+              <value>FI-04</value>
+            </geocode>
+          </area>
+        </info>
+      </alert>
+    </content>
+    <summary type="text">Traffic weather warning: Bad road conditions are expected at first because of snow.</summary>
+  </entry>

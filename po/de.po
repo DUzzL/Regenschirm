@@ -388,8 +388,8 @@ msgstr "Niedrig"
 msgid "Notifications"
 msgstr "Benachrichtigungen"
 
-msgid "Notify me about new DWD warnings"
-msgstr "Bei neuen DWD-Warnungen benachrichtigen"
+msgid "Notify me about new weather warnings"
+msgstr "Bei neuen Wetterwarnungen benachrichtigen"
 
 msgid "Notify me when rain is expected within the next hour"
 msgstr "Benachrichtigen, wenn in der nächsten Stunde Regen erwartet wird"
@@ -570,6 +570,18 @@ msgstr "Ein Vollmond kann hinter Wolken verborgen sein, während eine schmale Si
 
 msgid "DWD via Bright Sky; regional analysis: DWD ICON via Open-Meteo"
 msgstr "DWD über Bright Sky; regionale Analyse: DWD ICON über Open-Meteo"
+
+msgid "Open-Meteo; regional analysis: Open-Meteo"
+msgstr "Open-Meteo; regionale Analyse: Open-Meteo"
+
+msgid "{provider}; regional analysis: Open-Meteo"
+msgstr "{provider}; regionale Analyse: Open-Meteo"
+
+msgid "{provider}; hourly curve: Open-Meteo (CAMS)"
+msgstr "{provider}; Stundenverlauf: Open-Meteo (CAMS)"
+
+msgid "Weather forecast and rain radar, using national weather services and Open-Meteo."
+msgstr "Wettervorhersage und Regenradar mit nationalen Wetterdiensten und Open-Meteo."
 
 msgid "The illuminated fraction describes the phase, but not whether the moon is visible through clouds."
 msgstr "Der beleuchtete Anteil beschreibt die Mondphase, aber nicht, ob der Mond durch Wolken sichtbar ist."
@@ -778,8 +790,8 @@ msgstr "Blitzgebiet"
 msgid "GNOME Notification Center"
 msgstr "GNOME-Benachrichtigungszentrale"
 
-msgid "Replaces the built-in GNOME Weather widget with DWD forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed."
-msgstr "Ersetzt das eingebaute GNOME-Wetter-Widget durch DWD-Vorhersagen, Regenradar-Nowcast und Warnungen. Funktioniert auch bei geschlossener App."
+msgid "Replaces the built-in GNOME Weather widget with weather forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed."
+msgstr "Ersetzt das eingebaute GNOME-Wetter-Widget durch Wettervorhersagen, Regenradar-Nowcast und Warnungen. Funktioniert auch bei geschlossener App."
 
 msgid "Replace GNOME Weather widget"
 msgstr "GNOME-Wetter-Widget ersetzen"
@@ -1031,8 +1043,8 @@ msgstr "Positiver Einfluss"
 msgid "Recommendations"
 msgstr "Empfehlungen"
 
-msgid "Regenschirm checks every 15 minutes while it runs in the background. DWD warnings, radar, thunderstorms and pollen cover Germany only."
-msgstr "Regenschirm prüft alle 15 Minuten, während die App im Hintergrund läuft. DWD-Warnungen, Radar, Gewitter und Pollen gelten nur für Deutschland."
+msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms and pollen depend on the national service covering your location."
+msgstr "Regenschirm prüft alle 15 Minuten, während die App im Hintergrund läuft. Warnungen, Radar, Gewitter und Pollen hängen vom nationalen Wetterdienst am Standort ab."
 
 msgid "Rheumatism"
 msgstr "Rheuma"
@@ -1304,11 +1316,14 @@ msgstr "Mittel (150 km)"
 msgid "Large (200 km)"
 msgstr "Groß (200 km)"
 
-msgid "Whole Germany"
-msgstr "Ganz Deutschland"
+msgid "Maximum (500 km)"
+msgstr "Maximal (500 km)"
 
-msgid "Larger area = slower download from Bright Sky. Small is fastest and kindest to the server."
-msgstr "Größerer Ausschnitt = langsamere Abfrage bei Bright Sky. Klein ist am schnellsten und am schonendsten für den Server."
+msgid "Larger area = slower download. Small is fastest and kindest to the providers."
+msgstr "Je größer der Ausschnitt, desto langsamer die Abfrage. Klein ist am schnellsten und schont die Anbieter."
+
+msgid "Radar coverage depends on the national weather service"
+msgstr "Die Radar-Abdeckung hängt vom nationalen Wetterdienst ab"
 
 msgid "Reset north"
 msgstr "Nach Norden ausrichten"

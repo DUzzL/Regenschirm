@@ -14,7 +14,7 @@ pub const BASE: &str = "https://api.brightsky.dev";
 const BODY_LIMIT: u64 = 10 * 1024 * 1024;
 
 /// The radar answer holds up to 64 frames of a 601x601 grid (1001x1001 for
-/// the 500 km whole-Germany request). With rain over the whole grid zlib
+/// the 500 km request). With rain over the whole grid zlib
 /// saves little, so the default limit fails exactly when the radar matters
 /// most. Sized for incompressible 1001x1001 frames plus base64 expansion.
 const RADAR_BODY_LIMIT: u64 = 128 * 1024 * 1024;
@@ -45,7 +45,16 @@ pub fn http_agent() -> &'static ureq::Agent {
 }
 
 pub fn parse_ts(s: &str) -> Option<DateTime<FixedOffset>> {
-    DateTime::parse_from_rfc3339(s).ok()
+    if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
+        return Some(dt);
+    }
+    // Some providers (GeoSphere, ECCC) omit the seconds: 13:00+00:00.
+    let bytes = s.as_bytes();
+    if bytes.len() > 16 && matches!(bytes[16], b'+' | b'-' | b'Z' | b'z') {
+        let with_seconds = format!("{}:00{}", &s[..16], &s[16..]);
+        return DateTime::parse_from_rfc3339(&with_seconds).ok();
+    }
+    None
 }
 
 fn get_json<T: DeserializeOwned>(path: &str, params: &[(&str, String)]) -> ApiResult<T> {
@@ -130,10 +139,18 @@ fn loc_params(lat: f64, lon: f64, tz: &str) -> Vec<(&'static str, String)> {
 }
 
 pub fn current_weather(lat: f64, lon: f64, tz: &str) -> ApiResult<CurrentResponse> {
+    crate::provider::current_weather(lat, lon, tz)
+}
+
+pub(crate) fn brightsky_current_weather(lat: f64, lon: f64, tz: &str) -> ApiResult<CurrentResponse> {
     get_json("/current_weather", &loc_params(lat, lon, tz))
 }
 
 pub fn weather(lat: f64, lon: f64, date: &str, last_date: &str, tz: &str) -> ApiResult<WeatherResponse> {
+    crate::provider::weather(lat, lon, date, last_date, tz)
+}
+
+pub(crate) fn brightsky_weather(lat: f64, lon: f64, date: &str, last_date: &str, tz: &str) -> ApiResult<WeatherResponse> {
     let mut p = loc_params(lat, lon, tz);
     p.push(("date", date.to_string()));
     p.push(("last_date", last_date.to_string()));
@@ -143,6 +160,16 @@ pub fn weather(lat: f64, lon: f64, date: &str, last_date: &str, tz: &str) -> Api
 /// Like `weather`, but treats HTTP 404 (no station observations for that
 /// date/place) as `Ok(None)` so a single missing year does not hide the rest.
 pub fn weather_optional(
+    lat: f64,
+    lon: f64,
+    date: &str,
+    last_date: &str,
+    tz: &str,
+) -> ApiResult<Option<WeatherResponse>> {
+    crate::provider::history_day(lat, lon, date, last_date, tz)
+}
+
+pub(crate) fn brightsky_weather_optional(
     lat: f64,
     lon: f64,
     date: &str,
@@ -161,18 +188,21 @@ pub fn weather_optional(
     }
 }
 
-pub fn alerts(lat: f64, lon: f64, tz: &str) -> ApiResult<AlertsResponse> {
+pub(crate) fn brightsky_alerts(lat: f64, lon: f64, tz: &str) -> ApiResult<AlertsResponse> {
     get_json("/alerts", &loc_params(lat, lon, tz))
 }
 
 pub fn radar(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str, tz: &str) -> ApiResult<RadarResponse> {
+    if crate::provider::resolve(lat, lon) != crate::provider::ProviderId::Dwd {
+        return Ok(RadarResponse { radar: Vec::new(), bbox: None });
+    }
     let mut p = loc_params(lat, lon, tz);
     p.push(("distance", distance.to_string()));
     p.push(("format", "compressed".to_string()));
     p.push(("date", date.to_string()));
     p.push(("last_date", last_date.to_string()));
     // Large-area requests need much longer than small ones (300 km measured
-    // ~100 s, the 500 km whole-Germany request ~140-180 s); give only those
+    // ~100 s, the 500 km request ~140-180 s); give only those
     // the bigger budget.
     let timeout = if distance > 200_000 {
         Duration::from_secs(300)
@@ -293,6 +323,13 @@ pub struct Alert {
     #[serde(default)] pub instruction_de: Option<String>,
     #[serde(default)] pub instruction_en: Option<String>,
     #[serde(default)] pub source: AlertSource,
+    /// Explicit civil-protection flag for non-DE providers (None = legacy
+    /// rule: everything except DWD is civil).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_civil: Option<bool>,
+    /// Free-form source badge for non-DE providers ("VMA", "NWS Civil", …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert_source_label: Option<String>,
     #[serde(default)] pub external_id: Option<String>,
     #[serde(default)] pub area_desc: Option<String>,
     #[serde(default)] pub sender_name: Option<String>,
@@ -347,8 +384,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_current_fixture() {
-        let r: CurrentResponse = serde_json::from_str(include_str!("../../../tests/fixtures/current_weather.json")).unwrap();
+    fn parse_current_fixture() {        let r: CurrentResponse = serde_json::from_str(include_str!("../../../tests/fixtures/current_weather.json")).unwrap();
         assert!(r.weather.temperature.is_some());
         assert!(r.weather.timestamp.contains('T'));
         assert!(r.weather.solar_60.is_some());
@@ -390,6 +426,9 @@ mod tests {
     #[test]
     fn parse_timestamps() {
         assert!(parse_ts("2026-11-23T00:30:00+01:00").is_some());
+        assert!(parse_ts("2026-12-13T13:00+00:00").is_some());
+        assert!(parse_ts("2026-12-13T13:15+01:00").is_some());
+        assert!(parse_ts("2026-12-13T13:00Z").is_some());
         assert!(parse_ts("not a date").is_none());
     }
 

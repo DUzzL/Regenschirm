@@ -89,7 +89,7 @@ fn card(a: &Alert, units: &Units) -> gtk::Box {
     let badge_text = if a.is_cancel {
         tr("All-clear")
     } else {
-        regenschirm_core::alerts::source_label(a.source)
+        regenschirm_core::alerts::alert_source_label(a)
     };
     let badge = gtk::Label::new(Some(&badge_text));
     badge.add_css_class("alert-badge");

@@ -76,6 +76,10 @@ pub struct WidgetConfig {
     pub pollen_filter: Vec<String>,
     #[serde(default = "default_weather_background")]
     pub weather_background: bool,
+    /// Active weather provider key (e.g. "dwd", "smhi"); the shell widget
+    /// only implements DWD and falls back to Open-Meteo for everything else.
+    #[serde(default)]
+    pub provider: Option<String>,
 }
 
 fn default_weather_background() -> bool {
@@ -170,6 +174,9 @@ fn build_config(
 
     WidgetConfig {
         location_mode: input.location_mode.clone(),
+        provider: lat.zip(lon).map(|(la, lo)| {
+            regenschirm_core::provider::resolve(la, lo).as_key().to_string()
+        }),
         lat,
         lon,
         place,
@@ -522,6 +529,7 @@ mod tests {
         assert_eq!(city.location_mode, "city");
         assert_eq!((city.lat, city.lon), (Some(52.52), Some(13.4)));
         assert_eq!(city.place.as_deref(), Some("Berlin"));
+        assert_eq!(city.provider.as_deref(), Some("dwd"));
 
         // Automatic mode with no city set must not fall back to (0, 0).
         let empty = build_config(&inputs("city", "", 0.0, 0.0), None, None);
@@ -546,6 +554,7 @@ mod tests {
             language: "de".into(),
             pollen_filter: Vec::new(),
             weather_background: true,
+            provider: None,
         };
         let preserved = build_config(&inputs("auto", "", 0.0, 0.0), None, Some(&previous));
         assert_eq!((preserved.lat, preserved.lon), (Some(53.5), Some(9.9)));

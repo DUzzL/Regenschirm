@@ -368,6 +368,8 @@ mod tests {
             instruction_de: None,
             instruction_en: None,
             source: crate::api::AlertSource::Dwd,
+            is_civil: None,
+            alert_source_label: None,
             external_id: None,
             area_desc: None,
             sender_name: None,

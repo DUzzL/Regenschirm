@@ -44,6 +44,7 @@ pub struct CurrentSection {
     briefing_label: gtk::Label,
     briefing_target: Rc<Cell<Option<BriefingTarget>>>,
     metric_details: Rc<RefCell<HashMap<MetricKind, MetricDetail>>>,
+    provider: Rc<Cell<Option<regenschirm_core::provider::ProviderId>>>,
     units: Rc<Cell<Option<Units>>>,
     pinned_row: gtk::FlowBox,
     pub tiles: gtk::FlowBox,
@@ -169,9 +170,14 @@ impl CurrentSection {
             high_low, feels_like, briefing_btn, briefing_label,
             briefing_target: Rc::new(Cell::new(None)),
             metric_details: Rc::new(RefCell::new(HashMap::new())),
+            provider: Rc::new(Cell::new(None)),
             units: Rc::new(Cell::new(None)),
             pinned_row, tiles, parent: parent.downgrade(),
         }
+    }
+
+    pub fn set_provider(&self, id: Option<regenschirm_core::provider::ProviderId>) {
+        self.provider.set(id);
     }
 
     pub fn connect_briefing_clicked(&self, f: impl Fn(BriefingTarget) + 'static) {
@@ -302,6 +308,7 @@ impl CurrentSection {
                 uv_peak_time: (kind == MetricKind::UvIndex).then(|| uv_peak_time.clone()).flatten(),
                 biowetter: (kind == MetricKind::Biowetter).then(|| bio.cloned()).flatten(),
                 fire_danger: (kind == MetricKind::FireDanger).then(|| fire.cloned()).flatten(),
+                provider: self.provider.get(),
                 settings: Some(settings.clone()),
             };
             detail_store.borrow_mut().insert(kind, detail.clone());
@@ -889,6 +896,7 @@ fn moon_detail(parts: &MoonParts, settings: &Settings) -> MetricDetail {
         uv_peak_time: None,
         biowetter: None,
         fire_danger: None,
+        provider: None,
         settings: Some(settings.clone()),
     }
 }

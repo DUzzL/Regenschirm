@@ -18,6 +18,9 @@ pub struct DwdUvReport {
     pub dayafter: Option<u8>,
 }
 
+/// Provider-neutral name for an official UV report.
+pub type OfficialUvReport = DwdUvReport;
+
 impl DwdUvReport {
     /// Align DWD's `today` / `tomorrow` / `dayafter` fields with the actual
     /// calendar date (e.g. before DWD's 07:30 update or when read from cache).

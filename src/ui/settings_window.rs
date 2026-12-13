@@ -164,14 +164,18 @@ pub fn build(
     let radar = adw::PreferencesGroup::new();
     radar.set_title(&tr("Radar"));
     radar.set_description(Some(
-        &tr("Larger area = slower download from Bright Sky. Small is fastest and kindest to the server."),
+        &tr("Larger area = slower download. Small is fastest and kindest to the providers."),
     ));
     let coverage = combo(settings, "radar-coverage", &tr("Radar coverage"), &[
         ("Small (100 km)", "100km"),
         ("Medium (150 km)", "150km"),
         ("Large (200 km)", "200km"),
-        ("Whole Germany", "germany"),
+        ("Maximum (500 km)", "500km"),
     ]);
+    // Releases before 1.4.2 stored "germany"; show it as the 500 km tier.
+    if settings.string("radar-coverage") == "germany" {
+        coverage.set_selected(3);
+    }
     radar.add(&coverage);
     let autoplay = adw::SwitchRow::new();
     autoplay.set_title(&tr("Autoplay"));
@@ -188,7 +192,7 @@ pub fn build(
     let notifications = adw::PreferencesGroup::new();
     notifications.set_title(&tr("Notifications"));
     notifications.set_description(Some(
-        &tr("Regenschirm checks every 15 minutes while it runs in the background. DWD warnings, radar, thunderstorms and pollen cover Germany only."),
+        &tr("Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms and pollen depend on the national service covering your location."),
     ));
 
     let status_row = adw::ActionRow::new();
@@ -213,7 +217,7 @@ pub fn build(
     let warnings = notify_switch(
         settings, "notify-warnings",
         &tr("Weather warnings"),
-        &tr("Notify me about new DWD warnings"),
+        &tr("Notify me about new weather warnings"),
         &status_row, &update_status, &requesting,
     );
     let min_severity = combo(
@@ -563,7 +567,7 @@ fn shell_widget_group(settings: &Settings) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
     group.set_title(&tr("GNOME Notification Center"));
     group.set_description(Some(&tr(
-        "Replaces the built-in GNOME Weather widget with DWD forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed.",
+        "Replaces the built-in GNOME Weather widget with weather forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed.",
     )));
 
     let toggle = adw::SwitchRow::new();

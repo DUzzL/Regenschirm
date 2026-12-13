@@ -361,12 +361,12 @@ private fun GeneralTab(
     SectionTitle(tr("Radar"))
     ChoiceRow(
         title = tr("Coverage"),
-        selectedValue = settings.radarCoverage,
+        selectedValue = if (settings.radarCoverage == "germany") "500km" else settings.radarCoverage,
         options = listOf(
             "100km" to tr("Small (100 km)"),
             "150km" to tr("Medium (150 km)"),
             "200km" to tr("Large (200 km)"),
-            "germany" to tr("Whole Germany"),
+            "500km" to tr("Maximum (500 km)"),
         ),
         onSelect = { value -> viewModel.applySettings { it.copy(radarCoverage = value) } },
     )
@@ -504,7 +504,7 @@ private fun NotificationsTab(
 
     SwitchRow(
         title = tr("Weather warnings"),
-        subtitle = tr("Notify me about new DWD warnings"),
+        subtitle = tr("Notify me about new weather warnings"),
         checked = settings.notifyWarnings,
         onChecked = { on ->
             if (on) maybeAskPermission()
@@ -552,7 +552,7 @@ private fun NotificationsTab(
     )
     Spacer(modifier = Modifier.height(8.dp))
     Text(
-        text = tr("Regenschirm checks every 15 minutes while it runs in the background. DWD warnings, radar, thunderstorms and pollen cover Germany only."),
+        text = tr("Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms and pollen depend on the national service covering your location."),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

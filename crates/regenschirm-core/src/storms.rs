@@ -82,8 +82,21 @@ pub fn bucket_ts(ts: &str) -> Option<i64> {
 }
 
 impl StormData {
+    /// Build from parsed parts (non-DWD providers with point strikes).
+    pub fn from_parts(
+        cells: BTreeMap<i64, Vec<StormCell>>,
+        areas: BTreeMap<i64, Vec<LightningArea>>,
+    ) -> Self {
+        Self { cells, areas }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.cells.is_empty() && self.areas.is_empty()
+    }
+
+    /// Total storm cells across all buckets (tests/diagnostics).
+    pub fn total_cells(&self) -> usize {
+        self.cells.values().map(|v| v.len()).sum()
     }
 
     /// Features for a 5-minute bucket.

@@ -29,7 +29,7 @@ class WidgetDataCacheTest {
         condition = "Dry", todayMinC = 10.0, todayMaxC = 18.0,
         todayMinText = "10,0 °C", todayMaxText = "18,0 °C",
         windKmh = 10.0, gustKmh = null, windText = "10 km/h", gustText = null,
-        warning = null, rainNowcast = null, stormNowcast = null,
+        warning = null, rainNowcast = null, hasRainNowcast = true, stormNowcast = null,
         nextHours = emptyList(), sunrise = null, sunset = null,
         sunriseText = null, sunsetText = null, uvIndex = null,
         pollenLabel = null, aqi = null, hasActiveCivilAlert = false,

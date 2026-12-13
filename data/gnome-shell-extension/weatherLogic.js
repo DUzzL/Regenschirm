@@ -841,3 +841,106 @@ export function formatStormNowcast(nc, de) {
     }
     return head;
 }
+
+/** Bounding-box gate matching the dashboard's DWD coverage checks. */
+export function isInGermanyBbox(lat, lon) {
+    return typeof lat === 'number' && typeof lon === 'number' &&
+        lat >= 47.2 && lat <= 55.1 && lon >= 5.8 && lon <= 15.1;
+}
+
+/** The app writes the resolved provider; legacy configs guess from the bbox. */
+export function usesDwd(config, lat, lon) {
+    return config?.provider
+        ? config.provider === 'dwd'
+        : isInGermanyBbox(lat, lon);
+}
+
+/** WMO weather code -> canonical Regenschirm icon/condition. */
+export function wmoIcon(code, isDay) {
+    const day = isDay === undefined || isDay === null ? true : !!isDay;
+    switch (code) {
+    case 0: return {condition: 'dry', icon: day ? 'clear-day' : 'clear-night'};
+    case 1: case 2: return {condition: 'dry', icon: day ? 'partly-cloudy-day' : 'partly-cloudy-night'};
+    case 3: return {condition: 'dry', icon: 'cloudy'};
+    case 45: case 48: return {condition: 'fog', icon: 'fog'};
+    case 51: case 53: case 55: case 56: case 57:
+    case 61: case 63: case 65: case 66: case 67:
+    case 80: case 81: case 82: return {condition: 'rain', icon: 'rain'};
+    case 71: case 73: case 75: case 77: case 85: case 86:
+        return {condition: 'snow', icon: 'snow'};
+    case 95: case 96: case 99: return {condition: 'thunderstorm', icon: 'thunderstorm'};
+    default: return {condition: 'dry', icon: 'cloudy'};
+    }
+}
+
+function num(v) {
+    return typeof v === 'number' && !Number.isNaN(v) ? v : null;
+}
+
+/**
+ * Open-Meteo with timezone=auto returns wall times without an offset plus
+ * utc_offset_seconds. Append it, otherwise Date.parse() reads the wall time
+ * as the *device's* zone and shifts every hour for foreign locations.
+ */
+export function omStamp(t, offsetSeconds) {
+    if (typeof t !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(t))
+        return t;
+    if (/(Z|[+-]\d{2}:\d{2})$/.test(t))
+        return t;
+    const off = typeof offsetSeconds === 'number' && !Number.isNaN(offsetSeconds) ? offsetSeconds : 0;
+    const sign = off < 0 ? '-' : '+';
+    const abs = Math.abs(off);
+    const hh = String(Math.floor(abs / 3600)).padStart(2, '0');
+    const mm = String(Math.floor((abs % 3600) / 60)).padStart(2, '0');
+    const base = t.length === 16 ? `${t}:00` : t;
+    return `${base}${sign}${hh}:${mm}`;
+}
+
+/** Open-Meteo /v1/forecast response -> Bright Sky shaped current weather. */
+export function openMeteoCurrent(resp) {
+    const c = resp?.current;
+    if (!c)
+        return null;
+    const {condition, icon} = wmoIcon(c.weather_code ?? 3, c.is_day === 1);
+    return {weather: {
+        timestamp: omStamp(c.time ?? '', resp?.utc_offset_seconds),
+        temperature: num(c.temperature_2m),
+        dew_point: num(c.dew_point_2m),
+        relative_humidity: num(c.relative_humidity_2m),
+        pressure_msl: num(c.pressure_msl),
+        cloud_cover: num(c.cloud_cover),
+        precipitation_60: num(c.precipitation),
+        sunshine_60: null,
+        solar_60: num(c.shortwave_radiation) === null ? null : c.shortwave_radiation / 1000,
+        wind_speed_10: num(c.wind_speed_10m),
+        wind_direction_10: num(c.wind_direction_10m),
+        wind_gust_speed_10: num(c.wind_gusts_10m),
+        icon, condition,
+    }, sources: []};
+}
+
+/** Open-Meteo /v1/forecast response -> Bright Sky shaped hourly weather. */
+export function openMeteoWeather(resp) {
+    const h = resp?.hourly;
+    if (!h || !Array.isArray(h.time))
+        return null;
+    const at = (arr, i) => Array.isArray(arr) ? num(arr[i]) : null;
+    return {weather: h.time.map((t, i) => {
+        const {condition, icon} = wmoIcon(h.weather_code?.[i] ?? 3, h.is_day?.[i] === 1);
+        const solar = at(h.shortwave_radiation, i);
+        const sunshine = at(h.sunshine_duration, i);
+        return {
+            timestamp: omStamp(t, resp?.utc_offset_seconds),
+            temperature: at(h.temperature_2m, i),
+            precipitation: at(h.precipitation, i),
+            precipitation_probability: at(h.precipitation_probability, i),
+            relative_humidity: at(h.relative_humidity_2m, i),
+            condition, icon,
+            solar: solar === null ? null : solar / 1000,
+            sunshine: sunshine === null ? null : sunshine / 60,
+            wind_speed: at(h.wind_speed_10m, i),
+            wind_direction: at(h.wind_direction_10m, i),
+            wind_gust_speed: at(h.wind_gusts_10m, i),
+        };
+    })};
+}

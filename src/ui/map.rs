@@ -3,7 +3,7 @@
 //! 2 h forecast).
 
 use crate::i18n::{tr, tr_fmt};
-use crate::radar::{self, RadarGrid};
+use crate::radar::{self, RadarFrameData};
 use crate::settings::Settings;
 use crate::storms::{self, StormData};
 use crate::warning_map::{WarningArea, WarningMap};
@@ -352,6 +352,8 @@ struct RadarRenderCache {
     lut: Option<radar::ViewportLut>,
     surface_key: Option<(usize, u64)>,
     surface: Option<gtk::cairo::ImageSurface>,
+    overlay_key: Option<(usize, u64, u32, u32, u64, u64, u64, u64, u64)>,
+    overlay_surface: Option<gtk::cairo::ImageSurface>,
 }
 
 impl RadarRenderCache {
@@ -360,6 +362,8 @@ impl RadarRenderCache {
         self.lut = None;
         self.surface_key = None;
         self.surface = None;
+        self.overlay_key = None;
+        self.overlay_surface = None;
     }
 }
 
@@ -378,6 +382,9 @@ pub struct MapSection {
     data_gen: Rc<Cell<u64>>,
     warnings_area: gtk::DrawingArea,
     storm_area: gtk::DrawingArea,
+    storm_toggle: gtk::ToggleButton,
+    legend_storm: gtk::Widget,
+    legend_area: gtk::Widget,
     storms: Rc<RefCell<StormData>>,
     warnings: Rc<RefCell<WarningMap>>,
     storm_bucket: Rc<Cell<Option<i64>>>,
@@ -389,7 +396,7 @@ pub struct MapSection {
     playing: Rc<Cell<bool>>,
     autoplay: Rc<Cell<bool>>,
     timer: Rc<RefCell<Option<glib::SourceId>>>,
-    grids: Rc<RefCell<Vec<RadarGrid>>>,
+    grids: Rc<RefCell<Vec<RadarFrameData>>>,
     timestamps: Rc<RefCell<Vec<String>>>,
     units: Units,
     handler_ids: Rc<RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>>,
@@ -426,7 +433,7 @@ impl MapSection {
         let style_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
         let location: Rc<Cell<Option<(f64, f64)>>> = Rc::new(Cell::new(None));
 
-        let grids: Rc<RefCell<Vec<RadarGrid>>> = Rc::new(RefCell::new(Vec::new()));
+        let grids: Rc<RefCell<Vec<RadarFrameData>>> = Rc::new(RefCell::new(Vec::new()));
         let timestamps: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
         let current_frame: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
         let data_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
@@ -449,11 +456,57 @@ impl MapSection {
                 if w <= 0 || h <= 0 { return; }
                 let Some(idx) = current_frame.get() else { return; };
                 let grids_ref = grids.borrow();
-                let Some(grid) = grids_ref.get(idx) else { return; };
                 let (lat, lon, zoom, rot) = (vp.latitude(), vp.longitude(), vp.zoom_level(), vp.rotation());
                 let tile_size = vp.reference_map_source()
                     .map(|source| source.tile_size() as f64)
                     .unwrap_or(512.0);
+                let paint_overlay = |cr: &gtk::cairo::Context,
+                                     get_img: &mut dyn FnMut() -> Option<radar::RadarOverlayImage>| {
+                    // Finished Mercator overlay (SMHI/NWS/ECCC): paint
+                    // directly, cached per frame and viewport. The PNG is only
+                    // decoded on a cache miss, never on a plain redraw.
+                    let key = (
+                        idx, data_gen.get(), w as u32, h as u32,
+                        lat.to_bits(), lon.to_bits(), zoom.to_bits(),
+                        rot.to_bits(), tile_size.to_bits(),
+                    );
+                    let mut cache = cache.borrow_mut();
+                    if cache.overlay_key != Some(key) {
+                        let Some(img) = get_img() else { return; };
+                        let Ok(stride) = gtk::cairo::Format::ARgb32.stride_for_width(w as u32) else { return; };
+                        let mut buf = vec![0u8; stride as usize * h as usize];
+                        radar::paint_overlay_argb32(
+                            &img, &mut buf, stride as usize, w as usize, h as usize,
+                            lat, lon, zoom, rot, tile_size,
+                        );
+                        let Ok(surface) = gtk::cairo::ImageSurface::create_for_data(
+                            buf, gtk::cairo::Format::ARgb32, w, h, stride,
+                        ) else { return; };
+                        cache.overlay_surface = Some(surface);
+                        cache.overlay_key = Some(key);
+                        cache.surface = None;
+                        cache.surface_key = None;
+                    }
+                    if let Some(surface) = cache.overlay_surface.as_ref() {
+                        let _ = cr.set_source_surface(surface, 0.0, 0.0);
+                        cr.source().set_filter(gtk::cairo::Filter::Nearest);
+                        let _ = cr.paint();
+                    }
+                };
+                let grid = match grids_ref.get(idx) {
+                    Some(RadarFrameData::Overlay(img)) => {
+                        paint_overlay(cr, &mut || Some(img.clone()));
+                        return;
+                    }
+                    Some(RadarFrameData::Png { bytes, north, south, west, east }) => {
+                        paint_overlay(cr, &mut || {
+                            radar::overlay_from_png(bytes, *north, *south, *west, *east)
+                        });
+                        return;
+                    }
+                    Some(RadarFrameData::Grid(grid)) => grid,
+                    None => return,
+                };
                 let key = LutKey {
                     w, h,
                     lat: lat.to_bits(), lon: lon.to_bits(), zoom: zoom.to_bits(), rot: rot.to_bits(),
@@ -763,6 +816,8 @@ impl MapSection {
         legend.storm.set_visible(true);
         legend.area.set_visible(true);
         legend.warn.set_visible(show_warnings.get());
+        let legend_storm = legend.storm.clone();
+        let legend_area = legend.area.clone();
         section.content.append(&legend.root);
         storm_toggle.connect_toggled({
             let bolt = legend.storm.clone();
@@ -776,7 +831,7 @@ impl MapSection {
             let warn = legend.warn.clone();
             move |b| warn.set_visible(b.is_active())
         });
-        let note = gtk::Label::new(Some(&tr("Radar covers Germany and nearby areas only")));
+        let note = gtk::Label::new(Some(&tr("Radar coverage depends on the national weather service")));
         note.add_css_class("caption");
         note.add_css_class("dim-label");
         note.set_halign(gtk::Align::Start);
@@ -803,6 +858,8 @@ impl MapSection {
                 radar_area: radar_area.clone(), radar_cache: radar_cache.clone(),
                 current_frame: current_frame.clone(), data_gen: data_gen.clone(),
                 warnings_area: warnings_area.clone(), storm_area: storm_area.clone(),
+                storm_toggle: storm_toggle.clone(),
+                legend_storm: legend_storm.clone(), legend_area: legend_area.clone(),
                 storms: storms.clone(), warnings: warnings.clone(),
                 storm_bucket: storm_bucket.clone(),
                 marker_layer: marker_layer.clone(),
@@ -863,7 +920,8 @@ impl MapSection {
         Self {
             section, map, viewport, tile_source, base_layer,
             radar_area, radar_cache, current_frame, data_gen,
-            warnings_area, storm_area, storms, warnings, storm_bucket, marker_layer,
+            warnings_area, storm_area, storm_toggle, legend_storm, legend_area,
+            storms, warnings, storm_bucket, marker_layer,
             slider, play_btn, time_btn, time_label, playing, autoplay, timer, grids, timestamps, units,
             handler_ids, dark, style_gen, cache_dir, location, recenter_btn,
         }
@@ -1037,6 +1095,15 @@ impl MapSection {
         *self.marker_layer.borrow_mut() = Some(layer);
     }
 
+    pub fn set_storms_available(&self, available: bool) {
+        self.storm_toggle.set_visible(available);
+        if !available {
+            self.storm_toggle.set_active(false);
+            self.legend_storm.set_visible(false);
+            self.legend_area.set_visible(false);
+        }
+    }
+
     pub fn update_storms(&self, data: StormData) {
         *self.storms.borrow_mut() = data;
         self.storm_area.queue_draw();
@@ -1047,10 +1114,10 @@ impl MapSection {
         self.warnings_area.queue_draw();
     }
 
-    /// frames: (timestamp, grid) pairs, already decoded on a worker thread.
-    pub fn update(&self, frames: Vec<(String, RadarGrid)>) {
+    /// frames: (timestamp, frame) pairs, already decoded on a worker thread.
+    pub fn update(&self, frames: Vec<(String, RadarFrameData)>) {
         let first = self.grids.borrow().is_empty();
-        let (timestamps, grids): (Vec<String>, Vec<RadarGrid>) = frames.into_iter().unzip();
+        let (timestamps, grids): (Vec<String>, Vec<RadarFrameData>) = frames.into_iter().unzip();
         *self.grids.borrow_mut() = grids;
         *self.timestamps.borrow_mut() = timestamps;
         self.data_gen.set(self.data_gen.get().wrapping_add(1));

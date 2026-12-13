@@ -27,8 +27,7 @@ pub struct Settings {
     gs: gio::Settings,
 }
 
-impl Settings {
-    pub fn new() -> Self {
+impl Settings {    pub fn new() -> Self {
         Self { gs: gio::Settings::new(APP_ID) }
     }
 
@@ -48,7 +47,6 @@ impl Settings {
     pub fn set_strv(&self, key: &str, value: &[String]) {
         let _ = self.gs.set_strv(key, value);
     }
-    pub fn reset(&self, key: &str) { self.gs.reset(key); }
 
     /// Platform-free settings snapshot (see `regenschirm_core::settings`).
     pub fn app_settings(&self) -> regenschirm_core::settings::AppSettings {

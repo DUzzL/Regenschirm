@@ -132,19 +132,29 @@ impl AppSettings {
     }
 }
 
+/// Radar radius in metres for a `radar-coverage` setting. "germany" is the
+/// legacy value of "500km" (stored by older releases); 500 km is a 1001x1001
+/// grid with a ~140-180 s first request.
+pub fn radar_radius_m(coverage: &str) -> u32 {
+    match coverage {
+        "100km" => 100_000,
+        "200km" => 200_000,
+        "500km" | "germany" => 500_000,
+        _ => 150_000,
+    }
+}
+
 /// Radar request centre and radius (metres) for a `radar-coverage` setting.
-/// "germany" centres on the country with a 500 km radius (1001x1001 grid,
-/// ~140-180 s first request) -- large enough that the square answer covers
-/// all of Germany including Sylt.
 pub fn radar_request_for(coverage: &str, lat: f64, lon: f64) -> (&'static str, f64, f64, u32) {
     // Round to ~1 km so GPS jitter shares the request and disk cache.
     let round2 = |v: f64| (v * 100.0).round() / 100.0;
-    match coverage {
-        "100km" => ("100km", round2(lat), round2(lon), 100_000),
-        "200km" => ("200km", round2(lat), round2(lon), 200_000),
-        "germany" => ("germany", 51.0, 10.0, 500_000),
-        _ => ("150km", round2(lat), round2(lon), 150_000),
-    }
+    let bucket = match coverage {
+        "100km" => "100km",
+        "200km" => "200km",
+        "500km" | "germany" => "500km",
+        _ => "150km",
+    };
+    (bucket, round2(lat), round2(lon), radar_radius_m(coverage))
 }
 
 #[cfg(test)]
@@ -208,7 +218,8 @@ mod tests {
         assert_eq!(radar_request_for("100km", 52.0, 8.0), ("100km", 52.0, 8.0, 100_000));
         assert_eq!(radar_request_for("150km", 52.0, 8.0), ("150km", 52.0, 8.0, 150_000));
         assert_eq!(radar_request_for("200km", 52.0191005, 8.531007), ("200km", 52.02, 8.53, 200_000));
-        assert_eq!(radar_request_for("germany", 52.0, 8.0), ("germany", 51.0, 10.0, 500_000));
+        assert_eq!(radar_request_for("500km", 52.0, 8.0), ("500km", 52.0, 8.0, 500_000));
+        assert_eq!(radar_request_for("germany", 52.0, 8.0), ("500km", 52.0, 8.0, 500_000));
         assert_eq!(radar_request_for("bogus", 52.0, 8.0), ("150km", 52.0, 8.0, 150_000));
         assert_eq!(radar_request_for("", 52.0, 8.0), ("150km", 52.0, 8.0, 150_000));
     }

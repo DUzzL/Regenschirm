@@ -38,11 +38,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import uniffi.regenschirm_ffi.FfiAlert
-import uniffi.regenschirm_ffi.FfiAlertSource
 
 private fun alertColor(alert: FfiAlert): Color = when {
     alert.isCancel -> Color(0xFF808080)
-    alert.source != FfiAlertSource.DWD -> Color(0xFFE01B24)
+    alert.isCivil -> Color(0xFFE01B24)
     else -> hexColor(alert.colorHex) ?: Color(0xFF808080)
 }
 
@@ -73,7 +72,7 @@ fun AlertsSection(
 @Composable
 private fun AlertCard(alert: FfiAlert, tr: (String) -> String) {
     var expanded by remember(alert.id) { mutableStateOf(false) }
-    val civil = alert.source != FfiAlertSource.DWD
+    val civil = alert.isCivil
     val badge = if (alert.isCancel) tr("All-clear") else alert.sourceLabel
     Card(
         modifier = Modifier

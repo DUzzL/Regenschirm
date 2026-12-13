@@ -1,0 +1,811 @@
+//! NOAA National Weather Service client (api.weather.gov): point/grid
+//! forecasts, station observations, CAP alerts (incl. civil categories),
+//! Area Forecast Discussions and RIDGE2 radar WMS.
+//!
+//! shortcut: history delegates to the Open-Meteo ERA5 archive (NCEI
+//! station inventories are too heavy for a mobile client).
+
+use crate::api::{
+    ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
+    WeatherSource, get_bytes_url, get_json_url_limited,
+};
+use crate::provider::ProviderId;
+use crate::radar::{RadarFrameData, RadarFrames};
+use crate::report::TextReport;
+use crate::warning_map::{WarningArea, WarningMap};
+use chrono::{DateTime, Duration, Timelike, Utc};
+use serde::Deserialize;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
+
+const BASE: &str = "https://api.weather.gov";
+const BODY_LIMIT: u64 = 12 * 1024 * 1024;
+
+// ---- /points lookup (cached per rounded coordinate) ----
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct PointsProps {
+    #[serde(default, rename = "gridId")]
+    grid_id: String,
+    #[serde(default, rename = "gridX")]
+    grid_x: i64,
+    #[serde(default, rename = "gridY")]
+    grid_y: i64,
+    #[serde(default, rename = "forecastHourly")]
+    forecast_hourly: String,
+    #[serde(default, rename = "forecastGridData")]
+    forecast_grid: String,
+    #[serde(default, rename = "observationStations")]
+    obs_stations: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct PointsResp {
+    #[serde(default)]
+    properties: PointsProps,
+}
+
+static POINTS_CACHE: OnceLock<Mutex<HashMap<(i64, i64), (Instant, PointsProps)>>> = OnceLock::new();
+
+fn points(lat: f64, lon: f64) -> ApiResult<PointsProps> {
+    let key = ((lat * 100.0).round() as i64, (lon * 100.0).round() as i64);
+    let cell = POINTS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some((at, p)) = cell.lock().unwrap().get(&key) {
+        if at.elapsed().as_secs() < 24 * 3600 {
+            return Ok(p.clone());
+        }
+    }
+    let resp: PointsResp = get_json_url_limited(
+        &format!("{BASE}/points/{:.4},{:.4}", lat, lon),
+        &[],
+        BODY_LIMIT,
+    )?;
+    let p = resp.properties;
+    let mut map = cell.lock().unwrap();
+    if map.len() >= 64 {
+        map.clear();
+    }
+    map.insert(key, (Instant::now(), p.clone()));
+    Ok(p)
+}
+
+// ---- icon helpers ----
+
+fn icon_code_from_url(url: &str) -> (String, bool) {
+    // .../icons/land/{day|night}/{code}?size=...  (also land/{day}/{code}/{prob})
+    let path = url.split('?').next().unwrap_or(url);
+    let day = path.contains("/day/");
+    let code = path
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .rev()
+        .find(|s| s.chars().all(|c| c.is_ascii_alphabetic()))
+        .unwrap_or("ovc")
+        .to_string();
+    (code, day)
+}
+
+fn nws_icon(url: &str) -> (String, String) {
+    let (code, day) = icon_code_from_url(url);
+    let (condition, icon): (&str, String) = match code.as_str() {
+        "skc" => ("dry", if day { "clear-day" } else { "clear-night" }.into()),
+        "few" | "sct" => ("dry", if day { "partly-cloudy-day" } else { "partly-cloudy-night" }.into()),
+        "bkn" | "ovc" => ("dry", "cloudy".into()),
+        "wind" => ("dry", "wind".into()),
+        "fog" | "dust" | "smoke" | "haze" => ("fog", "fog".into()),
+        "rain" | "ra" | "fzra" | "march" => {
+            if code == "fzra" { ("sleet", "sleet".into()) } else { ("rain", "rain".into()) }
+        }
+        "snow" | "sn" | "blizzard" => ("snow", "snow".into()),
+        "tsra" | "tshra" => ("thunderstorm", "thunderstorm".into()),
+        "hail" => ("hail", "hail".into()),
+        _ if code.contains("ts") => ("thunderstorm", "thunderstorm".into()),
+        _ if code.contains("sn") => ("snow", "snow".into()),
+        _ if code.contains("ra") => ("rain", "rain".into()),
+        _ => ("dry", "cloudy".into()),
+    };
+    (condition.to_string(), icon)
+}
+
+fn condition_from_text(text: &str) -> &'static str {
+    let t = text.to_ascii_lowercase();
+    if t.contains("thunder") { "thunderstorm" }
+    else if t.contains("hail") { "hail" }
+    else if t.contains("snow") || t.contains("blizzard") { "snow" }
+    else if t.contains("sleet") || t.contains("freezing") { "sleet" }
+    else if t.contains("fog") || t.contains("haze") || t.contains("smoke") { "fog" }
+    else if t.contains("rain") || t.contains("drizzle") || t.contains("shower") { "rain" }
+    else { "dry" }
+}
+
+/// Compass-degrees helper shared with the ECCC provider.
+pub fn compass_deg_pub(s: &str) -> Option<f64> {
+    compass_deg(s)
+}
+
+fn compass_deg(s: &str) -> Option<f64> {
+    Some(match s.trim() {
+        "N" => 0.0, "NNE" => 22.5, "NE" => 45.0, "ENE" => 67.5,
+        "E" => 90.0, "ESE" => 112.5, "SE" => 135.0, "SSE" => 157.5,
+        "S" => 180.0, "SSW" => 202.5, "SW" => 225.0, "WSW" => 247.5,
+        "W" => 270.0, "WNW" => 292.5, "NW" => 315.0, "NNW" => 337.5,
+        _ => return None,
+    })
+}
+
+fn parse_wind_string(s: &str) -> Option<f64> {
+    let parts: Vec<&str> = s.split_whitespace().collect();
+    let v: f64 = parts.first()?.parse().ok()?;
+    let unit = parts.get(1).copied().unwrap_or("");
+    Some(match unit {
+        "mph" => v * 1.609344,
+        "m/s" => v * 3.6,
+        _ => v, // km/h assumed
+    })
+}
+
+// ---- current weather from the nearest observation station ----
+
+#[derive(Debug, Deserialize)]
+struct StationsResp {
+    #[serde(default)]
+    features: Vec<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ObsResp {
+    #[serde(default)]
+    properties: ObsProps,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ObsProps {
+    #[serde(default)]
+    timestamp: String,
+    #[serde(default)]
+    #[serde(rename = "stationName")]
+    station_name: Option<String>,
+    #[serde(default)]
+    elevation: Option<ObsValue>,
+    #[serde(default)]
+    temperature: Option<ObsValue>,
+    #[serde(default)]
+    dewpoint: Option<ObsValue>,
+    #[serde(default)]
+    #[serde(rename = "relativeHumidity")]
+    relative_humidity: Option<ObsValue>,
+    #[serde(default)]
+    #[serde(rename = "windSpeed")]
+    wind_speed: Option<ObsValue>,
+    #[serde(default)]
+    #[serde(rename = "windGust")]
+    wind_gust: Option<ObsValue>,
+    #[serde(default)]
+    #[serde(rename = "windDirection")]
+    wind_direction: Option<ObsValue>,
+    #[serde(default)]
+    #[serde(rename = "barometricPressure")]
+    barometric_pressure: Option<ObsValue>,
+    #[serde(default)]
+    visibility: Option<ObsValue>,
+    #[serde(default)]
+    #[serde(rename = "textDescription")]
+    text_description: Option<String>,
+    #[serde(default)]
+    icon: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ObsValue {
+    #[serde(default, rename = "unitCode")]
+    unit_code: Option<String>,
+    #[serde(default)]
+    value: Option<f64>,
+}
+
+fn obs_temp(v: &ObsValue) -> Option<f64> {
+    let x = v.value?;
+    match v.unit_code.as_deref().unwrap_or("") {
+        u if u.contains("degF") => Some((x - 32.0) * 5.0 / 9.0),
+        _ => Some(x),
+    }
+}
+
+fn obs_wind_kmh(v: &ObsValue) -> Option<f64> {
+    let x = v.value?;
+    match v.unit_code.as_deref().unwrap_or("") {
+        u if u.contains("m_s-1") || u.contains("m/s") => Some(x * 3.6),
+        u if u.contains("mph") => Some(x * 1.609344),
+        _ => Some(x),
+    }
+}
+
+fn observation_to_current(p: &ObsProps, lat: f64, lon: f64) -> CurrentResponse {
+    let (condition, icon) = match (&p.text_description, &p.icon) {
+        (_, Some(url)) => nws_icon(url),
+        (Some(text), None) => (condition_from_text(text).to_string(), String::new()),
+        _ => (String::new(), String::new()),
+    };
+    let name = p.station_name.clone().unwrap_or_default();
+    let height = p.elevation.as_ref().and_then(|v| v.value);
+    CurrentResponse {
+        weather: CurrentWeather {
+            timestamp: crate::provider::to_local_rfc3339(&p.timestamp, ProviderId::Nws, lat, lon),
+            source_id: None,
+            icon: Some(icon).filter(|s| !s.is_empty()),
+            condition: Some(condition).filter(|s| !s.is_empty()),
+            temperature: p.temperature.as_ref().and_then(obs_temp),
+            dew_point: p.dewpoint.as_ref().and_then(obs_temp),
+            relative_humidity: p.relative_humidity.as_ref().and_then(|v| v.value),
+            pressure_msl: p.barometric_pressure.as_ref().and_then(|v| v.value).map(|pa| pa / 100.0),
+            visibility: p.visibility.as_ref().and_then(|v| v.value),
+            cloud_cover: None,
+            precipitation_60: None,
+            sunshine_60: None,
+            solar_60: None,
+            wind_speed_10: p.wind_speed.as_ref().and_then(obs_wind_kmh),
+            wind_direction_10: p.wind_direction.as_ref().and_then(|v| v.value),
+            wind_gust_speed_10: p.wind_gust.as_ref().and_then(obs_wind_kmh),
+        },
+        sources: vec![WeatherSource {
+            id: -1,
+            station_name: Some(name),
+            height,
+            distance: None,
+        }],
+    }
+}
+
+pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
+    let pts = points(lat, lon)?;
+    let stations_url = if pts.obs_stations.is_empty() {
+        format!("{BASE}/gridpoints/{}/{},{}/stations", pts.grid_id, pts.grid_x, pts.grid_y)
+    } else {
+        pts.obs_stations.clone()
+    };
+    let stations: StationsResp = get_json_url_limited(&stations_url, &[("limit", "3".to_string())], BODY_LIMIT)?;
+    let mut last_err = String::new();
+    for f in &stations.features {
+        let Some(id) = f.get("properties").and_then(|p| p.get("stationIdentifier")).and_then(|v| v.as_str()) else {
+            continue;
+        };
+        match get_json_url_limited::<ObsResp>(
+            &format!("{BASE}/stations/{id}/observations/latest"),
+            &[],
+            BODY_LIMIT,
+        ) {
+            Ok(obs) => {
+                let mut resp = observation_to_current(&obs.properties, lat, lon);
+                if let Some(src) = resp.sources.first_mut() {
+                    if src.station_name.as_deref().is_none_or(|s| s.is_empty()) {
+                        src.station_name = Some(id.to_string());
+                    }
+                }
+                if resp.weather.temperature.is_some() {
+                    return Ok(resp);
+                }
+                last_err = "observation without temperature".into();
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    Err(if last_err.is_empty() { "no observation station".into() } else { last_err })
+}
+
+// ---- hourly forecast (periods + grid-data merge) ----
+
+#[derive(Debug, Deserialize)]
+struct HourlyResp {
+    #[serde(default)]
+    properties: HourlyProps,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct HourlyProps {
+    #[serde(default)]
+    periods: Vec<HourlyPeriod>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HourlyPeriod {
+    #[serde(default, rename = "startTime")]
+    start_time: String,
+    #[serde(default)]
+    temperature: Option<f64>,
+    #[serde(default, rename = "temperatureUnit")]
+    temperature_unit: Option<String>,
+    #[serde(default, rename = "probabilityOfPrecipitation")]
+    pop: Option<ObsValue>,
+    #[serde(default, rename = "relativeHumidity")]
+    relative_humidity: Option<ObsValue>,
+    #[serde(default, rename = "windSpeed")]
+    wind_speed: String,
+    #[serde(default, rename = "windDirection")]
+    wind_direction: String,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default, rename = "shortForecast")]
+    short_forecast: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GridResp {
+    #[serde(default)]
+    properties: GridProps,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct GridProps {
+    #[serde(default)]
+    temperature: Option<GridSeries>,
+    #[serde(default)]
+    #[serde(rename = "relativeHumidity")]
+    relative_humidity: Option<GridSeries>,
+    #[serde(default, rename = "windSpeed")]
+    wind_speed: Option<GridSeries>,
+    #[serde(default, rename = "windGust")]
+    wind_gust: Option<GridSeries>,
+    #[serde(default, rename = "windDirection")]
+    wind_direction: Option<GridSeries>,
+    #[serde(default, rename = "skyCover")]
+    sky_cover: Option<GridSeries>,
+    #[serde(default, rename = "probabilityOfPrecipitation")]
+    pop: Option<GridSeries>,
+    #[serde(default, rename = "quantitativePrecipitation")]
+    qpf: Option<GridSeries>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GridSeries {
+    #[serde(default)]
+    values: Vec<GridValue>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GridValue {
+    #[serde(default, rename = "validTime")]
+    valid_time: String,
+    #[serde(default)]
+    value: Option<f64>,
+}
+
+fn parse_duration_hours(dur: &str) -> Option<f64> {
+    // ISO8601 durations like PT1H, PT6H, PT30M, P1D, P3DT6H.
+    let s = dur.strip_prefix('P')?;
+    let mut hours = 0.0;
+    let mut num = String::new();
+    let mut in_time = false;
+    for c in s.chars() {
+        match c {
+            'T' => in_time = true,
+            'D' => { hours += num.parse::<f64>().ok()? * 24.0; num.clear(); }
+            'H' if in_time => { hours += num.parse::<f64>().ok()?; num.clear(); }
+            'M' if in_time => { hours += num.parse::<f64>().ok()? / 60.0; num.clear(); }
+            'S' if in_time => { hours += num.parse::<f64>().ok()? / 3600.0; num.clear(); }
+            _ => num.push(c),
+        }
+    }
+    Some(hours)
+}
+
+/// Expand a grid series into per-hour values keyed by UTC epoch hour.
+/// With `split_across_hours` an amount (rain total) is divided over its span
+/// instead of being copied into every hour.
+fn expand_series(series: &GridSeries, split_across_hours: bool) -> BTreeMap<i64, f64> {
+    let mut out = BTreeMap::new();
+    for v in &series.values {
+        let Some(val) = v.value else { continue };
+        let Some((start, dur)) = v.valid_time.split_once('/') else { continue };
+        let Some(t0) = crate::api::parse_ts(start) else { continue };
+        let hours = parse_duration_hours(dur).unwrap_or(1.0);
+        let steps = hours.max(1.0) as usize;
+        let per_hour = if split_across_hours { val / steps as f64 } else { val };
+        for h in 0..steps {
+            let key = t0.timestamp() + h as i64 * 3600;
+            out.entry(key).or_insert(per_hour);
+        }
+    }
+    out
+}
+
+fn parse_hourly(body: &str, grid_body: Option<&str>, lat: f64, lon: f64) -> ApiResult<Vec<WeatherRecord>> {
+    let resp: HourlyResp = serde_json::from_str(body).map_err(|e| format!("parse failed: {e}"))?;
+    let grid: Option<GridProps> = grid_body
+        .and_then(|b| serde_json::from_str::<GridResp>(b).ok())
+        .map(|g| g.properties);
+    let exp = |s: &Option<GridSeries>| s.as_ref().map(|s| expand_series(s, false)).unwrap_or_default();
+    let (m_temp, m_rh, m_wind, m_gust, m_dir, m_pop) = match &grid {
+        Some(g) => (
+            exp(&g.temperature),
+            exp(&g.relative_humidity),
+            exp(&g.wind_speed),
+            exp(&g.wind_gust),
+            exp(&g.wind_direction),
+            exp(&g.pop),
+        ),
+        None => (BTreeMap::new(), BTreeMap::new(), BTreeMap::new(), BTreeMap::new(), BTreeMap::new(), BTreeMap::new()),
+    };
+    let (m_qpf, m_sky) = match &grid {
+        Some(g) => (
+            g.qpf.as_ref().map(|s| expand_series(s, true)).unwrap_or_default(),
+            exp(&g.sky_cover),
+        ),
+        None => (BTreeMap::new(), BTreeMap::new()),
+    };
+    let mut records = Vec::new();
+    for p in &resp.properties.periods {
+        let ts = crate::api::parse_ts(&p.start_time);
+        let key = ts.map(|t| t.timestamp()).unwrap_or(0);
+        let mut temp_c = match (p.temperature, p.temperature_unit.as_deref()) {
+            (Some(t), Some("F")) => Some((t - 32.0) * 5.0 / 9.0),
+            (Some(t), _) => Some(t),
+            _ => None,
+        };
+        if let Some(v) = m_temp.get(&key) {
+            temp_c = Some(*v);
+        }
+        let (condition, mut icon) = match &p.icon {
+            Some(url) => nws_icon(url),
+            None => (condition_from_text(&p.short_forecast).to_string(), String::new()),
+        };
+        if icon.is_empty() {
+            icon = "cloudy".to_string();
+        }
+        if let Some(sky) = m_sky.get(&key) {
+            if *sky >= 90.0 && condition == "dry" && icon.starts_with("clear") {
+                icon = "cloudy".to_string();
+            }
+        }
+        let precip = m_qpf.get(&key).copied();
+        records.push(WeatherRecord {
+            timestamp: crate::provider::to_local_rfc3339(&p.start_time, ProviderId::Nws, lat, lon),
+            temperature: temp_c,
+            precipitation: precip,
+            precipitation_probability: m_pop.get(&key).copied()
+                .or_else(|| p.pop.as_ref().and_then(|v| v.value)),
+            relative_humidity: m_rh.get(&key).copied()
+                .or_else(|| p.relative_humidity.as_ref().and_then(|v| v.value)),
+            condition: Some(condition),
+            icon: Some(icon),
+            solar: None,
+            sunshine: None,
+            wind_speed: m_wind.get(&key).copied().or_else(|| parse_wind_string(&p.wind_speed)),
+            wind_direction: m_dir.get(&key).copied().or_else(|| compass_deg(&p.wind_direction)),
+            wind_gust_speed: m_gust.get(&key).copied(),
+        });
+    }
+    Ok(records)
+}
+
+pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
+    let pts = points(lat, lon)?;
+    let hourly_url = if pts.forecast_hourly.is_empty() {
+        format!("{BASE}/gridpoints/{}/{},{}/forecast/hourly", pts.grid_id, pts.grid_x, pts.grid_y)
+    } else {
+        pts.forecast_hourly.clone()
+    };
+    let hourly_body = get_bytes_url(&hourly_url, &[], BODY_LIMIT)?;
+    let hourly_text = String::from_utf8_lossy(&hourly_body).into_owned();
+    let grid_url = if pts.forecast_grid.is_empty() {
+        format!("{BASE}/gridpoints/{}/{},{}", pts.grid_id, pts.grid_x, pts.grid_y)
+    } else {
+        pts.forecast_grid.clone()
+    };
+    let grid_text = get_bytes_url(&grid_url, &[], BODY_LIMIT)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .ok();
+    Ok(WeatherResponse { weather: parse_hourly(&hourly_text, grid_text.as_deref(), lat, lon)? })
+}
+
+// ---- alerts (CAP via api.weather.gov) ----
+
+#[derive(Debug, Deserialize)]
+struct AlertsResp {
+    #[serde(default)]
+    features: Vec<serde_json::Value>,
+}
+
+fn fetch_alerts(lat: f64, lon: f64) -> ApiResult<AlertsResp> {
+    let body = crate::provider::cached_get_bytes(
+        &format!("{BASE}/alerts/active?point={:.4},{:.4}", lat, lon),
+        &[],
+        BODY_LIMIT,
+        std::time::Duration::from_secs(60),
+    )?;
+    serde_json::from_slice(&body).map_err(|e| format!("parse failed: {e}"))
+}
+
+fn severity_of(s: &str) -> String {
+    match s.to_ascii_lowercase().as_str() {
+        "extreme" => "extreme".into(),
+        "severe" => "severe".into(),
+        "moderate" => "moderate".into(),
+        _ => "minor".into(),
+    }
+}
+
+fn is_civil_alert(event: &str, category: &str) -> bool {
+    matches!(category, "Safety" | "Security" | "Rescue" | "CBRNE" | "Env" | "Fire")
+        || ["civil emergency", "evacuation", "shelter in place", "amber"]
+            .iter()
+            .any(|k| event.to_ascii_lowercase().contains(k))
+}
+
+fn alert_from_feature(f: &serde_json::Value, lat: f64, lon: f64) -> Option<crate::api::Alert> {
+    let p = f.get("properties")?;
+    let get_str = |k: &str| p.get(k).and_then(|v| v.as_str()).map(|s| s.to_string());
+    let event = get_str("event").unwrap_or_default();
+    let category = get_str("category").unwrap_or_default();
+    let civil = is_civil_alert(&event, &category);
+    let id_str = get_str("id").unwrap_or_default();
+    Some(crate::api::Alert {
+        id: crate::provider::fnv1a_id(&id_str),
+        severity: Some(severity_of(&get_str("severity").unwrap_or_default())),
+        onset: get_str("onset")
+            .map(|ts| crate::provider::to_local_rfc3339(&ts, ProviderId::Nws, lat, lon))
+            .unwrap_or_default(),
+        expires: get_str("ends").or_else(|| get_str("expires"))
+            .map(|ts| crate::provider::to_local_rfc3339(&ts, ProviderId::Nws, lat, lon)),
+        event_de: None,
+        event_en: Some(event),
+        headline_de: None,
+        headline_en: get_str("headline"),
+        description_de: None,
+        description_en: get_str("description"),
+        instruction_de: None,
+        instruction_en: get_str("instruction"),
+        source: crate::api::AlertSource::Dwd,
+        is_civil: Some(civil),
+        alert_source_label: Some(if civil { "NWS Civil" } else { "NWS" }.to_string()),
+        external_id: Some(id_str),
+        area_desc: get_str("areaDesc"),
+        sender_name: get_str("senderName"),
+        is_cancel: false,
+    })
+}
+
+pub fn alerts(lat: f64, lon: f64) -> ApiResult<crate::api::AlertsResponse> {
+    let resp = fetch_alerts(lat, lon)?;
+    let out = resp.features.iter()
+        .filter_map(|f| alert_from_feature(f, lat, lon))
+        .collect();
+    Ok(crate::api::AlertsResponse {
+        alerts: out,
+        location: None,
+        civil_failed: false,
+    })
+}
+
+pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
+    let resp = fetch_alerts(lat, lon)?;
+    let mut areas = Vec::new();
+    for f in &resp.features {
+        let polys = crate::warning_map::geojson_polygons(f);
+        if polys.is_empty() {
+            continue;
+        }
+        let Some(p) = f.get("properties") else { continue };
+        let get_str = |k: &str| p.get(k).and_then(|v| v.as_str()).map(|s| s.to_string());
+        let severity = severity_of(&get_str("severity").unwrap_or_default());
+        let (r, g, b) = crate::alerts::severity_color(Some(&severity));
+        areas.push(WarningArea {
+            event: get_str("event").unwrap_or_default(),
+            severity,
+            color: (r, g, b),
+            headline: get_str("headline").unwrap_or_default(),
+            description: get_str("description").unwrap_or_default(),
+            instruction: get_str("instruction"),
+            expires: get_str("ends").or_else(|| get_str("expires"))
+                .map(|ts| crate::provider::to_local_rfc3339(&ts, ProviderId::Nws, lat, lon)),
+            polygons: polys,
+        });
+    }
+    areas.sort_by_key(|a| crate::alerts::severity_rank(Some(&a.severity)));
+    Ok(WarningMap { areas })
+}
+
+// ---- Area Forecast Discussion ----
+
+pub fn report(lat: f64, lon: f64) -> ApiResult<Option<TextReport>> {
+    let pts = points(lat, lon)?;
+    let wfo = pts.grid_id.clone();
+    let v: serde_json::Value = get_json_url_limited(
+        &format!("{BASE}/products/types/AFD/locations/{wfo}/latest"),
+        &[],
+        BODY_LIMIT,
+    )?;
+    Ok(parse_afd(&v, &wfo, lat, lon))
+}
+
+/// Area Forecast Discussion JSON -> report. The product text starts with WMO
+/// and AFD header lines, so the headline comes from `productName` or the first
+/// readable sentence.
+fn parse_afd(v: &serde_json::Value, wfo: &str, lat: f64, lon: f64) -> Option<TextReport> {
+    let text = v.get("productText")
+        .or_else(|| v.get("properties").and_then(|p| p.get("productText")))
+        .and_then(|t| t.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if text.is_empty() {
+        return None;
+    }
+    let issued = v.get("issuanceTime")
+        .or_else(|| v.get("properties").and_then(|p| p.get("issuanceCreation")))
+        .and_then(|t| t.as_str())
+        .map(|ts| crate::provider::to_local_rfc3339(ts, ProviderId::Nws, lat, lon))
+        .unwrap_or_default();
+    let office = v.get("issuingOffice")
+        .and_then(|t| t.as_str())
+        .unwrap_or(wfo)
+        .to_string();
+    let looks_like_code = |line: &str| {
+        let mut has_alpha = false;
+        line.chars().all(|c| {
+            if c.is_ascii_alphabetic() { has_alpha = true; }
+            c.is_ascii_uppercase() || c.is_ascii_digit() || c == ' '
+        }) && has_alpha
+    };
+    let headline = v.get("productName").and_then(|t| t.as_str()).map(|s| s.to_string())
+        .or_else(|| text.lines()
+            .map(|l| l.trim())
+            .find(|l| !l.is_empty() && l.len() > 3
+                && !l.chars().all(|c| c.is_ascii_digit())
+                && !looks_like_code(l))
+            .map(|s| s.to_string()))
+        .unwrap_or_default();
+    Some(TextReport {
+        region: wfo.to_string(),
+        area_name: format!("National Weather Service {wfo}"),
+        office,
+        issued,
+        headline,
+        synoptic: text,
+        warn_short: String::new(),
+        warn_medium: String::new(),
+        forecasts: Vec::new(),
+    })
+}
+
+// ---- history via Open-Meteo archive (see module shortcut) ----
+
+pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherResponse>> {
+    crate::provider::open_meteo::history_day(lat, lon, date)
+}
+
+// ---- RIDGE2 radar WMS ----
+
+fn wms_layer(lat: f64, lon: f64) -> &'static str {
+    if lon < -129.0 && lat > 51.0 {
+        "alaska/alaska_bref_qcd:alaska_bref_qcd"
+    } else if (18.0..=23.0).contains(&lat) && (-161.0..=-154.0).contains(&lon) {
+        "hawaii/hawaii_bref_qcd:hawaii_bref_qcd"
+    } else {
+        "conus/conus_bref_qcd:conus_bref_qcd"
+    }
+}
+
+pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    let radius = crate::settings::radar_radius_m(coverage) as f64;
+    let (min_x, min_y, max_x, max_y, north, south, west, east) =
+        crate::provider::wms_mercator_box(lat, lon, radius);
+    let layer_full = wms_layer(lat, lon);
+    let (workspace, layer) = layer_full.split_once(':').unwrap_or(("", layer_full));
+    let now = Utc::now();
+    let floor10 = now - Duration::minutes(now.minute() as i64 % 10) - Duration::seconds(now.second() as i64);
+    let times: Vec<DateTime<Utc>> = (0..12).map(|i| floor10 - Duration::minutes(10 * i)).collect::<Vec<_>>().into_iter().rev().collect();
+    let frames: Vec<(String, RadarFrameData)> = std::thread::scope(|scope| {
+        times.iter().map(|t| {
+            let url = format!(
+                "https://opengeo.ncep.noaa.gov/geoserver/{workspace}/{}?service=WMS&version=1.3.0&request=GetMap&layers={layer}&bbox={min_x},{min_y},{max_x},{max_y}&width=512&height=512&crs=EPSG:3857&format=image/png&transparent=true&TIME={}",
+                "ows", t.format("%Y-%m-%dT%H:%M:%SZ")
+            );
+            scope.spawn(move || {
+                let bytes = crate::provider::cached_get_bytes(
+                    &url, &[], 4 * 1024 * 1024, std::time::Duration::from_secs(300),
+                ).ok()?;
+                Some((crate::provider::to_local_rfc3339(
+                    &t.to_rfc3339(), ProviderId::Nws, lat, lon,
+                ), RadarFrameData::Png {
+                    bytes, north, south, west, east,
+                }))
+            })
+        }).collect::<Vec<_>>()
+        .into_iter()
+        .map(|h| h.join().unwrap_or(None))
+        .flatten()
+        .collect()
+    });
+    if frames.is_empty() {
+        return Err("NWS radar unavailable".into());
+    }
+    Ok(RadarFrames { frames, has_forecast: false })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_points_and_observation_fixtures() {
+        let pts: PointsResp = serde_json::from_str(include_str!("../../../../tests/fixtures/nws_points.json")).unwrap();
+        assert_eq!(pts.properties.grid_id, "TOP");
+        assert!(!pts.properties.forecast_hourly.is_empty());
+        let obs: ObsResp = serde_json::from_str(include_str!("../../../../tests/fixtures/nws_observation.json")).unwrap();
+        let resp = observation_to_current(&obs.properties, 39.07, -95.8);
+        assert!(resp.weather.temperature.is_some());
+        assert!(resp.weather.icon.is_some());
+        assert!(resp.weather.timestamp.ends_with("-06:00"), "{}", resp.weather.timestamp);
+    }
+
+    #[test]
+    fn parses_hourly_with_grid_merge() {
+        let hourly = include_str!("../../../../tests/fixtures/nws_hourly.json");
+        let grid = include_str!("../../../../tests/fixtures/nws_griddata.json");
+        let records = parse_hourly(hourly, Some(grid), 39.07, -95.8).unwrap();
+        assert!(records.len() >= 24);
+        assert!(records.iter().any(|r| r.temperature.is_some()));
+        assert!(records.iter().all(|r| r.icon.as_deref().is_some_and(|i| !i.is_empty())));
+        assert!(records[0].timestamp.ends_with("-06:00"));
+        // The 3-day probability block must cover more than the first hour.
+        assert!(records.iter().take(24).filter(|r| r.precipitation_probability.is_some()).count() > 12);
+    }
+
+    #[test]
+    fn parses_alerts_and_civil_classification() {
+        let resp: AlertsResp = serde_json::from_str(include_str!("../../../../tests/fixtures/nws_alerts.json")).unwrap();
+        assert!(!resp.features.is_empty());
+        assert!(!is_civil_alert("Freeze Warning", "Met"));
+        assert!(is_civil_alert("Civil Emergency Message", "Safety"));
+        assert!(is_civil_alert("Evacuation Immediate", "Other"));
+        assert_eq!(severity_of("Severe"), "severe");
+        assert_eq!(parse_wind_string("5 mph"), Some(5.0 * 1.609344));
+        assert_eq!(compass_deg("NW"), Some(315.0));
+        assert_eq!(
+            nws_icon("https://api.weather.gov/icons/land/day/ra?size=small").0,
+            "rain"
+        );
+        assert_eq!(
+            nws_icon("https://api.weather.gov/icons/land/night/skc?size=medium").1,
+            "clear-night"
+        );
+    }
+
+    #[test]
+    fn expand_series_offsets_hours() {
+        let s: GridSeries = serde_json::from_str(r#"{"uom":"wmoUnit:degC","values":[{"validTime":"2026-12-13T06:00:00+00:00/PT3H","value":1.5}]}"#).unwrap();
+        let m = expand_series(&s, false);
+        assert_eq!(m.len(), 3);
+        assert!(m.values().all(|v| *v == 1.5));
+    }
+
+    #[test]
+    fn durations_support_days_and_split_precipitation() {
+        assert_eq!(parse_duration_hours("PT1H"), Some(1.0));
+        assert_eq!(parse_duration_hours("PT6H"), Some(6.0));
+        assert_eq!(parse_duration_hours("P1D"), Some(24.0));
+        assert_eq!(parse_duration_hours("P3DT6H"), Some(78.0));
+        let s: GridSeries = serde_json::from_str(r#"{"uom":"wmoUnit:mm","values":[{"validTime":"2026-12-13T06:00:00+00:00/PT6H","value":6.0}]}"#).unwrap();
+        let m = expand_series(&s, true);
+        assert_eq!(m.len(), 6);
+        assert!((m.values().sum::<f64>() - 6.0).abs() < 1e-9);
+        assert!(m.values().all(|v| (*v - 1.0).abs() < 1e-9));
+    }
+
+    #[test]
+    fn parses_afd_fixture_with_product_name() {
+        let v: serde_json::Value = serde_json::from_str(include_str!("../../../../tests/fixtures/nws_afd.json")).unwrap();
+        let report = parse_afd(&v, "TOP", 39.07, -95.8).unwrap();
+        assert_eq!(report.headline, "Area Forecast Discussion");
+        assert!(report.issued.ends_with("-06:00"), "{}", report.issued);
+    }
+
+    #[test]
+    fn alerts_carry_provider_badges_and_local_times() {
+        let resp: AlertsResp = serde_json::from_str(include_str!("../../../../tests/fixtures/nws_alerts.json")).unwrap();
+        let alert = alert_from_feature(&resp.features[0], 39.07, -95.8).unwrap();
+        assert_eq!(alert.alert_source_label.as_deref(), Some("NWS"));
+        assert!(alert.onset.ends_with("-06:00"), "{}", alert.onset);
+    }
+}

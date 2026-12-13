@@ -13,7 +13,7 @@ pub fn build() -> adw::AboutDialog {
     about.set_website("https://github.com/bartkrauler/Regenschirm");
     about.set_issue_url("https://github.com/bartkrauler/Regenschirm/issues");
     about.set_comments(&tr(
-        "Weather forecast and rain radar for Germany, using DWD data via Bright Sky.",
+        "Weather forecast and rain radar, using national weather services and Open-Meteo.",
     ));
     about.set_copyright("© 2026 Philip");
 
@@ -21,6 +21,13 @@ pub fn build() -> adw::AboutDialog {
     about.add_link("DWD Open Data", "https://opendata.dwd.de");
     about.add_link("DWD GeoServer", "https://maps.dwd.de");
     about.add_link("Bright Sky", "https://brightsky.dev");
+    about.add_link("GeoSphere Austria", "https://data.hub.geosphere.at");
+    about.add_link("SMHI", "https://opendata.smhi.se");
+    about.add_link("NOAA / National Weather Service", "https://api.weather.gov");
+    about.add_link("Environment and Climate Change Canada", "https://api.weather.gc.ca");
+    about.add_link("MET Norway", "https://api.met.no");
+    about.add_link("DMI", "https://opendataapi.dmi.dk");
+    about.add_link("FMI", "https://opendata.fmi.fi");
     about.add_link("Open-Meteo (CAMS)", "https://open-meteo.com");
     about.add_link("DWD Pollenflug", "https://www.dwd.de/DE/leistungen/pollenflug/pollenflug.html");
     about.add_link("sunrise-sunset.org", "https://sunrise-sunset.org");
@@ -30,7 +37,11 @@ pub fn build() -> adw::AboutDialog {
 
     about.add_acknowledgement_section(
         Some(&tr("Weather data")),
-        &["Deutscher Wetterdienst (DWD)", "DWD Open Data", "DWD GeoServer", "Bright Sky"],
+        &[
+            "Deutscher Wetterdienst (DWD)", "DWD Open Data", "DWD GeoServer", "Bright Sky",
+            "GeoSphere Austria", "SMHI", "NOAA / National Weather Service",
+            "Environment and Climate Change Canada", "MET Norway", "DMI", "FMI",
+        ],
     );
     about.add_acknowledgement_section(
         Some(&tr("Air quality")),

@@ -56,7 +56,7 @@ pub fn full_pixel(lat: f64, lon: f64) -> (f64, f64) {
 const MAX_CELLS: u64 = 4_000_000;
 const MAX_FRAMES: usize = 64;
 /// The largest real answer (49 frames of 1001×1001 cells for the 500 km
-/// whole-Germany request, ~49M cells) must fit; this bounds decoded memory
+/// request, ~49M cells) must fit; this bounds decoded memory
 /// to ~128 MiB.
 const MAX_TOTAL_CELLS: u64 = 64_000_000;
 
@@ -146,14 +146,17 @@ pub fn nowcast_from_samples(samples: Vec<(DateTime<FixedOffset>, i16)>, now: Dat
     let start = (current + 1..samples.len())
         .find(|&i| samples[i].1 >= RAIN_THRESHOLD);
     let Some(start) = start else {
-        // Bright Sky ends the frames 2 h after its newest radar run, and that
-        // run is up to ~9 min old: "now + 2 h" is never reached. Allow the same
-        // 15 minutes the current frame may be old.
+        // Frames end 2 h after the newest run, and that run is up to ~9 min
+        // old: "now + 2 h" is never reached. Allow the same 15 minutes the
+        // current frame may be old. DWD sends 5-minute steps, GeoSphere 15.
         let horizon = now + Duration::hours(2) - Duration::minutes(15);
-        let covered = samples.last()
-            .is_some_and(|(ts, _)| ts.with_timezone(&Utc) >= horizon)
+        let step = samples[current..].windows(2).next().map(|w| w[1].0 - w[0].0);
+        let regular = matches!(step, Some(d) if d == Duration::minutes(5) || d == Duration::minutes(15));
+        let covered = regular
+            && samples.last()
+                .is_some_and(|(ts, _)| ts.with_timezone(&Utc) >= horizon)
             && samples[current..].windows(2)
-                .all(|w| w[1].0 - w[0].0 == Duration::minutes(5));
+                .all(|w| Some(w[1].0 - w[0].0) == step);
         return covered.then_some(Nowcast::Dry);
     };
 
@@ -188,6 +191,32 @@ pub fn color_rgba_for(value: i16) -> [u8; 4] {
 
 #[cfg(test)]
 fn color_for(value: i16) -> [u8; 4] { color_rgba_for(value) }
+
+/// SMHI burns its own palette into the PNG (grays for drizzle/ground clutter,
+/// then blue, green, yellow, orange, red). Remap it onto the shared DWD
+/// palette so every provider matches the mm/h legend; alpha is the same 75 %
+/// as `color_rgba_for`.
+fn smhi_palette_rgba(r: u8, g: u8, b: u8) -> Option<[u8; 4]> {
+    let value = if r == g && g == b {
+        // Very weak echoes / drizzle / instrument noise.
+        1
+    } else if b > 150 && r < 60 {
+        // Cyan is SMHI's light rain, deep blue its moderate step.
+        if g >= 130 { 1 } else { 10 }
+    } else if g > 100 && r < 60 && b < 80 {
+        // Dark green is moderate, the bright green shades approach heavy.
+        if r > 5 || g > 190 { 60 } else { 30 }
+    } else if r > 220 && g > 180 && b < 80 {
+        60
+    } else if r > 220 && g >= 60 {
+        100
+    } else if r > 180 && g < 80 {
+        200
+    } else {
+        return None;
+    };
+    Some(color_rgba_for(value))
+}
 
 /// Premultiplied native-endian ARGB32 colour for Cairo `Format::ARgb32`.
 pub fn premul_argb_for(value: i16) -> u32 {
@@ -529,8 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn nowcast_dry_and_coverage() {
-        let short = vec![test_frame(25, 0), test_frame(30, 1), test_frame(35, 0)];
+    fn nowcast_dry_and_coverage() {        let short = vec![test_frame(25, 0), test_frame(30, 1), test_frame(35, 0)];
         assert_eq!(nowcast(&short, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
 
         let covered: Vec<_> = (30..=145).step_by(5).map(|min| test_frame(min, 0)).collect();
@@ -560,6 +588,15 @@ mod tests {
         // Out-of-coverage 404 yields an empty RadarResponse without bbox.
         let empty = crate::api::RadarResponse { radar: Vec::new(), bbox: None };
         assert!(decode_all(&empty).unwrap().is_empty());
+    }
+
+    #[test]
+    fn nowcast_accepts_quarter_hour_steps() {
+        let quarter: Vec<_> = (30..=150).step_by(15).map(|min| test_frame(min, 0)).collect();
+        assert_eq!(nowcast(&quarter, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), Some(Nowcast::Dry));
+        let mut gapped = quarter.clone();
+        gapped.remove(4);
+        assert_eq!(nowcast(&gapped, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
     }
 
     #[test]
@@ -594,6 +631,7 @@ mod tests {
 }
 
 /// Mercator-projected radar image for mobile map overlays.
+#[derive(Debug, Clone)]
 pub struct RadarOverlayImage {
     pub width: u32,
     pub height: u32,
@@ -701,6 +739,453 @@ pub fn render_mercator_rgba(grid: &RadarGrid, max_dim: u32) -> Option<RadarOverl
     Some(RadarOverlayImage { width, height, north, south, west, east, rgba })
 }
 
+/// One radar frame: a decoded DWD precipitation grid, a finished
+/// Web-Mercator RGBA overlay, or the raw Web-Mercator PNG kept compressed
+/// until it is actually rendered.
+#[derive(Clone)]
+pub enum RadarFrameData {
+    Grid(RadarGrid),
+    Overlay(RadarOverlayImage),
+    Png { bytes: Vec<u8>, north: f64, south: f64, west: f64, east: f64 },
+}
+
+/// A provider's radar animation: frames oldest-first plus whether the tail
+/// reaches into the forecast.
+#[derive(Clone, Default)]
+pub struct RadarFrames {
+    pub frames: Vec<(String, RadarFrameData)>,
+    pub has_forecast: bool,
+}
+
+impl RadarFrames {
+    pub fn timestamps(&self) -> Vec<String> {
+        self.frames.iter().map(|(t, _)| t.clone()).collect()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty()
+    }
+}
+
+/// Decode an 8-bit non-interlaced PNG to RGBA8. Hand-rolled on top of the
+/// existing flate2 zlib decoder so no new dependency lands in the Flatpak
+/// offline build.
+/// shortcut: interlaced/16-bit PNGs are rejected; upgrade to the `png`
+/// crate if a provider starts serving those.
+pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    if bytes.len() < 8 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
+        return Err("not a PNG".into());
+    }
+    let (mut w, mut h, mut bit_depth, mut color_type, mut interlace) = (0u32, 0u32, 0u8, 0u8, 0u8);
+    let mut palette: Vec<[u8; 3]> = Vec::new();
+    let mut trns: Vec<u8> = Vec::new();
+    let mut idat: Vec<u8> = Vec::new();
+    let mut pos = 8usize;
+    while pos + 8 <= bytes.len() {
+        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+        let kind = &bytes[pos + 4..pos + 8];
+        let start = pos + 8;
+        let end = start.checked_add(len).ok_or("PNG chunk overflow")?;
+        if end + 4 > bytes.len() {
+            return Err("truncated PNG".into());
+        }
+        let data = &bytes[start..end];
+        match kind {
+            b"IHDR" if data.len() >= 13 => {
+                w = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+                h = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
+                bit_depth = data[8];
+                color_type = data[9];
+                interlace = data[12];
+            }
+            b"PLTE" => {
+                for c in data.chunks_exact(3) {
+                    palette.push([c[0], c[1], c[2]]);
+                }
+            }
+            b"tRNS" => trns = data.to_vec(),
+            b"IDAT" => {
+                idat.extend_from_slice(data);
+                if idat.len() > 64 * 1024 * 1024 {
+                    return Err("PNG too large".into());
+                }
+            }
+            b"IEND" => break,
+            _ => {}
+        }
+        pos = end + 4;
+    }
+    if w == 0 || h == 0 || bit_depth != 8 || interlace != 0 {
+        return Err("unsupported PNG (need 8-bit non-interlaced)".into());
+    }
+    let channels: usize = match color_type {
+        0 => 1,
+        2 => 3,
+        3 => 1,
+        4 => 2,
+        6 => 4,
+        _ => return Err(format!("unsupported PNG color type {color_type}")),
+    };
+    let stride = w as usize * channels;
+    let expected = (stride + 1).checked_mul(h as usize).ok_or("PNG overflow")?;
+    // Remote header values: cap the output before inflating (a 20k x 20k
+    // header would otherwise allow a multi-GB allocation).
+    if w as u64 * h as u64 > 16_777_216 || expected > 64 * 1024 * 1024 {
+        return Err("PNG dimensions too large".into());
+    }
+    let mut raw = Vec::new();
+    flate2::read::ZlibDecoder::new(&idat[..])
+        .take((expected + 1) as u64)
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("PNG inflate: {e}"))?;
+    if raw.len() != expected {
+        return Err("PNG data size mismatch".into());
+    }
+    // Undo per-scanline filters (None/Sub/Up/Average/Paeth).
+    let mut out = vec![0u8; stride * h as usize];
+    for y in 0..h as usize {
+        let row = &raw[y * (stride + 1)..(y + 1) * (stride + 1)];
+        let filter = row[0];
+        let src = &row[1..];
+        // Borrow the previous and current scanline from `out` instead of
+        // copying the previous row on every iteration.
+        let (above, current_and_below) = out.split_at_mut(y * stride);
+        let prev: &[u8] = if y == 0 { &[] } else { &above[(y - 1) * stride..] };
+        let dst = &mut current_and_below[..stride];
+        for x in 0..stride {
+            let a: i32 = if x >= channels { dst[x - channels] as i32 } else { 0 };
+            let b: i32 = if y > 0 { prev[x] as i32 } else { 0 };
+            let c: i32 = if x >= channels && y > 0 { prev[x - channels] as i32 } else { 0 };
+            let pred: i32 = match filter {
+                0 => 0,
+                1 => a,
+                2 => b,
+                3 => (a + b) / 2,
+                4 => {
+                    let p = a + b - c;
+                    let (pa, pb, pc) = ((p - a).abs(), (p - b).abs(), (p - c).abs());
+                    if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+                }
+                _ => return Err(format!("bad PNG filter {filter}")),
+            };
+            dst[x] = src[x].wrapping_add(pred as u8);
+        }
+    }
+    // Expand to RGBA8.
+    let mut rgba = vec![0u8; w as usize * h as usize * 4];
+    for i in 0..(w * h) as usize {
+        let s = &out[i * channels..(i + 1) * channels];
+        let d = &mut rgba[i * 4..i * 4 + 4];
+        match color_type {
+            0 => { d[0] = s[0]; d[1] = s[0]; d[2] = s[0]; d[3] = 255; }
+            2 => { d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = 255; }
+            3 => {
+                let idx = s[0] as usize;
+                let rgb = palette.get(idx).copied().unwrap_or([0, 0, 0]);
+                d[0] = rgb[0]; d[1] = rgb[1]; d[2] = rgb[2];
+                d[3] = trns.get(idx).copied().unwrap_or(255);
+            }
+            4 => { d[0] = s[0]; d[1] = s[0]; d[2] = s[0]; d[3] = s[1]; }
+            _ => { d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = s[3]; }
+        }
+    }
+    Ok((w, h, rgba))
+}
+
+/// Downscale an RGBA overlay with nearest-neighbour sampling (long edge cap).
+pub fn downscale_rgba(rgba: &[u8], w: u32, h: u32, max_dim: u32) -> (u32, u32, Vec<u8>) {
+    if max_dim == 0 || w == 0 || h == 0 || w.max(h) <= max_dim {
+        return (w, h, rgba.to_vec());
+    }
+    let scale = max_dim as f64 / w.max(h) as f64;
+    let nw = ((w as f64 * scale).round() as u32).max(1);
+    let nh = ((h as f64 * scale).round() as u32).max(1);
+    let mut out = vec![0u8; (nw * nh) as usize * 4];
+    for y in 0..nh {
+        let sy = ((y as f64 + 0.5) / nh as f64 * h as f64) as u32;
+        for x in 0..nw {
+            let sx = ((x as f64 + 0.5) / nw as f64 * w as f64) as u32;
+            let (sx, sy) = (sx.min(w - 1), sy.min(h - 1));
+            let si = (sy * w + sx) as usize * 4;
+            let di = (y * nw + x) as usize * 4;
+            out[di..di + 4].copy_from_slice(&rgba[si..si + 4]);
+        }
+    }
+    (nw, nh, out)
+}
+
+/// Paint a Mercator overlay into a premultiplied ARGB32 viewport buffer
+/// (same centre/zoom/tile-size convention as `ViewportLut::build`).
+#[allow(clippy::too_many_arguments)]
+pub fn paint_overlay_argb32(
+    overlay: &RadarOverlayImage,
+    buf: &mut [u8],
+    stride: usize,
+    width: usize,
+    height: usize,
+    center_lat: f64,
+    center_lon: f64,
+    zoom: f64,
+    rotation: f64,
+    tile_size: f64,
+) {
+    if overlay.width == 0 || width == 0 || buf.is_empty() {
+        return;
+    }
+    let (ox0, oy0) = mercator_xy(overlay.north, overlay.west);
+    let (ox1, oy1) = mercator_xy(overlay.south, overlay.east);
+    let map_size = tile_size * 2f64.powf(zoom);
+    if !map_size.is_finite() || map_size <= 0.0 {
+        return;
+    }
+    let cx = (center_lon + 180.0) / 360.0 * map_size;
+    let sin_lat = center_lat.clamp(-85.0511287798, 85.0511287798).to_radians().sin();
+    let cy = (0.5 - ((1.0 + sin_lat) / (1.0 - sin_lat)).ln() / (4.0 * std::f64::consts::PI)) * map_size;
+    let (sin_r, cos_r) = (-rotation).sin_cos();
+    let dx_range = (ox1 - ox0).abs().max(f64::MIN_POSITIVE);
+    let dy_range = (oy1 - oy0).abs().max(f64::MIN_POSITIVE);
+    for py in 0..height {
+        let dy = py as f64 + 0.5 - height as f64 * 0.5;
+        let row_off = py * stride;
+        for px in 0..width {
+            let dx = px as f64 + 0.5 - width as f64 * 0.5;
+            let wx = cx + dx * cos_r - dy * sin_r;
+            let wy = cy + dx * sin_r + dy * cos_r;
+            let fx = wx / map_size;
+            let fy = wy / map_size;
+            if fx < ox0 || fx > ox1 || fy < oy0 || fy > oy1 {
+                continue;
+            }
+            // Bilinear sampling in premultiplied space: provider PNGs (SMHI's
+            // 2 km grid) otherwise look like hard blocks when scaled up.
+            let ox = ((fx - ox0) / dx_range) * overlay.width as f64 - 0.5;
+            let oy = ((fy - oy0) / dy_range) * overlay.height as f64 - 0.5;
+            let (x0, y0) = (ox.floor() as i64, oy.floor() as i64);
+            let (tx, ty) = (ox - x0 as f64, oy - y0 as f64);
+            let mut premul = [0.0f64; 3];
+            let mut alpha = 0.0f64;
+            for (step_x, step_y, weight) in [
+                (0, 0, (1.0 - tx) * (1.0 - ty)),
+                (1, 0, tx * (1.0 - ty)),
+                (0, 1, (1.0 - tx) * ty),
+                (1, 1, tx * ty),
+            ] {
+                if weight <= 0.0 {
+                    continue;
+                }
+                let (sx, sy) = (x0 + step_x, y0 + step_y);
+                if sx < 0 || sy < 0 || sx >= overlay.width as i64 || sy >= overlay.height as i64 {
+                    continue;
+                }
+                let si = ((sy as u32 * overlay.width + sx as u32) * 4) as usize;
+                if si + 4 > overlay.rgba.len() {
+                    continue;
+                }
+                let a = overlay.rgba[si + 3] as f64 / 255.0;
+                if a <= 0.0 {
+                    continue;
+                }
+                let w = weight * a;
+                premul[0] += w * overlay.rgba[si] as f64;
+                premul[1] += w * overlay.rgba[si + 1] as f64;
+                premul[2] += w * overlay.rgba[si + 2] as f64;
+                alpha += w;
+            }
+            if alpha <= 0.0 {
+                continue;
+            }
+            let a = (alpha * 255.0).round().clamp(0.0, 255.0) as u32;
+            let r = premul[0].round().clamp(0.0, 255.0) as u32;
+            let g = premul[1].round().clamp(0.0, 255.0) as u32;
+            let b = premul[2].round().clamp(0.0, 255.0) as u32;
+            let v = (a << 24) | (r << 16) | (g << 8) | b;
+            let di = row_off + px * 4;
+            if di + 4 <= buf.len() {
+                buf[di..di + 4].copy_from_slice(&v.to_ne_bytes());
+            }
+        }
+    }
+}
+
+// --- Transverse Mercator (EPSG:3006 SWEREF99 TM, used by SMHI radar) ---
+
+const TM_A: f64 = 6378137.0;
+const TM_F: f64 = 1.0 / 298.257222101;
+const TM_K0: f64 = 0.9996;
+const TM_LON0: f64 = 15.0;
+const TM_FE: f64 = 500_000.0;
+
+fn tm_params() -> (f64, f64, f64) {
+    // (e2, ep2, ecc)
+    let e2 = TM_F * (2.0 - TM_F);
+    (e2, e2 / (1.0 - e2), e2.sqrt())
+}
+
+fn tm_meridian_arc(phi: f64, e2: f64) -> f64 {
+    let e4 = e2 * e2;
+    let e6 = e4 * e2;
+    TM_A * ((1.0 - e2 / 4.0 - 3.0 * e4 / 64.0 - 5.0 * e6 / 256.0) * phi
+        - (3.0 * e2 / 8.0 + 3.0 * e4 / 32.0 + 45.0 * e6 / 1024.0) * (2.0 * phi).sin()
+        + (15.0 * e4 / 256.0 + 45.0 * e6 / 1024.0) * (4.0 * phi).sin()
+        - (35.0 * e6 / 3072.0) * (6.0 * phi).sin())
+}
+
+/// Forward TM: (lat, lon) degrees -> (easting, northing) metres.
+pub fn tm_forward(lat_deg: f64, lon_deg: f64) -> (f64, f64) {
+    let (e2, ep2, _) = tm_params();
+    let phi = lat_deg.to_radians();
+    let dlon = (lon_deg - TM_LON0).to_radians();
+    let (s, c) = (phi.sin(), phi.cos());
+    let t = phi.tan();
+    let n = TM_A / (1.0 - e2 * s * s).sqrt();
+    let m = tm_meridian_arc(phi, e2);
+    let x = TM_FE + TM_K0 * n * c * dlon
+        + TM_K0 * n * c.powi(3) * dlon.powi(3) / 6.0 * (1.0 - t * t + ep2 * c * c)
+        + TM_K0 * n * c.powi(5) * dlon.powi(5) / 120.0
+            * (5.0 - 18.0 * t * t + t.powi(4) + 72.0 * ep2 * c * c - 58.0 * ep2);
+    // Snyder's A = dλ·cosφ drives every term of the northing correction.
+    let a = dlon * c;
+    let y = TM_K0 * (m + n * t * (a * a / 2.0
+        + a.powi(4) / 24.0 * (5.0 - t * t + 9.0 * ep2 * c * c + 4.0 * ep2 * ep2 * c.powi(4))
+        + a.powi(6) / 720.0
+            * (61.0 - 58.0 * t * t + t.powi(4) + 600.0 * t * t * ep2 * c * c - 330.0 * ep2)));
+    (x, y)
+}
+
+/// Inverse TM: (easting, northing) metres -> (lat, lon) degrees.
+pub fn tm_inverse(x: f64, y: f64) -> (f64, f64) {
+    let (e2, ep2, e) = tm_params();
+    let e4 = e2 * e2;
+    let e6 = e4 * e2;
+    let m = y / TM_K0;
+    let mu = m / (TM_A * (1.0 - e2 / 4.0 - 3.0 * e4 / 64.0 - 5.0 * e6 / 256.0));
+    let e1 = (1.0 - (1.0 - e2).sqrt()) / (1.0 + (1.0 - e2).sqrt());
+    let phi1 = mu
+        + (3.0 * e1 / 2.0 - 27.0 * e1.powi(3) / 32.0) * (2.0 * mu).sin()
+        + (21.0 * e1 * e1 / 16.0 - 55.0 * e1.powi(4) / 32.0) * (4.0 * mu).sin()
+        + (151.0 * e1.powi(3) / 96.0) * (6.0 * mu).sin()
+        + (1097.0 * e1.powi(4) / 512.0) * (8.0 * mu).sin();
+    let (s1, c1) = (phi1.sin(), phi1.cos());
+    let t1 = phi1.tan();
+    let c1sq = c1 * c1;
+    let n1 = TM_A / (1.0 - e2 * s1 * s1).sqrt();
+    let r1 = TM_A * (1.0 - e2) / (1.0 - e2 * s1 * s1).powf(1.5);
+    let d = (x - TM_FE) / (n1 * TM_K0);
+    let lat = phi1 - (n1 * t1 / r1) * (d * d / 2.0
+        - (5.0 + 3.0 * t1 * t1 + 10.0 * ep2 * c1sq - 4.0 * ep2 * ep2 * c1sq * c1sq - 9.0 * ep2) * d.powi(4) / 24.0
+        + (61.0 + 90.0 * t1 * t1 + 298.0 * ep2 * c1sq + 45.0 * t1.powi(4)
+            - 252.0 * ep2 - 3.0 * ep2 * ep2 * c1sq * c1sq) * d.powi(6) / 720.0);
+    let lon = TM_LON0.to_radians() + (d
+        - (1.0 + 2.0 * t1 * t1 + ep2 * c1sq) * d.powi(3) / 6.0
+        + (5.0 - 2.0 * ep2 * c1sq + 28.0 * t1 * t1 - 8.0 * ep2 * ep2 * c1sq * c1sq
+            + 8.0 * ep2 + 24.0 * t1.powi(4)) * d.powi(5) / 120.0) / c1;
+    let _ = e;
+    (lat.to_degrees(), lon.to_degrees())
+}
+
+/// SMHI radar image corners in SWEREF99 TM (northing, easting):
+/// bottom-left (5983984, 126648), top-right (7771252, 1075693).
+pub const SMHI_RADAR_N0: f64 = 5983984.0;
+pub const SMHI_RADAR_N1: f64 = 7771252.0;
+pub const SMHI_RADAR_E0: f64 = 126648.0;
+pub const SMHI_RADAR_E1: f64 = 1075693.0;
+
+/// Reproject an SMHI SWEREF99-TM RGBA PNG to a Web-Mercator overlay.
+pub fn smhi_tm_to_mercator(rgba: &[u8], w: u32, h: u32, max_dim: u32) -> Option<RadarOverlayImage> {
+    if w == 0 || h == 0 || max_dim == 0 {
+        return None;
+    }
+    // Bounds from the image border (corners bulge like the DWD grid).
+    let mut bounds = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+    let mut add = |e: f64, n: f64| {
+        let (lat, lon) = tm_inverse(e, n);
+        let (mx, my) = mercator_xy(lat, lon);
+        bounds.0 = bounds.0.min(mx);
+        bounds.1 = bounds.1.max(mx);
+        bounds.2 = bounds.2.min(my);
+        bounds.3 = bounds.3.max(my);
+    };
+    for i in 0..=20 {
+        let f = i as f64 / 20.0;
+        let e = SMHI_RADAR_E0 + f * (SMHI_RADAR_E1 - SMHI_RADAR_E0);
+        let n = SMHI_RADAR_N0 + f * (SMHI_RADAR_N1 - SMHI_RADAR_N0);
+        add(e, SMHI_RADAR_N0);
+        add(e, SMHI_RADAR_N1);
+        add(SMHI_RADAR_E0, n);
+        add(SMHI_RADAR_E1, n);
+    }
+    let (min_x, max_x, min_y, max_y) = bounds;
+    let (range_x, range_y) = (max_x - min_x, max_y - min_y);
+    if !(range_x > 0.0) || !(range_y > 0.0) {
+        return None;
+    }
+    let longest = range_x.max(range_y);
+    let ow = ((max_dim as f64 * range_x / longest).round() as u32).clamp(1, max_dim);
+    let oh = ((max_dim as f64 * range_y / longest).round() as u32).clamp(1, max_dim);
+    let mut out = vec![0u8; (ow * oh) as usize * 4];
+    for py in 0..oh {
+        let my = min_y + (py as f64 + 0.5) / oh as f64 * range_y;
+        for px in 0..ow {
+            let mx = min_x + (px as f64 + 0.5) / ow as f64 * range_x;
+            let (lat, lon) = mercator_latlon(mx, my);
+            let (e, n) = tm_forward(lat, lon);
+            let sx = ((e - SMHI_RADAR_E0) / (SMHI_RADAR_E1 - SMHI_RADAR_E0) * w as f64) as i64;
+            let sy = ((SMHI_RADAR_N1 - n) / (SMHI_RADAR_N1 - SMHI_RADAR_N0) * h as f64) as i64;
+            if sx < 0 || sy < 0 || sx >= w as i64 || sy >= h as i64 {
+                continue;
+            }
+            let si = ((sy as u32 * w + sx as u32) * 4) as usize;
+            if si + 4 > rgba.len() {
+                continue;
+            }
+            // SMHI burns a black logo with anti-aliased edges into the
+            // top-left corner and a dark coverage mask over the rest. The logo
+            // occupies roughly the first quarter/16th of the 471x887 image.
+            if sx < (w / 4) as i64 && sy < (h / 16) as i64 {
+                continue;
+            }
+            if rgba[si] == 0 && rgba[si + 1] == 0 && rgba[si + 2] == 0 {
+                continue;
+            }
+            let Some(pixel) = smhi_palette_rgba(rgba[si], rgba[si + 1], rgba[si + 2]) else {
+                continue;
+            };
+            let di = ((py * ow + px) * 4) as usize;
+            out[di..di + 4].copy_from_slice(&pixel);
+        }
+    }
+    let (north, west) = mercator_latlon(min_x, min_y);
+    let (south, east) = mercator_latlon(max_x, max_y);
+    Some(RadarOverlayImage { width: ow, height: oh, north, south, west, east, rgba: out })
+}
+
+/// Lat/lon bounds of an EPSG:3857 metre bbox (WMS requests).
+pub fn mercator_m_bbox_to_latlon(min_x_m: f64, min_y_m: f64, max_x_m: f64, max_y_m: f64)
+    -> (f64, f64, f64, f64)
+{
+    const R: f64 = 6378137.0;
+    const CIRC: f64 = 2.0 * std::f64::consts::PI * R;
+    let (north, west) = mercator_latlon(min_x_m / CIRC + 0.5, 0.5 - max_y_m / CIRC);
+    let (south, east) = mercator_latlon(max_x_m / CIRC + 0.5, 0.5 - min_y_m / CIRC);
+    (north, south, west, east)
+}
+
+/// Decode a Web-Mercator PNG frame into an overlay (bounds already known).
+/// Provider PNGs are fully opaque where it rains; cap them to the same 75 %
+/// as the DWD grid so the base map stays visible.
+pub fn overlay_from_png(
+    bytes: &[u8],
+    north: f64,
+    south: f64,
+    west: f64,
+    east: f64,
+) -> Option<RadarOverlayImage> {
+    let (width, height, mut rgba) = decode_png_rgba(bytes).ok()?;
+    for pixel in rgba.chunks_exact_mut(4) {
+        pixel[3] = (pixel[3] as u16 * 191 / 255) as u8;
+    }
+    Some(RadarOverlayImage { width, height, north, south, west, east, rgba })
+}
+
 /// Sample a radar response at one coordinate without cloning it, decoding only
 /// frames newer than 15 minutes (older frames can no longer affect the nowcast).
 pub fn samples_from_response(
@@ -780,5 +1265,184 @@ mod mobile_tests {
         assert!(!samples.is_empty());
         let cutoff = first + Duration::minutes(15);
         assert!(samples.iter().all(|(ts, _)| *ts >= cutoff));
+    }
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+
+    #[test]
+    fn decodes_png_fixtures() {
+        let (w, h, rgba) = decode_png_rgba(include_bytes!("../../../tests/fixtures/png_rgba.png")).unwrap();
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(&rgba[0..4], &[255, 0, 0, 255]);
+        assert_eq!(&rgba[4..8], &[0, 255, 0, 0]);
+        assert_eq!(&rgba[8..12], &[0, 0, 255, 128]);
+        let (w, h, rgba) = decode_png_rgba(include_bytes!("../../../tests/fixtures/png_rgb_sub.png")).unwrap();
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(&rgba[0..4], &[10, 20, 30, 255]);
+        assert_eq!(&rgba[4..8], &[15, 25, 35, 255], "Sub filter must accumulate");
+        let (_w, _h, rgba) = decode_png_rgba(include_bytes!("../../../tests/fixtures/png_palette.png")).unwrap();
+        assert_eq!(&rgba[0..4], &[255, 0, 0, 255]);
+        assert_eq!(&rgba[4..8], &[0, 255, 0, 255]);
+        assert!(decode_png_rgba(b"not a png").is_err());
+        assert!(decode_png_rgba(&include_bytes!("../../../tests/fixtures/png_rgba.png")[..20]).is_err());
+        // A remote 100k x 100k header must be rejected before inflating.
+        let mut huge = include_bytes!("../../../tests/fixtures/png_rgba.png").to_vec();
+        huge[16..20].copy_from_slice(&100_000u32.to_be_bytes());
+        huge[20..24].copy_from_slice(&100_000u32.to_be_bytes());
+        assert!(decode_png_rgba(&huge).is_err());
+    }
+
+    #[test]
+    fn tm_roundtrip_stockholm() {
+        let (x, y) = tm_forward(59.3293, 18.0686);
+        // Stockholm in SWEREF99 TM is around E 674k, N 6585k.
+        assert!((x - 674_000.0).abs() < 5_000.0, "E={x}");
+        assert!((y - 6_580_743.0).abs() < 5_000.0, "N={y}");
+        let (lat, lon) = tm_inverse(x, y);
+        assert!((lat - 59.3293).abs() < 1e-6, "lat={lat}");
+        assert!((lon - 18.0686).abs() < 1e-6, "lon={lon}");
+        let (lat2, lon2) = tm_inverse(SMHI_RADAR_E0 + 100_000.0, SMHI_RADAR_N0 + 100_000.0);
+        assert!(lat2 > 54.5 && lat2 < 56.0 && lon2 > 10.0 && lon2 < 13.0, "{lat2},{lon2}");
+    }
+
+    #[test]
+    fn smhi_reprojection_drops_black_logo_and_mask() {
+        // All-black source like the SMHI logo/background; the blue block is rain.
+        let mut rgba = vec![0u8; 4 * 4 * 4];
+        for chunk in rgba.chunks_exact_mut(4) {
+            chunk.copy_from_slice(&[0, 0, 0, 255]);
+        }
+        for y in 0..2 {
+            for x in 0..2 {
+                let i = (y * 4 + x) * 4;
+                rgba[i..i + 4].copy_from_slice(&[0, 90, 255, 255]);
+            }
+        }
+        let img = smhi_tm_to_mercator(&rgba, 4, 4, 64).expect("reprojected");
+        assert!(
+            img.rgba.chunks_exact(4).any(|p| p == color_rgba_for(10)),
+            "blue rain must survive in the shared palette"
+        );
+        assert!(
+            !img.rgba.chunks_exact(4).any(|p| p[0] == 0 && p[1] == 0 && p[2] == 0 && p[3] > 0),
+            "black logo/background must be transparent"
+        );
+    }
+
+    #[test]
+    fn smhi_palette_maps_onto_the_shared_scale() {
+        assert_eq!(smhi_palette_rgba(181, 181, 181), Some(color_rgba_for(1)));
+        assert_eq!(smhi_palette_rgba(0, 170, 255), Some(color_rgba_for(1)));
+        assert_eq!(smhi_palette_rgba(0, 90, 255), Some(color_rgba_for(10)));
+        assert_eq!(smhi_palette_rgba(0, 128, 0), Some(color_rgba_for(30)));
+        assert_eq!(smhi_palette_rgba(10, 218, 10), Some(color_rgba_for(60)));
+        assert_eq!(smhi_palette_rgba(255, 246, 15), Some(color_rgba_for(60)));
+        assert_eq!(smhi_palette_rgba(255, 120, 0), Some(color_rgba_for(100)));
+        assert_eq!(smhi_palette_rgba(215, 0, 0), Some(color_rgba_for(200)));
+        assert_eq!(smhi_palette_rgba(1, 2, 3), None);
+    }
+
+    #[test]
+    fn provider_png_alpha_is_capped_like_dwd() {
+        let img = overlay_from_png(
+            include_bytes!("../../../tests/fixtures/png_rgba.png"),
+            60.0, 40.0, 5.0, 15.0,
+        ).expect("overlay");
+        assert_eq!(img.rgba[3], 191, "fully opaque rain becomes 75 %");
+        assert_eq!(img.rgba[7], 0, "transparent stays transparent");
+        // 128 * 191 / 255 = 95
+        assert_eq!(img.rgba[11], 95);
+    }
+
+    #[test]
+    fn overlay_paint_blends_neighbours() {
+        let overlay = RadarOverlayImage {
+            width: 2,
+            height: 1,
+            north: 85.0511287798,
+            south: -85.0511287798,
+            west: -180.0,
+            east: 180.0,
+            rgba: vec![255, 0, 0, 255, 0, 0, 255, 255],
+        };
+        let mut buf = vec![0u8; 2 * 4];
+        paint_overlay_argb32(&overlay, &mut buf, 8, 2, 1, 0.0, 0.0, 0.0, 0.0, 256.0);
+        for pixel in buf.chunks_exact(4) {
+            let v = u32::from_ne_bytes(pixel.try_into().unwrap());
+            let (a, r, b) = (v >> 24, (v >> 16) & 0xff, v & 0xff);
+            assert!(a > 0, "pixel must be painted: {v:08x}");
+            assert!(r > 0 && b > 0, "expect a red/blue blend: {v:08x}");
+        }
+    }
+
+    #[test]
+    fn smhi_reprojection_keeps_orientation() {
+        // 4x4 TM image, NW quadrant red: must land upper-left in Mercator.
+        let mut rgba = vec![0u8; 4 * 4 * 4];
+        for y in 0..2 {
+            for x in 0..2 {
+                let i = (y * 4 + x) * 4;
+                rgba[i..i + 4].copy_from_slice(&[255, 0, 0, 255]);
+            }
+        }
+        let img = smhi_tm_to_mercator(&rgba, 4, 4, 64).expect("reprojected");
+        assert!(img.width > 0 && img.height > 0);
+        assert!(img.south < 59.3 && 59.3 < img.north, "Stockholm lat inside {:?}", (img.south, img.north));
+        assert!(img.west < 18.07 && 18.07 < img.east, "Stockholm lon inside {:?}", (img.west, img.east));
+        let mut wet = Vec::new();
+        for py in 0..img.height as usize {
+            for px in 0..img.width as usize {
+                let i = (py * img.width as usize + px) * 4;
+                if img.rgba[i + 3] != 0 { wet.push((px, py)); }
+            }
+        }
+        assert!(!wet.is_empty(), "red quadrant must paint somewhere");
+        let (cx, cy) = (img.width as usize / 2, img.height as usize / 2);
+        // TM north-half maps below the Mercator midline (lat 62 < mid-lat ~64),
+        // so only the west-half + upper-two-thirds bounds are asserted.
+        assert!(
+            wet.iter().all(|&(px, py)| px < cx && py < cy * 5 / 4),
+            "NW source cell must paint upper-left area"
+        );
+        assert!(wet.contains(&(0, 0)), "top-left corner must be wet");
+        assert!(!wet.contains(&(img.width as usize - 1, img.height as usize - 1)), "bottom-right must be dry");
+    }
+
+    #[test]
+    fn overlay_paint_and_downscale() {
+        let (w, h, rgba) = (2u32, 2u32, vec![255u8, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255]);
+        let (nw, nh, small) = downscale_rgba(&rgba, w, h, 1);
+        assert_eq!((nw, nh), (1, 1));
+        assert_eq!(&small[0..4], &[255, 0, 0, 255]);
+        let overlay = RadarOverlayImage {
+            width: 1, height: 1, north: 60.0, south: 59.0, west: 17.0, east: 19.0,
+            rgba: vec![255, 0, 0, 255],
+        };
+        let mut buf = vec![0u8; 16 * 16 * 4];
+        paint_overlay_argb32(&overlay, &mut buf, 16 * 4, 16, 16, 59.5, 18.0, 1.0, 0.0, 256.0);
+        let center = (8 * 16 + 8) * 4;
+        assert_ne!(&buf[center..center + 4], &[0, 0, 0, 0], "centre must paint Stockholm");
+        let corner = 0;
+        assert_eq!(&buf[corner..corner + 4], &[0, 0, 0, 0], "corner stays transparent");
+    }
+
+    #[test]
+    fn mercator_m_bbox_roundtrip() {
+        const R: f64 = 6378137.0;
+        let cases: [(f64, f64); 4] =
+            [(40.713, -74.006), (0.0, 0.0), (49.28, -123.12), (52.52, 13.405)];
+        for (lat, lon) in cases {
+            let x = lon.to_radians() * R;
+            let y = R * (lat.to_radians().tan() + 1.0 / lat.to_radians().cos()).ln();
+            let half = 150_000.0;
+            let (north, south, west, east) =
+                mercator_m_bbox_to_latlon(x - half, y - half, x + half, y + half);
+            assert!(south < lat && lat < north, "{lat},{lon}: {south}..{north}");
+            assert!(west < lon && lon < east, "{lat},{lon}: {west}..{east}");
+            assert!(east - west > 0.5 && east - west < 10.0, "width {}", east - west);
+        }
     }
 }

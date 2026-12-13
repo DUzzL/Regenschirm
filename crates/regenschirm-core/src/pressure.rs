@@ -8,7 +8,7 @@ use crate::api::{ApiResult, get_json_url};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
-pub const URL: &str = "https://api.open-meteo.com/v1/dwd-icon";
+pub const URL: &str = "https://api.open-meteo.com/v1/forecast";
 
 const GRID_SIZE: usize = 7;
 const GRID_RADIUS: i32 = 3;

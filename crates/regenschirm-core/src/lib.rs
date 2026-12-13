@@ -11,6 +11,7 @@ pub mod location;
 pub mod nina;
 pub mod pollen;
 pub mod pressure;
+pub mod provider;
 pub mod radar;
 pub mod report;
 pub mod storms;

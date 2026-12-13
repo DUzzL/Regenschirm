@@ -247,6 +247,8 @@ fn alert_from(item: &DashboardItem, detail: Option<&Warning>) -> Option<Alert> {
         instruction_de,
         instruction_en,
         source: source_for(item.provider().as_deref()),
+        is_civil: Some(true),
+        alert_source_label: None,
         external_id: Some(item.id.clone()),
         area_desc,
         sender_name,

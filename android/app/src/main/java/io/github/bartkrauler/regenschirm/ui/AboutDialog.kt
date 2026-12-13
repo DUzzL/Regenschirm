@@ -36,7 +36,7 @@ fun AboutDialog(
             ) {
                 Text("Regenschirm ${BuildConfig.VERSION_NAME}")
                 Text(
-                    text = tr("Weather forecast and rain radar for Germany, using DWD data via Bright Sky."),
+                    text = tr("Weather forecast and rain radar, using national weather services and Open-Meteo."),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -62,15 +62,17 @@ fun AboutDialog(
                         uriHandler.openUri("https://github.com/bartkrauler/Regenschirm/issues")
                     },
                 )
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(tr("Data sources"), style = MaterialTheme.typography.titleSmall)
-                Spacer(modifier = Modifier.height(6.dp))
-                sources.forEach { source ->
-                    Text(
-                        text = "${source.name} — ${source.url}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                if (sources.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(tr("Data sources"), style = MaterialTheme.typography.titleSmall)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    sources.forEach { source ->
+                        Text(
+                            text = "${source.name} — ${source.url}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(

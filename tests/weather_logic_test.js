@@ -24,11 +24,17 @@ import {
     formatWindSummary,
     inflateZlib,
     isGerman,
+    isInGermanyBbox,
+    openMeteoCurrent,
+    openMeteoWeather,
+    omStamp,
     pickPollenBadge,
     pickTopAlert,
     pickUvPeak,
+    usesDwd,
     weatherBgClass,
     weatherIcon,
+    wmoIcon,
 } from '../data/gnome-shell-extension/weatherLogic.js';
 
 function assert(cond, msg) {
@@ -313,5 +319,21 @@ const topCivil = pickTopAlert({alerts: [
     {...civil[0], event_en: 'Civil'},
 ]}, Date.now(), false);
 assert(topCivil.civil && topCivil.title === 'Civil', 'civil warnings outrank DWD in the shell');
+
+assert(isInGermanyBbox(52.52, 13.405), 'Berlin is DWD bbox');
+assert(!isInGermanyBbox(48.85, 2.35), 'Paris is not DWD bbox');
+assert(usesDwd({provider: 'dwd'}, 52.52, 13.405), 'stored dwd provider wins');
+assert(!usesDwd({provider: 'geosphere'}, 48.21, 16.37), 'Vienna is in the bbox but uses GeoSphere');
+assert(!usesDwd({provider: 'openmeteo'}, 47.38, 8.54), 'Zurich is in the bbox but uses Open-Meteo');
+assert(usesDwd({}, 52.52, 13.405), 'legacy config falls back to the bbox');
+assert(!usesDwd({}, 48.85, 2.35), 'legacy config outside Germany');
+assert(wmoIcon(0, true).icon === 'clear-day' && wmoIcon(0, false).icon === 'clear-night', 'WMO clear icons');
+assert(wmoIcon(96, true).condition === 'thunderstorm', 'WMO thunderstorm');
+const omCurrent = openMeteoCurrent({current: {time: '2026-06-21T14:00', temperature_2m: 24.1, weather_code: 2, wind_speed_10m: 12.6, is_day: 1}});
+assert(omCurrent.weather.temperature === 24.1 && omCurrent.weather.icon === 'partly-cloudy-day', 'OM current conversion');
+const omWeather = openMeteoWeather({utc_offset_seconds: 7200, hourly: {time: ['2026-06-21T14:00'], temperature_2m: [24.1], weather_code: [61], sunshine_duration: [3600], is_day: [1]}});
+assert(omWeather.weather[0].condition === 'rain' && omWeather.weather[0].sunshine === 60, 'OM weather conversion (sunshine s->min)');
+assert(omWeather.weather[0].timestamp.endsWith('+02:00'), 'OM timestamp carries the location offset');
+assert(omStamp('2026-06-21T14:00:00Z', 7200) === '2026-06-21T14:00:00Z', 'existing offset is kept');
 
 print('weatherLogic: all checks passed');

@@ -250,7 +250,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
             }
             add(stale.current, coreSource = true) { client.fetchCurrent() }
             add(stale.weather, coreSource = true) { client.fetchWeather() }
-            add(stale.alerts, coreSource = true) {
+            add(stale.alerts) {
                 if (client.fetchAlerts()) client.fetchReport()
             }
             add(stale.radar) { client.fetchRadar() }
@@ -345,12 +345,14 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                 val currentJob = async(Dispatchers.IO) { runCatching { client.fetchCurrent() } }
                 val weatherJob = async(Dispatchers.IO) { runCatching { client.fetchWeather() } }
                 val alertsJob = async(Dispatchers.IO) { runCatching { client.fetchAlerts() } }
-                val results = listOf(currentJob.await(), weatherJob.await(), alertsJob.await())
-                results.count { it.isFailure } to (alertsJob.await().getOrNull() == true)
+                // Alerts return Ok(false) where no provider has warnings, so
+                // only current weather and the forecast decide "offline".
+                val coreFailed = listOf(currentJob.await(), weatherJob.await()).count { it.isFailure }
+                coreFailed to (alertsJob.await().getOrNull() == true)
             }
-            if (gen == generation.get()) publishSnapshot(firstFailures >= 3)
+            if (gen == generation.get()) publishSnapshot(firstFailures >= 2)
             // Phase 2: the slower/optional sources. Radar runs on its own so a
-            // slow whole-Germany answer does not hide air, sun, pollen or report.
+            // slow 500 km answer does not hide air, sun, pollen or report.
             coroutineScope {
                 val radar = async(Dispatchers.IO) { runCatching { client.fetchRadar() } }
                 val jobs = listOf(
@@ -370,7 +372,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                     },
                 )
                 jobs.awaitAll()
-                if (gen == generation.get()) publishSnapshot(firstFailures >= 3)
+                if (gen == generation.get()) publishSnapshot(firstFailures >= 2)
                 val radarResult = radar.await()
                 if (gen == generation.get()) {
                     _state.update {
@@ -385,7 +387,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             }
-            if (gen == generation.get()) publishSnapshot(firstFailures >= 3)
+            if (gen == generation.get()) publishSnapshot(firstFailures >= 2)
             if (gen == generation.get()) {
                 viewModelScope.launch(Dispatchers.IO) {
                     runCatching { updatePlacedWidgets(getApplication()) }

@@ -5,8 +5,8 @@
   <project_license>GPL-3.0-or-later</project_license>
 
   <name>Regenschirm</name>
-  <summary>Weather forecast and rain radar for Germany</summary>
-  <summary xml:lang="de">Wettervorhersage und Regenradar für Deutschland</summary>
+  <summary>Weather forecast and rain radar</summary>
+  <summary xml:lang="de">Wettervorhersage und Regenradar</summary>
 
   <developer id="io.github.bartkrauler">
     <name>Philip</name>
@@ -14,19 +14,21 @@
 
   <description>
     <p>
-      Regenschirm is a GTK4 and libadwaita weather app using Deutscher Wetterdienst (DWD)
-      data via Bright Sky, air quality from Open-Meteo (CAMS), and sun and moon data from
-      sunrise-sunset.org.
+      Regenschirm is a GTK4 and libadwaita weather app that uses national weather
+      services (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS and ECCC)
+      with Open-Meteo as fallback, air quality from Open-Meteo (CAMS), and sun and moon
+      data from sunrise-sunset.org.
     </p>
     <p xml:lang="de">
-      Regenschirm ist eine Wetter-App auf Basis von GTK4 und libadwaita mit Daten des
-      Deutschen Wetterdienstes (DWD) über Bright Sky, Luftqualität von Open-Meteo (CAMS)
+      Regenschirm ist eine Wetter-App auf Basis von GTK4 und libadwaita mit Daten
+      nationaler Wetterdienste (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI,
+      NOAA/NWS und ECCC) und Open-Meteo als Rückfall, Luftqualität von Open-Meteo (CAMS)
       sowie Sonnen- und Monddaten von sunrise-sunset.org.
     </p>
     <ul>
       <li>Current conditions, 48-hour chart (rain, sleet, snow, hail) and 10-day outlook</li>
-      <li>Interactive 5-minute rain radar with DWD warning polygons, thunderstorm cells, lightning areas and 2-hour nowcast</li>
-      <li>Official DWD weather warnings, regional DWD weather situation report and configurable background notifications</li>
+      <li>Interactive 5-minute rain radar with warning polygons, thunderstorm cells, lightning areas and 2-hour nowcast</li>
+      <li>Official weather and civil-protection warnings, regional text reports and configurable background notifications</li>
       <li>DWD pollen index with personal allergy filter, DWD bioweather and forest fire danger index</li>
       <li>DWD UV hazard index with daily peak time, nearest DWD weather station info and solar irradiance</li>
       <li>Saved places with live weather preview, feels-like temperature and an offline JSON cache</li>

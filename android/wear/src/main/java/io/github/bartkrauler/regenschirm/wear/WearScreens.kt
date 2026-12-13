@@ -109,7 +109,15 @@ private sealed interface WearOverlay {
 fun RegenschirmWearApp(viewModel: WearViewModel) {
     val state by viewModel.state.collectAsState()
     val snapshot = state.snapshot
-    val pagerState = rememberPagerState(pageCount = { WearPage.entries.size })
+    val caps = snapshot?.capabilities
+    val pages = WearPage.entries.filter { page ->
+        when (page) {
+            WearPage.Radar -> caps?.radar ?: true
+            WearPage.History -> caps?.history ?: true
+            else -> true
+        }
+    }
+    val pagerState = rememberPagerState(pageCount = { pages.size })
     val scope = rememberCoroutineScope()
     var overlay by remember { mutableStateOf<WearOverlay?>(null) }
 
@@ -121,7 +129,7 @@ fun RegenschirmWearApp(viewModel: WearViewModel) {
                 pagerState = pagerState,
                 pageIndicator = {
                     // The full-bleed radar reads better without dots over its controls.
-                    if (overlay == null && pagerState.currentPage != WearPage.Radar.ordinal) {
+                    if (overlay == null && pages.getOrNull(pagerState.currentPage) != WearPage.Radar) {
                         HorizontalPageIndicator(pagerState = pagerState)
                     }
                 },
@@ -133,7 +141,7 @@ fun RegenschirmWearApp(viewModel: WearViewModel) {
                     ),
                 ) { page ->
                     AnimatedPage(pageIndex = page, pagerState = pagerState) {
-                        when (WearPage.entries[page]) {
+                        when (pages.getOrElse(page) { WearPage.Now }) {
                             WearPage.Now -> NowPage(
                                 viewModel = viewModel,
                                 snapshot = snapshot,
@@ -157,7 +165,7 @@ fun RegenschirmWearApp(viewModel: WearViewModel) {
                             )
                             WearPage.Settings -> SettingsPage(viewModel) {
                                 scope.launch {
-                                    pagerState.animateScrollToPage(WearPage.Now.ordinal)
+                                    pagerState.animateScrollToPage(pages.indexOf(WearPage.Now).coerceAtLeast(0))
                                 }
                             }
                         }

@@ -1,13 +1,9 @@
 //! Background checks for new DWD warnings and rain nowcasts. Runs while the
 //! app is open and, after the background portal granted autostart, after login.
 
-use crate::api;
 use crate::i18n::tr;
 use crate::location;
-use crate::pollen;
-use crate::radar;
 use crate::settings::Settings;
-use crate::storms;
 use chrono::Timelike;
 use gio::prelude::*;
 use gtk::prelude::*;
@@ -171,28 +167,24 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
         let id = glib::TimeZone::local().identifier().to_string();
         if id.is_empty() { "Etc/UTC".to_string() } else { id }
     };
-    let date = (now - chrono::Duration::minutes(15)).to_rfc3339();
-    let last = (now + chrono::Duration::hours(2)).to_rfc3339();
     let tz_offset = *now.offset();
 
     glib::MainContext::default().spawn_local(async move {
         let (alerts, nowcast, storm_nc, pollen_rep) = gio::spawn_blocking(move || {
             let utc_now = chrono::Utc::now();
             let alerts = if want_alerts {
-                regenschirm_core::alerts::fetch_combined(lat, lon, &tz).ok()
+                regenschirm_core::provider::alerts(lat, lon, &tz).ok()
             } else { None };
-            // A small 20 km radar crop is enough for a point nowcast and keeps
-            // the background request tiny.
+            // Point nowcast via the provider facade (DWD radar crop,
+            // GeoSphere INCA, MET Norway Nowcast).
             let nowcast = if want_rain {
-                api::radar(lat, lon, 20_000, &date, &last, &tz).ok()
-                    .and_then(|resp| radar::decode_all(&resp).ok())
-                    .and_then(|frames| radar::nowcast(&frames, lat, lon, utc_now))
+                regenschirm_core::provider::rain_nowcast(lat, lon, &tz, utc_now).ok().flatten()
             } else { None };
-            let storm_nc = if want_storms {
-                storms::fetch_local(lat, lon, utc_now).ok()
+            let storm_nc = if want_storms && regenschirm_core::provider::capabilities_for(lat, lon).storms {
+                regenschirm_core::provider::storms_local(lat, lon, utc_now).ok()
                     .and_then(|data| data.nowcast(lat, lon, utc_now, tz_offset))
             } else { None };
-            let pollen_rep = if want_pollen { pollen::fetch(lat, lon).ok().flatten() } else { None };
+            let pollen_rep = if want_pollen { regenschirm_core::provider::pollen(lat, lon).ok().flatten() } else { None };
             (alerts, nowcast, storm_nc, pollen_rep)
         }).await.unwrap_or((None, None, None, None));
         busy.set(false);
