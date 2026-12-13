@@ -1016,7 +1016,7 @@ private fun initWearMapLibre(context: android.content.Context) {
                     chain.request().newBuilder()
                         .header(
                             "User-Agent",
-                            "Regenschirm/1.4.1 (+https://github.com/bartkrauler/Regenschirm)",
+                            "Regenschirm/1.5.0 (+https://github.com/bartkrauler/Regenschirm)",
                         )
                         .build(),
                 )
