@@ -13,8 +13,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // Mobile code range: 10000 + n (Wear OS uses 20000 + n), shared applicationId.
-        versionCode = 10005
-        versionName = "1.5.1"
+        versionCode = 10006
+        versionName = "1.6.0"
     }
 
     // Release signing comes from the release workflow's secrets. Local and CI

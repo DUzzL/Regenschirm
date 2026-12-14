@@ -13,8 +13,8 @@ android {
         minSdk = 30
         targetSdk = 35
         // Wear OS code range: 20000 + n (mobile uses 10000 + n), shared applicationId.
-        versionCode = 20005
-        versionName = "1.5.1"
+        versionCode = 20006
+        versionName = "1.6.0"
     }
 
     // Same signing key as the phone app: identical applicationId and signature

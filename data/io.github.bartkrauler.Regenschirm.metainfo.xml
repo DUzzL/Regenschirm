@@ -83,6 +83,11 @@
   </supports>
 
   <releases>
+    <release version="1.6.0" date="2026-12-14">
+      <description>
+        <p>Add Spanish, French, Swedish, Norwegian (Bokmål), Danish, Finnish and Polish translations on Linux, Android, Wear OS and in the GNOME Shell widget. Resolve the automatic place name via Nominatim reverse geocoding so the main city is shown reliably in every country and during provider fallbacks, add Show country and Show state or region display options for all countries, and make Bright Sky outages fail faster with Open-Meteo takeover and recovery checks.</p>
+      </description>
+    </release>
     <release version="1.5.1" date="2026-12-14">
       <description>
         <p>Serve current weather and the 48-hour forecast from Open-Meteo when the national provider is unreachable, so a DWD/Bright Sky outage no longer leaves the app empty on Linux, Android and Wear OS. Past weather falls back to the Open-Meteo archive as well, and the sources footer credits Open-Meteo while the fallback is active.</p>
