@@ -223,6 +223,8 @@ pub fn radar(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str, tz:
 pub struct CurrentResponse {
     pub weather: CurrentWeather,
     #[serde(default)] pub sources: Vec<WeatherSource>,
+    /// Open-Meteo supplied this answer because the national provider failed.
+    #[serde(default)] pub fallback: bool,
 }
 
 impl CurrentResponse {
@@ -266,6 +268,8 @@ pub struct CurrentWeather {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct WeatherResponse {
     pub weather: Vec<WeatherRecord>,
+    /// Open-Meteo supplied this answer because the national provider failed.
+    #[serde(default)] pub fallback: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

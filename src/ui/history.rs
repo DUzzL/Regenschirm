@@ -135,7 +135,11 @@ impl HistoryUi {
         let single_year = matches!(self.choice(), YearChoice::Year(_));
         self.section.content.append(&year_card(entries, &self.units, single_year));
 
-        let source = gtk::Label::new(Some(&source_name(self.lat, self.lon)));
+        let source = gtk::Label::new(Some(&source_name(
+            self.lat,
+            self.lon,
+            entries.iter().any(|entry| entry.fallback),
+        )));
         source.add_css_class("caption");
         source.add_css_class("dim-label");
         source.set_xalign(0.0);
@@ -146,8 +150,11 @@ impl HistoryUi {
 
 /// Data source of the history view; NWS history is served by the Open-Meteo
 /// archive, SMHI and MET Norway do not expose history here.
-fn source_name(lat: f64, lon: f64) -> String {
+fn source_name(lat: f64, lon: f64, fallback: bool) -> String {
     use regenschirm_core::provider::ProviderId;
+    if fallback {
+        return "Open-Meteo".to_string();
+    }
     match regenschirm_core::provider::resolve(lat, lon) {
         ProviderId::Dwd => tr("DWD via Bright Sky"),
         ProviderId::Nws | ProviderId::OpenMeteo | ProviderId::Smhi | ProviderId::MetNo => {

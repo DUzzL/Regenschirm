@@ -127,7 +127,7 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
         BODY_LIMIT,
     )?;
     let text = String::from_utf8_lossy(&body).into_owned();
-    Ok(WeatherResponse { weather: parse_snow1g(&text, lat, lon)? })
+    Ok(WeatherResponse { weather: parse_snow1g(&text, lat, lon)?, fallback: false })
 }
 
 // ---- METOBS stations + current weather ----
@@ -345,6 +345,7 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
             height: station.height,
             distance: Some(distance_km(lat, lon, station.lat, station.lon) * 1000.0),
         }],
+        fallback: false,
     })
 }
 

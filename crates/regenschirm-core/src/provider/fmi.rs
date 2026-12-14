@@ -238,7 +238,7 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     if records.is_empty() {
         return Err(last_err.unwrap_or_else(|| "no FMI forecast data".into()));
     }
-    Ok(WeatherResponse { weather: records })
+    Ok(WeatherResponse { weather: records, fallback: false })
 }
 
 // ---- WFS station observations (current + history) ----
@@ -318,6 +318,7 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
             height: None,
             distance: Some(distance_km(lat, lon, *slat, *slon) * 1000.0),
         }],
+        fallback: false,
     })
 }
 
@@ -356,7 +357,7 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
     if records.is_empty() {
         Ok(None)
     } else {
-        Ok(Some(WeatherResponse { weather: records }))
+        Ok(Some(WeatherResponse { weather: records, fallback: false }))
     }
 }
 

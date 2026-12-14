@@ -1125,6 +1125,8 @@ impl ClientState {
                         || (id == Some(regenschirm_core::provider::ProviderId::Smhi)
                             && self.alerts.is_some()),
                     ip_location: self.used_ip,
+                    fallback: self.current.as_ref().is_some_and(|c| c.fallback)
+                        || self.weather.as_ref().is_some_and(|w| w.fallback),
                 };
                 regenschirm_core::provider::active_attribution(id, used)
                     .into_iter()
@@ -2207,6 +2209,7 @@ mod tests {
                     wind_gust_speed_10: None,
                 },
                 sources: Vec::new(),
+                fallback: false,
             });
         }
         let snap = client.snapshot();
@@ -2248,6 +2251,7 @@ mod tests {
                     wind_gust_speed_10: None,
                 },
                 sources: Vec::new(),
+                fallback: false,
             });
         }
         let detail = client.metric_detail(FfiMetricKind::Sunshine).expect("sunshine detail");

@@ -191,6 +191,7 @@ fn current_from_feature(feature: &Value, lat: f64, lon: f64) -> CurrentResponse 
             height: None,
             distance: None,
         }],
+        fallback: false,
     }
 }
 
@@ -282,7 +283,7 @@ fn weather_from_feature(feature: &Value, lat: f64, lon: f64) -> Vec<WeatherRecor
 
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let feature = citypage(lat, lon)?;
-    Ok(WeatherResponse { weather: weather_from_feature(&feature, lat, lon) })
+    Ok(WeatherResponse { weather: weather_from_feature(&feature, lat, lon), fallback: false })
 }
 
 pub fn official_uv(lat: f64, lon: f64) -> ApiResult<Option<OfficialUvReport>> {
@@ -519,6 +520,7 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
             rec(12, num("MEAN_TEMPERATURE"), None),
             rec(15, num("MAX_TEMPERATURE"), num("TOTAL_PRECIPITATION")),
         ],
+        fallback: false,
     }))
 }
 

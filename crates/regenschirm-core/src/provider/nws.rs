@@ -254,6 +254,7 @@ fn observation_to_current(p: &ObsProps, lat: f64, lon: f64) -> CurrentResponse {
             height,
             distance: None,
         }],
+        fallback: false,
     }
 }
 
@@ -495,7 +496,7 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let grid_text = get_bytes_url(&grid_url, &[], BODY_LIMIT)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .ok();
-    Ok(WeatherResponse { weather: parse_hourly(&hourly_text, grid_text.as_deref(), lat, lon)? })
+    Ok(WeatherResponse { weather: parse_hourly(&hourly_text, grid_text.as_deref(), lat, lon)?, fallback: false })
 }
 
 // ---- alerts (CAP via api.weather.gov) ----

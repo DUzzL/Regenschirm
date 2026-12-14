@@ -22,6 +22,8 @@ pub enum YearChoice {
 pub struct HistoryEntry {
     pub date: NaiveDate,
     pub day: Option<Day>,
+    /// Open-Meteo supplied this day because the national provider failed.
+    pub fallback: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -133,7 +135,7 @@ fn fetch_date(cache: &Cache, lat: f64, lon: f64, tz: &str, date: NaiveDate) -> R
                     &key,
                     lat,
                     lon,
-                    &api::WeatherResponse { weather: Vec::new() },
+                    &api::WeatherResponse { weather: Vec::new(), fallback: false },
                 ),
             }
             response
@@ -142,7 +144,8 @@ fn fetch_date(cache: &Cache, lat: f64, lon: f64, tz: &str, date: NaiveDate) -> R
     let day = response
         .as_ref()
         .and_then(|r| daily::aggregate(&r.weather).into_iter().find(|d| d.date == date));
-    Ok(HistoryEntry { date, day })
+    let fallback = response.as_ref().is_some_and(|r| r.fallback);
+    Ok(HistoryEntry { date, day, fallback })
 }
 
 impl Summary {
@@ -233,10 +236,10 @@ mod tests {
     #[test]
     fn summary_averages_only_measured_days() {
         let entries = vec![
-            HistoryEntry { date: date("2025-05-15"), day: Some(day("2025-05-15", 5.0, 15.0, 2.0, Some(120.0))) },
-            HistoryEntry { date: date("2024-05-15"), day: Some(day("2024-05-15", 7.0, 17.0, 0.05, Some(60.0))) },
-            HistoryEntry { date: date("2023-05-15"), day: Some(day("2023-05-15", 9.0, 19.0, 0.1, None)) },
-            HistoryEntry { date: date("2022-05-15"), day: None },
+            HistoryEntry { date: date("2025-05-15"), day: Some(day("2025-05-15", 5.0, 15.0, 2.0, Some(120.0))), fallback: false },
+            HistoryEntry { date: date("2024-05-15"), day: Some(day("2024-05-15", 7.0, 17.0, 0.05, Some(60.0))), fallback: false },
+            HistoryEntry { date: date("2023-05-15"), day: Some(day("2023-05-15", 9.0, 19.0, 0.1, None)), fallback: false },
+            HistoryEntry { date: date("2022-05-15"), day: None, fallback: false },
         ];
         let s = Summary::from_entries(&entries).expect("summary");
         assert_eq!(s.days_with_data, 3);
@@ -255,6 +258,6 @@ mod tests {
     #[test]
     fn summary_needs_at_least_one_day() {
         assert!(Summary::from_entries(&[]).is_none());
-        assert!(Summary::from_entries(&[HistoryEntry { date: date("2025-05-15"), day: None }]).is_none());
+        assert!(Summary::from_entries(&[HistoryEntry { date: date("2025-05-15"), day: None, fallback: false }]).is_none());
     }
 }

@@ -1526,6 +1526,8 @@ impl Ctx {
                 || (id == Some(regenschirm_core::provider::ProviderId::Smhi)
                     && s.alerts.is_some()),
             ip_location: s.ip_location,
+            fallback: s.current.as_ref().is_some_and(|c| c.fallback)
+                || s.weather.as_ref().is_some_and(|w| w.fallback),
         };
         let list = regenschirm_core::provider::active_attribution(id, used);
         drop(s);

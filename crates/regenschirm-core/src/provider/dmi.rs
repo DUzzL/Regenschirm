@@ -102,7 +102,7 @@ fn records_from_cov(resp: &CovResp, lat: f64, lon: f64) -> Vec<WeatherRecord> {
 
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let resp = fetch_forecast(lat, lon)?;
-    Ok(WeatherResponse { weather: records_from_cov(&resp, lat, lon) })
+    Ok(WeatherResponse { weather: records_from_cov(&resp, lat, lon), fallback: false })
 }
 
 // ---- MetObs current weather ----
@@ -277,6 +277,7 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
             height: None,
             distance,
         }],
+        fallback: false,
     })
 }
 
@@ -389,6 +390,7 @@ fn parse_climate_day(resp: &serde_json::Value, lat: f64, lon: f64, date: &str) -
             rec(15, m.get("max_temp_w_date").or_else(|| m.get("mean_daily_max_temp")).copied(),
                 m.get("acc_precip").copied(), None),
         ],
+        fallback: false,
     })
 }
 

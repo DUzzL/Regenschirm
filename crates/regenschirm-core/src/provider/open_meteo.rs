@@ -188,12 +188,13 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
             wind_gust_speed_10: c.wind_gusts_10m,
         },
         sources: Vec::new(),
+        fallback: false,
     })
 }
 
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let resp: ForecastResponse = get_json_url_limited(FORECAST_URL, &forecast_params(lat, lon), BODY_LIMIT)?;
-    Ok(WeatherResponse { weather: hourly_records(&resp) })
+    Ok(WeatherResponse { weather: hourly_records(&resp), fallback: false })
 }
 
 /// One calendar day (YYYY-MM-DD) from the ERA5 archive.
@@ -208,7 +209,7 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
     ];
     let resp: ForecastResponse = get_json_url_limited(ARCHIVE_URL, &params, BODY_LIMIT)?;
     let records = hourly_records(&resp);
-    Ok(Some(WeatherResponse { weather: records }))
+    Ok(Some(WeatherResponse { weather: records, fallback: false }))
 }
 
 #[cfg(test)]

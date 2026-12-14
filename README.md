@@ -40,7 +40,7 @@ Country-specific limitations:
 - **Finland (FMI):** no radar — FMI's WMS is evaluation-only in its terms of service, so it is not used. CAP warnings, station observations, lightning nowcasts and archive history are available.
 - **USA & Puerto Rico (NWS):** radar is past-only (10-minute RIDGE2 frames, ~2 hours back) and there is no Now-card rain-nowcast line. Past weather is served from the Open-Meteo ERA5 archive rather than NWS station records. Civil alerts are the civil/safety categories of the same CAP feed (e.g. Civil Emergency Message, evacuation, shelter-in-place, AMBER).
 - **Canada (ECCC):** the 7-day forecast is built from Citypage half-day periods; the radar's extrapolated frames extend it one hour ahead, but there is no separate rain-nowcast line in the Now card. Canada additionally gets the official UV index.
-- **Everywhere else (Open-Meteo fallback):** forecast, past weather and the universal tiles (air quality, pressure analysis, sun/moon, UV curve) only — no radar, warnings, civil alerts, station line or country extras. Places just offshore or on a border can briefly resolve to the fallback if they fall outside the tolerance of the country polygons.
+- **Everywhere else (Open-Meteo fallback):** forecast, past weather and the universal tiles (air quality, pressure analysis, sun/moon, UV curve) only — no radar, warnings, civil alerts, station line or country extras. Places just offshore or on a border can briefly resolve to the fallback if they fall outside the tolerance of the country polygons. Open-Meteo also fills in current weather and the forecast when a national provider is temporarily unreachable, and the sources footer credits it while that fallback is active.
 
 ## Features
 

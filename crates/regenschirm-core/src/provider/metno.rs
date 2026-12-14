@@ -276,6 +276,7 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let steps = parse_locationforecast(&body)?;
     Ok(WeatherResponse {
         weather: steps.iter().map(|step| step_record(step, lat, lon)).collect(),
+        fallback: false,
     })
 }
 
@@ -313,6 +314,7 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
             wind_gust_speed_10: rec.wind_gust_speed,
         },
         sources: Vec::<WeatherSource>::new(),
+        fallback: false,
     })
 }
 

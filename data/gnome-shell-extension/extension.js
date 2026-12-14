@@ -841,13 +841,20 @@ class RegenschirmSection extends St.Button {
 
         const tasks = [];
 
+        const openMeteoCurrent = () => this._getJson('https://api.open-meteo.com/v1/forecast', {
+            latitude: lat, longitude: lon, timezone: 'auto',
+            current: 'temperature_2m,relative_humidity_2m,dew_point_2m,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,is_day,shortwave_radiation',
+        }, gen);
+        const openMeteoWeather = () => this._getJson('https://api.open-meteo.com/v1/forecast', {
+            latitude: lat, longitude: lon, timezone: 'auto', forecast_days: 2,
+            hourly: 'temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,shortwave_radiation,sunshine_duration,is_day',
+        }, gen);
+
         if (needs.needCurrent) {
             const currentReq = useDwd
                 ? this._getJson('https://api.brightsky.dev/current_weather', {lat, lon, tz}, gen)
-                : this._getJson('https://api.open-meteo.com/v1/forecast', {
-                    latitude: lat, longitude: lon, timezone: 'auto',
-                    current: 'temperature_2m,relative_humidity_2m,dew_point_2m,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,is_day,shortwave_radiation',
-                }, gen);
+                    .catch(() => openMeteoCurrent().then(r => r ? {...r, __fallback: true} : r))
+                : openMeteoCurrent();
             tasks.push(
                 currentReq
                     .then(r => {
@@ -859,7 +866,7 @@ class RegenschirmSection extends St.Button {
                             this._data.tCurrent = Date.now();
                             return;
                         }
-                        const converted = useDwd ? r : Logic.openMeteoCurrent(r);
+                        const converted = useDwd && !r.__fallback ? r : Logic.openMeteoCurrent(r);
                         if (!converted?.weather)
                             return;
                         this._data.current = converted;
@@ -880,10 +887,8 @@ class RegenschirmSection extends St.Button {
                     date: toLocalIso(hourStart),
                     last_date: toLocalIso(weatherEnd),
                 }, gen)
-                : this._getJson('https://api.open-meteo.com/v1/forecast', {
-                    latitude: lat, longitude: lon, timezone: 'auto', forecast_days: 2,
-                    hourly: 'temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,shortwave_radiation,sunshine_duration,is_day',
-                }, gen);
+                    .catch(() => openMeteoWeather().then(r => r ? {...r, __fallback: true} : r))
+                : openMeteoWeather();
             tasks.push(
                 weatherReq
                     .then(r => {
@@ -893,7 +898,7 @@ class RegenschirmSection extends St.Button {
                             this._data.tWeather = Date.now();
                             return;
                         }
-                        const converted = useDwd ? r : Logic.openMeteoWeather(r);
+                        const converted = useDwd && !r.__fallback ? r : Logic.openMeteoWeather(r);
                         if (!Array.isArray(converted?.weather))
                             return;
                         this._data.weather = converted;

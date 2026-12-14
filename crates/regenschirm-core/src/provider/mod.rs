@@ -201,6 +201,9 @@ pub struct UsedSources {
     pub civil_failed: bool,
     pub nominatim: bool,
     pub ip_location: bool,
+    /// Current weather or forecast came from Open-Meteo because the national
+    /// provider failed.
+    pub fallback: bool,
 }
 
 fn open_meteo_attribution(with_cams: bool) -> (&'static str, &'static str) {
@@ -241,7 +244,7 @@ pub fn active_attribution(
         ProviderId::OpenMeteo => out.push(open_meteo_attribution(used.air)),
         other => out.extend(attribution(other)),
     }
-    if id != ProviderId::OpenMeteo && (used.air || used.pressure) {
+    if id != ProviderId::OpenMeteo && (used.air || used.pressure || used.fallback) {
         out.push(open_meteo_attribution(used.air));
     }
     if used.sun {
@@ -593,8 +596,42 @@ pub(crate) fn cached_get_bytes(
     Ok(bytes)
 }
 
+/// Mark a response as delivered by the Open-Meteo fallback so the sources
+/// footer credits it (the flag survives in the offline cache).
+pub(crate) trait MarkFallback {
+    fn mark_fallback(&mut self);
+}
+
+impl MarkFallback for CurrentResponse {
+    fn mark_fallback(&mut self) { self.fallback = true; }
+}
+
+impl MarkFallback for WeatherResponse {
+    fn mark_fallback(&mut self) { self.fallback = true; }
+}
+
+/// Keep serving weather when a national service is down: retry the request at
+/// Open-Meteo. A failed fallback returns both errors, so offline handling and
+/// cached data still work as before.
+pub(crate) fn with_open_meteo_fallback<T: MarkFallback>(
+    primary: ApiResult<T>,
+    fallback: impl FnOnce() -> ApiResult<T>,
+) -> ApiResult<T> {
+    match primary {
+        Ok(value) => Ok(value),
+        Err(primary_error) => match fallback() {
+            Ok(mut value) => {
+                value.mark_fallback();
+                Ok(value)
+            }
+            Err(fallback_error) => Err(format!("{primary_error}; fallback: {fallback_error}")),
+        },
+    }
+}
+
 pub fn current_weather(lat: f64, lon: f64, tz: &str) -> ApiResult<CurrentResponse> {
-    match resolve(lat, lon) {
+    let id = resolve(lat, lon);
+    let primary = match id {
         ProviderId::Dwd => dwd::current_weather(lat, lon, tz),
         ProviderId::GeoSphere => geosphere::current_weather(lat, lon),
         ProviderId::Smhi => smhi::current_weather(lat, lon),
@@ -604,11 +641,16 @@ pub fn current_weather(lat: f64, lon: f64, tz: &str) -> ApiResult<CurrentRespons
         ProviderId::Dmi => dmi::current_weather(lat, lon),
         ProviderId::Fmi => fmi::current_weather(lat, lon),
         ProviderId::OpenMeteo => open_meteo::current_weather(lat, lon),
+    };
+    if id == ProviderId::OpenMeteo {
+        return primary;
     }
+    with_open_meteo_fallback(primary, || open_meteo::current_weather(lat, lon))
 }
 
 pub fn weather(lat: f64, lon: f64, date: &str, last_date: &str, tz: &str) -> ApiResult<WeatherResponse> {
-    match resolve(lat, lon) {
+    let id = resolve(lat, lon);
+    let primary = match id {
         ProviderId::Dwd => dwd::weather(lat, lon, date, last_date, tz),
         ProviderId::GeoSphere => geosphere::weather(lat, lon),
         ProviderId::Smhi => smhi::weather(lat, lon),
@@ -618,12 +660,17 @@ pub fn weather(lat: f64, lon: f64, date: &str, last_date: &str, tz: &str) -> Api
         ProviderId::Dmi => dmi::weather(lat, lon),
         ProviderId::Fmi => fmi::weather(lat, lon),
         ProviderId::OpenMeteo => open_meteo::weather(lat, lon),
+    };
+    if id == ProviderId::OpenMeteo {
+        return primary;
     }
+    with_open_meteo_fallback(primary, || open_meteo::weather(lat, lon))
 }
 
 pub fn history_day(lat: f64, lon: f64, date: &str, last_date: &str, tz: &str) -> ApiResult<Option<WeatherResponse>> {
     let day = date.get(..10).unwrap_or(date);
-    match resolve(lat, lon) {
+    let id = resolve(lat, lon);
+    let primary = match id {
         ProviderId::Dwd => dwd::history_day(lat, lon, date, last_date, tz),
         ProviderId::GeoSphere => geosphere::history_day(lat, lon, day),
         ProviderId::Smhi | ProviderId::MetNo => Ok(None),
@@ -632,6 +679,21 @@ pub fn history_day(lat: f64, lon: f64, date: &str, last_date: &str, tz: &str) ->
         ProviderId::Dmi => dmi::history_day(lat, lon, day),
         ProviderId::Fmi => fmi::history_day(lat, lon, day),
         ProviderId::OpenMeteo => open_meteo::history_day(lat, lon, day),
+    };
+    if id == ProviderId::OpenMeteo {
+        return primary;
+    }
+    match primary {
+        Ok(value) => Ok(value),
+        Err(primary_error) => match open_meteo::history_day(lat, lon, day) {
+            Ok(mut value) => {
+                if let Some(response) = &mut value {
+                    response.mark_fallback();
+                }
+                Ok(value)
+            }
+            Err(fallback_error) => Err(format!("{primary_error}; fallback: {fallback_error}")),
+        },
     }
 }
 
@@ -840,6 +902,41 @@ mod tests {
             UsedSources { air: true, pressure: true, ..UsedSources::default() },
         ));
         assert_eq!(om.iter().filter(|n| n.contains("Open-Meteo")).count(), 1, "{om:?}");
+
+        // A DWD place served through the Open-Meteo fallback credits Open-Meteo
+        // even when air quality and pressure were not loaded.
+        let fallback = names(active_attribution(
+            Some(ProviderId::Dwd),
+            UsedSources { fallback: true, ..UsedSources::default() },
+        ));
+        assert_eq!(
+            fallback.iter().filter(|n| n.contains("Open-Meteo")).count(),
+            1,
+            "{fallback:?}",
+        );
+    }
+
+    #[test]
+    fn open_meteo_fallback_marks_only_fallback_answers() {
+        let answer = || WeatherResponse { weather: Vec::new(), fallback: false };
+
+        let primary = with_open_meteo_fallback::<WeatherResponse>(Ok(answer()), || panic!("primary answer must not fall back"))
+            .expect("primary answer");
+        assert!(!primary.fallback);
+
+        let mut calls = 0;
+        let fallback = with_open_meteo_fallback::<WeatherResponse>(Err("HTTP 502".into()), || {
+            calls += 1;
+            Ok(answer())
+        })
+        .expect("fallback answer");
+        assert!(fallback.fallback);
+        assert_eq!(calls, 1);
+
+        // Both providers down: keep both errors for the offline handling.
+        let error = with_open_meteo_fallback::<WeatherResponse>(Err("HTTP 502".into()), || Err("offline".into()))
+            .expect_err("both failed");
+        assert!(error.contains("502") && error.contains("offline"), "{error}");
     }
 
     #[test]

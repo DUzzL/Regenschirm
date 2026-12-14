@@ -154,7 +154,7 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
         BODY_LIMIT,
     )?;
     let text = String::from_utf8_lossy(&body).into_owned();
-    Ok(WeatherResponse { weather: parse_nwp(&text, lat, lon)? })
+    Ok(WeatherResponse { weather: parse_nwp(&text, lat, lon)?, fallback: false })
 }
 
 // ---- current weather from the nearest TAWES station ----
@@ -309,6 +309,7 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
             height: station.height,
             distance: Some(dist_m),
         }],
+        fallback: false,
     })
 }
 
@@ -671,6 +672,7 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
             rec(12, tm, Some(0.0), at(param(&resp, "SA"), 0).map(|s| s / 60.0)),
             rec(15, tx, at(param(&resp, "RR"), 0), None),
         ],
+        fallback: false,
     }))
 }
 
