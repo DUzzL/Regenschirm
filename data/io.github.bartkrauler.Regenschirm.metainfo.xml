@@ -55,6 +55,11 @@
   </supports>
 
   <releases>
+    <release version="1.5.1" date="2026-12-14">
+      <description>
+        <p>Serve current weather and the 48-hour forecast from Open-Meteo when the national provider is unreachable, so a DWD/Bright Sky outage no longer leaves the app empty on Linux, Android and Wear OS. Past weather falls back to the Open-Meteo archive as well, and the sources footer credits Open-Meteo while the fallback is active.</p>
+      </description>
+    </release>
     <release version="1.4.1" date="2026-12-12">
       <description>
         <p>Fix the Android radar time slider jumping back and forth while dragging across the current time: the time chip now reserves one fixed width for every frame, so the slider no longer resizes mid-drag.</p>
