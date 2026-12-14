@@ -53,7 +53,7 @@ val cargoBin: String = System.getenv("CARGO")
 
 val rustFfiDir = rootProject.file("../crates/regenschirm-ffi")
 val rustCoreSrcDir = rootProject.file("../crates/regenschirm-core/src")
-val rustPoFile = rootProject.file("../po/de.po")
+val rustPoDir = rootProject.file("../po")
 val generatedUniffiDir = layout.buildDirectory.dir("generated/uniffi").get().asFile
 val jniLibsDir = layout.projectDirectory.dir("src/main/jniLibs").asFile
 
@@ -77,7 +77,7 @@ val buildFfiHostLib = tasks.register<Exec>("buildFfiHostLib") {
     inputs.dir(rustCoreSrcDir)
     inputs.file(rustFfiDir.resolve("Cargo.toml"))
     inputs.file(rustFfiDir.resolve("Cargo.lock"))
-    inputs.file(rustPoFile)
+    inputs.dir(rustPoDir)
     outputs.file(rustFfiDir.resolve("target/debug/libregenschirm_ffi.so"))
 }
 
@@ -136,7 +136,7 @@ val buildRustJni = tasks.register<Exec>("buildRustJni") {
     inputs.dir(rustCoreSrcDir)
     inputs.file(rustFfiDir.resolve("Cargo.toml"))
     inputs.file(rustFfiDir.resolve("Cargo.lock"))
-    inputs.file(rustPoFile)
+    inputs.dir(rustPoDir)
     inputs.property("rustAbis", rustAbis)
     outputs.dir(jniLibsDir)
 }

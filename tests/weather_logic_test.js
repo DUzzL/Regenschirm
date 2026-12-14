@@ -24,6 +24,11 @@ import {
     formatWindSummary,
     inflateZlib,
     isGerman,
+    resolveLanguage,
+    normLang,
+    t as trKey,
+    conditionText,
+    compass,
     isInGermanyBbox,
     openMeteoCurrent,
     openMeteoWeather,
@@ -121,6 +126,11 @@ assert(formatClock(new Date(2026, 10, 23, 12, 0).getTime(), true) === '12:00 PM'
 
 assert(RAIN_THRESHOLD === 2, 'threshold must match src/radar.rs');
 assert(isGerman({language: 'de'}) && !isGerman({language: 'en'}), 'language switch');
+assert(resolveLanguage({language: 'fr'}) === 'fr' && resolveLanguage({language: 'es'}) === 'es', 'new languages resolve');
+assert(resolveLanguage({language: 'no_NO'}) === 'nb' && normLang('pl_PL') === 'pl' && normLang(true) === 'de' && normLang(false) === 'en', 'locale normalization');
+assert(trKey('gusts', 'pl') === 'Porywy' && trKey('raining', 'fi') === 'Sataa', 'translated strings');
+assert(conditionText('rain', 'es') === 'Lluvia' && conditionText('snow', 'da') === 'Sne', 'translated conditions');
+assert(compass(90, 'fi') === 'I' && compass(270, 'pl') === 'Z' && compass(45, 'sv') === 'NO', 'translated compass');
 assert(weatherIcon('rain') === 'regenschirm-rain', 'flat weather icon file');
 assert(weatherIcon('clear-night') === 'regenschirm-clear-night', 'flat night icon file');
 assert(weatherBgClass('thunderstorm') === 'regenschirm-bg-storm', 'flat storm background');

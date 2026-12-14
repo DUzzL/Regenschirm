@@ -12,6 +12,7 @@ pub struct AppSettings {
     pub city_lon: f64,
     pub saved_locations: String,
     pub show_state: bool,
+    pub show_country: bool,
     pub language: String,
     pub unit_temperature: String,
     pub unit_wind: String,
@@ -49,6 +50,7 @@ impl Default for AppSettings {
             city_lon: 0.0,
             saved_locations: "[]".into(),
             show_state: false,
+            show_country: false,
             language: "system".into(),
             unit_temperature: "c".into(),
             unit_wind: "kmh".into(),
@@ -165,7 +167,7 @@ mod tests {
     fn defaults_match_the_gschema() {
         let s = AppSettings::default();
         assert_eq!(s.location_mode, "auto");
-        assert!(!s.show_state);
+        assert!(!s.show_state && !s.show_country);
         assert_eq!(s.language, "system");
         assert_eq!(s.unit_wind, "kmh");
         assert_eq!(s.color_scheme, "system");

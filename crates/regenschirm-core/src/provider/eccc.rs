@@ -110,26 +110,14 @@ fn citypage(lat: f64, lon: f64) -> ApiResult<Value> {
             return Ok(v.clone());
         }
     }
-    let resp: Value = get_json_url_limited(
-        &format!("{BASE}/collections/citypageweather-realtime/items"),
-        &[
-            ("bbox", format!("{},{},{},{}", lon - 1.5, lat - 1.5, lon + 1.5, lat + 1.5)),
-            ("f", "json".to_string()),
-            ("lang", "en".to_string()),
-            ("limit", "5".to_string()),
-        ],
-        BODY_LIMIT,
-    )?;
-    let features = resp.get("features").and_then(|f| f.as_array()).cloned().unwrap_or_default();
-    let best = features.iter()
-        .filter_map(|f| {
-            let c = f.get("geometry")?.get("coordinates")?.as_array()?;
-            let (flon, flat) = (c.first()?.as_f64()?, c.get(1)?.as_f64()?);
-            Some(((flat - lat).powi(2) + (flon - lon).powi(2), f.clone()))
-        })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, f)| f)
-        .ok_or("no Citypage feature nearby")?;
+    // shortcut: ECCC ignores distance ordering and the site network is sparse,
+    // so ask for a small box with a high limit and widen once; upgrade to a
+    // nearest-site endpoint if the collection ever gains one.
+    let mut features = features_near(lat, lon, 0.5)?;
+    if features.is_empty() {
+        features = features_near(lat, lon, 3.0)?;
+    }
+    let best = nearest_feature(&features, lat, lon).ok_or("no Citypage feature nearby")?;
     {
         let mut map = cell.lock().unwrap();
         if map.len() >= MAX_CITYPAGE_CACHE {
@@ -141,6 +129,34 @@ fn citypage(lat: f64, lon: f64) -> ApiResult<Value> {
         map.insert(key, (Instant::now(), best.clone()));
     }
     Ok(best)
+}
+
+fn features_near(lat: f64, lon: f64, radius: f64) -> ApiResult<Vec<Value>> {
+    let resp: Value = get_json_url_limited(
+        &format!("{BASE}/collections/citypageweather-realtime/items"),
+        &[
+            ("bbox", format!("{},{},{},{}", lon - radius, lat - radius, lon + radius, lat + radius)),
+            ("f", "json".to_string()),
+            ("lang", "en".to_string()),
+            ("limit", "50".to_string()),
+        ],
+        BODY_LIMIT,
+    )?;
+    Ok(resp.get("features").and_then(|f| f.as_array()).cloned().unwrap_or_default())
+}
+
+/// Nearest citypage site; one without a current observation (no temperature)
+/// loses against a nearby site that reports values.
+fn nearest_feature(features: &[Value], lat: f64, lon: f64) -> Option<Value> {
+    features.iter()
+        .filter_map(|f| {
+            let c = f.get("geometry")?.get("coordinates")?.as_array()?;
+            let (flon, flat) = (c.first()?.as_f64()?, c.get(1)?.as_f64()?);
+            let observed = f_at(f, &["properties", "currentConditions", "temperature", "value"]).is_some();
+            Some(((flat - lat).powi(2) + (flon - lon).powi(2), !observed, f.clone()))
+        })
+        .min_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.total_cmp(&b.0)))
+        .map(|(_, _, f)| f)
 }
 
 fn props(feature: &Value) -> &Value {
@@ -596,6 +612,28 @@ mod tests {
             records.iter().all(|r| r.timestamp.ends_with("-05:00") || r.timestamp.ends_with("-04:00")),
             "{}", records[0].timestamp
         );
+    }
+
+    #[test]
+    fn nearest_site_prefers_observed_sites() {
+        let site = |lon: f64, lat: f64, temp: Option<f64>| serde_json::json!({
+            "geometry": { "type": "Point", "coordinates": [lon, lat] },
+            "properties": { "currentConditions": {
+                "temperature": { "value": { "en": temp } },
+            } },
+        });
+        let near_without = site(-79.39, 43.65, None);
+        let near_with_temp = site(-79.38, 43.66, Some(11.5));
+        let far_with_temp = site(-79.6, 43.8, Some(8.5));
+
+        // A site with an observation beats a slightly nearer one without.
+        let pick = nearest_feature(&[near_without.clone(), far_with_temp.clone()], 43.653, -79.384).unwrap();
+        assert_eq!(pick, far_with_temp);
+        let pick = nearest_feature(&[near_without.clone(), far_with_temp, near_with_temp.clone()], 43.653, -79.384).unwrap();
+        assert_eq!(pick, near_with_temp);
+        // With no observed site at all the nearest one is still used.
+        assert_eq!(nearest_feature(&[near_without.clone()], 43.653, -79.384).unwrap(), near_without);
+        assert!(nearest_feature(&[], 43.653, -79.384).is_none());
     }
 
     #[test]

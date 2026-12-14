@@ -429,7 +429,7 @@ struct ZamgRaw {
 fn zamg_lang() -> &'static str {
     match crate::i18n::lang() {
         crate::i18n::Lang::De => "de",
-        crate::i18n::Lang::En => "en",
+        _ => "en",
     }
 }
 

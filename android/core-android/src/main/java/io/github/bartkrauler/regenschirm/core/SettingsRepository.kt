@@ -32,6 +32,20 @@ private fun String?.decodeList(): List<String> =
 /** Defaults come from `regenschirm_core::settings::AppSettings::default` via FFI. */
 fun defaultFfiSettings(): FfiAppSettings = defaultSettings()
 
+/**
+ * Whether moving from this settings snapshot to [other] affects rendering.
+ * Background notification bookkeeping changes must not trigger a full redraw.
+ */
+fun FfiAppSettings.changedForDisplay(other: FfiAppSettings): Boolean {
+    fun stripped(s: FfiAppSettings) = s.copy(
+        notifiedAlerts = emptyList(),
+        lastRainNotify = 0L,
+        lastStormNotify = 0L,
+        lastPollenNotifyDate = "",
+    )
+    return stripped(this) != stripped(other)
+}
+
 private object Keys {
     val locationMode = stringPreferencesKey("location_mode")
     val cityName = stringPreferencesKey("city_name")
@@ -39,6 +53,7 @@ private object Keys {
     val cityLon = doublePreferencesKey("city_lon")
     val savedLocations = stringPreferencesKey("saved_locations")
     val showState = booleanPreferencesKey("show_state")
+    val showCountry = booleanPreferencesKey("show_country")
     val language = stringPreferencesKey("language")
     val unitTemperature = stringPreferencesKey("unit_temperature")
     val unitWind = stringPreferencesKey("unit_wind")
@@ -72,6 +87,7 @@ fun FfiAppSettings.toPreferences(): Preferences {
         Keys.cityLon to cityLon,
         Keys.savedLocations to savedLocations,
         Keys.showState to showState,
+        Keys.showCountry to showCountry,
         Keys.language to language,
         Keys.unitTemperature to unitTemperature,
         Keys.unitWind to unitWind,
@@ -108,6 +124,7 @@ fun ffiSettingsFrom(prefs: Preferences): FfiAppSettings {
         cityLon = prefs[Keys.cityLon] ?: d.cityLon,
         savedLocations = prefs[Keys.savedLocations] ?: d.savedLocations,
         showState = prefs[Keys.showState] ?: d.showState,
+        showCountry = prefs[Keys.showCountry] ?: d.showCountry,
         language = prefs[Keys.language] ?: d.language,
         unitTemperature = prefs[Keys.unitTemperature] ?: d.unitTemperature,
         unitWind = prefs[Keys.unitWind] ?: d.unitWind,

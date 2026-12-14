@@ -5,8 +5,8 @@ use chrono::{DateTime, FixedOffset};
 use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 pub const BASE: &str = "https://api.brightsky.dev";
 
@@ -23,6 +23,76 @@ const RADAR_BODY_LIMIT: u64 = 128 * 1024 * 1024;
 /// answer (measured 60–100 s). Only the radar request gets this longer budget;
 /// everything else keeps failing fast.
 const RADAR_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Bright Sky timeouts for weather/alerts (fails fast so Open-Meteo can take over).
+const BRIGHTSKY_TIMEOUT: Duration = Duration::from_secs(10);
+/// After a Bright Sky failure, skip further requests for this long so a stalled
+/// service does not multiply request timeouts across parallel fetches.
+const BRIGHTSKY_BACKOFF_SECS: u64 = 60;
+
+static BRIGHTSKY_DOWN_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Allow Bright Sky to be tried again immediately (e.g. manual refresh).
+pub fn reset_brightsky_backoff() {
+    if let Ok(mut guard) = BRIGHTSKY_DOWN_UNTIL.lock() {
+        *guard = None;
+    }
+}
+
+fn brightsky_is_down() -> bool {
+    BRIGHTSKY_DOWN_UNTIL
+        .lock()
+        .ok()
+        .and_then(|guard| *guard)
+        .is_some_and(|until| Instant::now() < until)
+}
+
+fn trip_brightsky_backoff() {
+    if let Ok(mut guard) = BRIGHTSKY_DOWN_UNTIL.lock() {
+        *guard = Some(Instant::now() + Duration::from_secs(BRIGHTSKY_BACKOFF_SECS));
+    }
+}
+
+/// Only real service/transport failures open the breaker; a 404 simply means
+/// no station/data at this coordinate.
+fn should_trip_breaker(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::StatusCode(code) => *code == 429 || (500..=599).contains(code),
+        _ => true,
+    }
+}
+
+fn brightsky_call(
+    path: &str,
+    params: &[(&str, String)],
+    limit: u64,
+    timeout: Duration,
+) -> Result<String, ureq::Error> {
+    if brightsky_is_down() {
+        return Err(ureq::Error::StatusCode(503));
+    }
+    match get_body_timeout(&format!("{BASE}{path}"), params, limit, Some(timeout)) {
+        Ok(body) => {
+            reset_brightsky_backoff();
+            Ok(body)
+        }
+        Err(error) => {
+            if should_trip_breaker(&error) {
+                trip_brightsky_backoff();
+            }
+            Err(error)
+        }
+    }
+}
+
+fn brightsky_json<T: DeserializeOwned>(
+    path: &str,
+    params: &[(&str, String)],
+) -> ApiResult<T> {
+    let body = brightsky_call(path, params, BODY_LIMIT, BRIGHTSKY_TIMEOUT)
+        .map_err(|e| format!("request failed: {e}"))?;
+    serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}"))
+}
 
 pub type ApiResult<T> = Result<T, String>;
 
@@ -55,10 +125,6 @@ pub fn parse_ts(s: &str) -> Option<DateTime<FixedOffset>> {
         return DateTime::parse_from_rfc3339(&with_seconds).ok();
     }
     None
-}
-
-fn get_json<T: DeserializeOwned>(path: &str, params: &[(&str, String)]) -> ApiResult<T> {
-    get_json_url(&format!("{}{}", BASE, path), params)
 }
 
 fn get_body(url: &str, params: &[(&str, String)], limit: u64) -> Result<String, ureq::Error> {
@@ -143,7 +209,7 @@ pub fn current_weather(lat: f64, lon: f64, tz: &str) -> ApiResult<CurrentRespons
 }
 
 pub(crate) fn brightsky_current_weather(lat: f64, lon: f64, tz: &str) -> ApiResult<CurrentResponse> {
-    get_json("/current_weather", &loc_params(lat, lon, tz))
+    brightsky_json("/current_weather", &loc_params(lat, lon, tz))
 }
 
 pub fn weather(lat: f64, lon: f64, date: &str, last_date: &str, tz: &str) -> ApiResult<WeatherResponse> {
@@ -154,7 +220,7 @@ pub(crate) fn brightsky_weather(lat: f64, lon: f64, date: &str, last_date: &str,
     let mut p = loc_params(lat, lon, tz);
     p.push(("date", date.to_string()));
     p.push(("last_date", last_date.to_string()));
-    get_json("/weather", &p)
+    brightsky_json("/weather", &p)
 }
 
 /// Like `weather`, but treats HTTP 404 (no station observations for that
@@ -179,7 +245,7 @@ pub(crate) fn brightsky_weather_optional(
     let mut p = loc_params(lat, lon, tz);
     p.push(("date", date.to_string()));
     p.push(("last_date", last_date.to_string()));
-    match get_body(&format!("{BASE}/weather"), &p, BODY_LIMIT) {
+    match brightsky_call("/weather", &p, BODY_LIMIT, BRIGHTSKY_TIMEOUT) {
         Ok(body) => serde_json::from_str(&body)
             .map(Some)
             .map_err(|e| format!("parse failed: {e}")),
@@ -189,7 +255,7 @@ pub(crate) fn brightsky_weather_optional(
 }
 
 pub(crate) fn brightsky_alerts(lat: f64, lon: f64, tz: &str) -> ApiResult<AlertsResponse> {
-    get_json("/alerts", &loc_params(lat, lon, tz))
+    brightsky_json("/alerts", &loc_params(lat, lon, tz))
 }
 
 pub fn radar(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str, tz: &str) -> ApiResult<RadarResponse> {
@@ -209,8 +275,16 @@ pub fn radar(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str, tz:
     } else {
         RADAR_TIMEOUT
     };
+    // Radar skips a known Bright Sky outage, but its own long timeouts must not
+    // open the breaker for the fast weather/alerts endpoints.
+    if brightsky_is_down() {
+        return Err("request failed: brightsky backoff active".into());
+    }
     match get_body_timeout(&format!("{BASE}/radar"), &p, RADAR_BODY_LIMIT, Some(timeout)) {
-        Ok(body) => serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}")),
+        Ok(body) => {
+            reset_brightsky_backoff();
+            serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}"))
+        }
         // Bright Sky returns 404 outside radar coverage; keep the base map visible.
         Err(ureq::Error::StatusCode(404)) => Ok(RadarResponse { radar: Vec::new(), bbox: None }),
         Err(e) => Err(format!("request failed: {e}")),
@@ -425,6 +499,45 @@ mod tests {
         }).unwrap()).unwrap();
         assert_eq!(roundtrip.radar.len(), 25);
         assert_eq!(roundtrip.bbox, Some(bbox));
+    }
+
+    #[test]
+    fn brightsky_breaker_skips_requests_and_respects_404() {
+        reset_brightsky_backoff();
+        let call = |path: &str, status: u16| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            std::thread::spawn(move || {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    use std::io::{Read, Write};
+                    let mut head = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") {
+                        if stream.read(&mut byte).unwrap_or(0) == 0 { break; }
+                        head.push(byte[0]);
+                    }
+                    let reply = format!("HTTP/1.1 {status} X\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+                    let _ = stream.write_all(reply.as_bytes());
+                }
+            });
+            get_body_timeout(&format!("http://{addr}/{path}"), &[], 1024, Some(Duration::from_secs(2)))
+                .map(|_| ())
+                .map_err(|e| e)
+        };
+        // 404 must not trip the breaker.
+        let _ = call("missing", 404).map_err(|e| { assert!(!should_trip_breaker(&e)); e });
+        reset_brightsky_backoff();
+        // 502 trips the breaker.
+        let err = call("down", 502).unwrap_err();
+        assert!(should_trip_breaker(&err));
+        trip_brightsky_backoff();
+        assert!(brightsky_is_down());
+        // While down, calls fail immediately.
+        let started = Instant::now();
+        assert!(brightsky_call("/current_weather", &[], 1024, Duration::from_secs(2)).is_err());
+        assert!(started.elapsed() < Duration::from_secs(1));
+        reset_brightsky_backoff();
+        assert!(!brightsky_is_down());
     }
 
     #[test]

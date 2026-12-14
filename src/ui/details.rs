@@ -210,7 +210,7 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
 
     if detail.kind == MetricKind::Biowetter {
         if let Some(report) = &detail.biowetter {
-            for g in biowetter_groups(report, units.comma) {
+            for g in biowetter_groups(report, regenschirm_core::i18n::lang().is_german()) {
                 page.add(&g);
             }
         }

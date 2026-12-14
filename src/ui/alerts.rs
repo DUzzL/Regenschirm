@@ -5,7 +5,7 @@ use crate::api::{Alert, AlertsResponse};
 use crate::i18n::tr;
 use crate::units::Units;
 
-pub use regenschirm_core::alerts::{severity_color, visible_alerts};
+pub use regenschirm_core::alerts::visible_alerts;
 use chrono::Utc;
 use gtk::prelude::*;
 
@@ -50,40 +50,41 @@ fn validity(a: &Alert, units: &Units) -> String {
     regenschirm_core::alerts::alert_validity_text(a, units)
 }
 
+fn card_class(is_cancel: bool, civil: bool, severity: Option<&str>) -> Option<&'static str> {
+    if is_cancel {
+        None
+    } else if civil {
+        Some("alert-card-civil")
+    } else {
+        match severity {
+            Some("extreme") => Some("alert-card-extreme"),
+            Some("severe") => Some("alert-card-severe"),
+            Some("moderate") => Some("alert-card-moderate"),
+            Some("minor") => Some("alert-card-minor"),
+            _ => None,
+        }
+    }
+}
+
 fn card(a: &Alert, units: &Units) -> gtk::Box {
     let wrapper = gtk::Box::new(gtk::Orientation::Vertical, 0);
     wrapper.add_css_class("card");
+    wrapper.add_css_class("alert-card");
     wrapper.set_margin_top(2);
     wrapper.set_margin_bottom(2);
     let civil = regenschirm_core::alerts::is_civil(a);
-    if civil && !a.is_cancel {
-        wrapper.add_css_class("alert-card-civil");
+    if let Some(cls) = card_class(a.is_cancel, civil, a.severity.as_deref()) {
+        wrapper.add_css_class(cls);
     }
 
     let expander = gtk::Expander::new(None);
     expander.set_expanded(false);
 
-    let header = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    // Breathing room inside the card; the stripe stays flush on the left.
-    header.set_margin_top(10);
-    header.set_margin_bottom(10);
-    header.set_margin_end(12);
-    let (r, g, b) = if a.is_cancel {
-        (0.48, 0.48, 0.48)
-    } else if civil {
-        (0.878, 0.106, 0.141)
-    } else {
-        severity_color(a.severity.as_deref())
-    };
-    let stripe = gtk::DrawingArea::new();
-    stripe.set_content_width(4);
-    stripe.set_vexpand(true);
-    stripe.set_draw_func(move |_a, cr, w, h| {
-        cr.set_source_rgb(r, g, b);
-        super::rounded_rect(cr, 0.0, 0.0, w as f64, h as f64, 2.0);
-        cr.fill().ok();
-    });
     let textcol = gtk::Box::new(gtk::Orientation::Vertical, 3);
+    textcol.set_margin_top(10);
+    textcol.set_margin_bottom(10);
+    textcol.set_margin_start(12);
+    textcol.set_margin_end(12);
 
     let badge_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let badge_text = if a.is_cancel {
@@ -100,7 +101,8 @@ fn card(a: &Alert, units: &Units) -> gtk::Box {
     badge_row.append(&badge);
     textcol.append(&badge_row);
 
-    let headline = gtk::Label::new(Some(&a.headline(units.comma)));
+    let de = regenschirm_core::i18n::lang().is_german();
+    let headline = gtk::Label::new(Some(&a.headline(de)));
     headline.set_xalign(0.0);
     headline.set_wrap(true);
     headline.add_css_class("heading");
@@ -118,20 +120,18 @@ fn card(a: &Alert, units: &Units) -> gtk::Box {
     valid.add_css_class("caption");
     valid.add_css_class("dim-label");
     textcol.append(&valid);
-    header.append(&stripe);
-    header.append(&textcol);
-    expander.set_label_widget(Some(&header));
+    expander.set_label_widget(Some(&textcol));
 
     let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
     body.set_margin_top(8);
     body.set_margin_start(14);
     body.set_margin_end(12);
     body.set_margin_bottom(12);
-    let desc = gtk::Label::new(Some(&a.description(units.comma)));
+    let desc = gtk::Label::new(Some(&a.description(de)));
     desc.set_xalign(0.0);
     desc.set_wrap(true);
     body.append(&desc);
-    if let Some(instr) = a.instruction(units.comma) {
+    if let Some(instr) = a.instruction(de) {
         let il = gtk::Label::new(Some(&instr));
         il.set_xalign(0.0);
         il.set_wrap(true);
@@ -150,4 +150,20 @@ fn card(a: &Alert, units: &Units) -> gtk::Box {
 
     wrapper.append(&expander);
     wrapper
+}
+
+#[cfg(test)]
+mod tests {
+    use super::card_class;
+
+    #[test]
+    fn card_class_maps_cancel_civil_and_severity() {
+        assert_eq!(card_class(true, true, Some("extreme")), None);
+        assert_eq!(card_class(false, true, Some("minor")), Some("alert-card-civil"));
+        assert_eq!(card_class(false, false, Some("extreme")), Some("alert-card-extreme"));
+        assert_eq!(card_class(false, false, Some("severe")), Some("alert-card-severe"));
+        assert_eq!(card_class(false, false, Some("moderate")), Some("alert-card-moderate"));
+        assert_eq!(card_class(false, false, Some("minor")), Some("alert-card-minor"));
+        assert_eq!(card_class(false, false, None), None);
+    }
 }

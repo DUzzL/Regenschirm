@@ -53,7 +53,12 @@ const TINTS: &str = "
 .briefing-civil { background-color: color-mix(in srgb, #e01b24 22%, @window_bg_color); }
 .alert-badge { padding: 1px 8px; border-radius: 999px; background-color: alpha(@window_fg_color, 0.1); font-size: 0.8em; font-weight: 600; }
 .alert-badge-civil { background-color: alpha(#e01b24, 0.3); color: @window_fg_color; }
-.alert-card-civil { box-shadow: inset 0 0 0 1.5px alpha(#e01b24, 0.55); }
+.alert-card-minor    { background-color: color-mix(in srgb, #3584e4 20%, @card_bg_color); }
+.alert-card-moderate { background-color: color-mix(in srgb, #f6d32d 20%, @card_bg_color); }
+.alert-card-severe   { background-color: color-mix(in srgb, #ff7800 22%, @card_bg_color); }
+.alert-card-extreme  { background-color: color-mix(in srgb, #e01b24 24%, @card_bg_color); }
+.alert-card-civil    { background-color: color-mix(in srgb, #e01b24 24%, @card_bg_color);
+                       box-shadow: inset 0 0 0 1.5px alpha(#e01b24, 0.55); }
 .hourly-tabs { background-color: alpha(@window_fg_color, 0.06); border-radius: 999px; padding: 2px; }
 .hourly-tabs togglebutton { border-radius: 999px; padding: 3px 10px; min-height: 0; }
 .hourly-tabs togglebutton:checked { background-color: alpha(@window_fg_color, 0.14); font-weight: 600; }
@@ -96,6 +101,11 @@ window.weather-bg headerbar { background-color: transparent; box-shadow: none; }
 @media (prefers-contrast: more) {
   window.weather-bg { background-color: @window_bg_color; }
   .alert-badge-civil { background-color: #e01b24; color: #ffffff; }
+  .alert-card { background-color: @card_bg_color; }
+  .alert-card.alert-card-minor { box-shadow: inset 0 0 0 2px #3584e4; }
+  .alert-card.alert-card-moderate { box-shadow: inset 0 0 0 2px #f6d32d; }
+  .alert-card.alert-card-severe { box-shadow: inset 0 0 0 2px #ff7800; }
+  .alert-card.alert-card-extreme, .alert-card.alert-card-civil { box-shadow: inset 0 0 0 2px #e01b24; }
   .metric-tile { background-color: @card_bg_color; }
   .metric-tile.tint-green { box-shadow: inset 0 0 0 2px #22c55e; }
   .metric-tile.tint-yellow { box-shadow: inset 0 0 0 2px #fbbf24; }
@@ -314,6 +324,15 @@ mod tests {
         assert!(css.contains(".cloud-cover-0 "));
         assert!(css.contains(".cloud-cover-50 "));
         assert!(css.contains(".cloud-cover-100 "));
+        for cls in [
+            ".alert-card-minor",
+            ".alert-card-moderate",
+            ".alert-card-severe",
+            ".alert-card-extreme",
+            ".alert-card-civil",
+        ] {
+            assert!(css.contains(cls), "missing {cls}");
+        }
     }
 
     #[test]

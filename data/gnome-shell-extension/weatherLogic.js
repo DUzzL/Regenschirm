@@ -9,100 +9,167 @@ export const RAIN_THRESHOLD = 2; // 0.01 mm / 5 min => 0.24 mm/h (matches src/ra
 
 const BEAUFORT_LIMITS = [0.2, 1.5, 3.3, 5.4, 7.9, 10.7, 13.8, 17.1, 20.7, 24.4, 28.4, 32.6];
 
-const COMPASS_DE = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
-const COMPASS_EN = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-
-const WEEKDAYS_DE = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
-const WEEKDAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-const CONDITIONS_DE = {
-    dry: 'Trocken',
-    fog: 'Nebel',
-    rain: 'Regen',
-    sleet: 'Schneeregen',
-    snow: 'Schnee',
-    hail: 'Hagel',
-    thunderstorm: 'Gewitter',
+const COMPASS = {
+    de: ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'],
+    en: ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'],
+    es: ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'],
+    fr: ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'],
+    sv: ['N', 'NO', 'Ö', 'SO', 'S', 'SV', 'V', 'NV'],
+    nb: ['N', 'NØ', 'Ø', 'SØ', 'S', 'SV', 'V', 'NV'],
+    da: ['N', 'NØ', 'Ø', 'SØ', 'S', 'SV', 'V', 'NV'],
+    fi: ['P', 'KO', 'I', 'KA', 'E', 'LO', 'L', 'LU'],
+    pl: ['N', 'NE', 'E', 'SE', 'S', 'SW', 'Z', 'NZ'],
 };
 
-const CONDITIONS_EN = {
-    dry: 'Dry',
-    fog: 'Fog',
-    rain: 'Rain',
-    sleet: 'Sleet',
-    snow: 'Snow',
-    hail: 'Hail',
-    thunderstorm: 'Thunderstorm',
+const WEEKDAYS = {
+    de: ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'],
+    en: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+    es: ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'],
+    fr: ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'],
+    sv: ['sön', 'mån', 'tis', 'ons', 'tor', 'fre', 'lör'],
+    nb: ['søn.', 'man.', 'tir.', 'ons.', 'tor.', 'fre.', 'lør.'],
+    da: ['søn.', 'man.', 'tir.', 'ons.', 'tor.', 'fre.', 'lør.'],
+    fi: ['su', 'ma', 'ti', 'ke', 'to', 'pe', 'la'],
+    pl: ['niedz.', 'pon.', 'wt.', 'śr.', 'czw.', 'pt.', 'sob.'],
 };
 
-export function detectSystemGerman() {
+const CONDITIONS = {
+    de: {dry: 'Trocken', fog: 'Nebel', rain: 'Regen', sleet: 'Schneeregen', snow: 'Schnee', hail: 'Hagel', thunderstorm: 'Gewitter'},
+    en: {dry: 'Dry', fog: 'Fog', rain: 'Rain', sleet: 'Sleet', snow: 'Snow', hail: 'Hail', thunderstorm: 'Thunderstorm'},
+    es: {dry: 'Seco', fog: 'Niebla', rain: 'Lluvia', sleet: 'Aguanieve', snow: 'Nieve', hail: 'Granizo', thunderstorm: 'Tormenta'},
+    fr: {dry: 'Sec', fog: 'Brouillard', rain: 'Pluie', sleet: 'Pluie et neige', snow: 'Neige', hail: 'Grêle', thunderstorm: 'Orage'},
+    sv: {dry: 'Torrt', fog: 'Dimma', rain: 'Regn', sleet: 'Snöblandat regn', snow: 'Snö', hail: 'Hagel', thunderstorm: 'Åska'},
+    nb: {dry: 'Tørt', fog: 'Tåke', rain: 'Regn', sleet: 'Sludd', snow: 'Snø', hail: 'Hagl', thunderstorm: 'Tordenvær'},
+    da: {dry: 'Tørt', fog: 'Tåge', rain: 'Regn', sleet: 'Slud', snow: 'Sne', hail: 'Hagl', thunderstorm: 'Tordenvejr'},
+    fi: {dry: 'Kuivaa', fog: 'Sumua', rain: 'Sadetta', sleet: 'Räntää', snow: 'Lunta', hail: 'Rakeita', thunderstorm: 'Ukkosta'},
+    pl: {dry: 'Sucho', fog: 'Mgła', rain: 'Deszcz', sleet: 'Deszcz ze śniegiem', snow: 'Śnieg', hail: 'Grad', thunderstorm: 'Burza'},
+};
+
+/** Normalize a legacy boolean (true=de) or a language/locale string to a supported code. */
+export function normLang(lang) {
+    if (lang === true)
+        return 'de';
+    if (!lang || lang === false)
+        return 'en';
+    const code = String(lang).split(/[_.\-:]/)[0].toLowerCase();
+    if (code === 'no' || code === 'nn')
+        return 'nb';
+    return COMPASS[code] ? code : 'en';
+}
+
+export function detectSystemLanguage() {
     for (const lang of GLib.get_language_names()) {
         if (!lang)
             continue;
         if (lang === 'C' || lang === 'POSIX' || lang.startsWith('C.'))
-            return false;
-        return lang.startsWith('de');
+            return 'en';
+        return normLang(lang);
     }
-    return false;
+    return 'en';
+}
+
+export function detectSystemGerman() {
+    return detectSystemLanguage() === 'de';
+}
+
+export function resolveLanguage(config) {
+    const lang = config?.language;
+    if (lang && lang !== 'system')
+        return normLang(lang);
+    return detectSystemLanguage();
 }
 
 export function isGerman(config) {
-    if (config?.language === 'de')
-        return true;
-    if (config?.language === 'en')
-        return false;
-    return detectSystemGerman();
+    return resolveLanguage(config) === 'de';
 }
 
-export function t(key, de) {
-    const table = de ? {
-        myLocation: 'Mein Standort',
-        loading: 'Lade Wetter…',
-        unavailable: 'Wetterdaten nicht verfügbar',
-        noLocation: 'Standort in Regenschirm wählen…',
-        gusts: 'Böen',
-        raining: 'Regnet',
-        rainSoon: 'Regen in wenigen Min.',
-        rainIn: 'Regen in ca. {m} Min.',
-        untilAbout: 'bis ca. {time}',
-        until: 'bis {time}',
-        dryNext2h: 'Trocken (nächste 2 Std.)',
-        warning: 'Wetterwarnung',
-        aqiModerate: 'Mäßig',
-        aqiPoor: 'Schlecht',
-        aqiVeryPoor: 'Sehr schlecht',
-        aqiExtreme: 'Extrem schlecht',
-        stormActive: 'Gewitter in der Nähe',
-        stormSoon: 'Gewitter in wenigen Min.',
-        stormIn: 'Gewitter in ca. {m} Min.',
-        pollenMod: 'Mäßig',
-        pollenModHigh: 'Mittel–Hoch',
-        pollenHigh: 'Hoch',
-    } : {
-        myLocation: 'My location',
-        loading: 'Loading weather…',
-        unavailable: 'Weather data unavailable',
-        noLocation: 'Choose a location in Regenschirm…',
-        gusts: 'Gusts',
-        raining: 'Raining',
-        rainSoon: 'Rain in a few min',
-        rainIn: 'Rain in ~{m} min',
-        untilAbout: 'until ~{time}',
-        until: 'until {time}',
-        dryNext2h: 'Dry (next 2 h)',
-        warning: 'Weather warning',
-        aqiModerate: 'Moderate',
-        aqiPoor: 'Poor',
-        aqiVeryPoor: 'Very poor',
-        aqiExtreme: 'Extremely poor',
-        stormActive: 'Thunderstorm nearby',
-        stormSoon: 'Thunderstorm in a few min',
-        stormIn: 'Thunderstorm in ~{m} min',
-        pollenMod: 'Moderate',
-        pollenModHigh: 'Mod.–High',
-        pollenHigh: 'High',
-    };
-    return table[key] ?? key;
+const STRINGS = {
+    de: {
+        myLocation: 'Mein Standort', loading: 'Lade Wetter…', unavailable: 'Wetterdaten nicht verfügbar',
+        noLocation: 'Standort in Regenschirm wählen…', gusts: 'Böen', raining: 'Regnet',
+        rainSoon: 'Regen in wenigen Min.', rainIn: 'Regen in ca. {m} Min.', untilAbout: 'bis ca. {time}',
+        until: 'bis {time}', dryNext2h: 'Trocken (nächste 2 Std.)', warning: 'Wetterwarnung',
+        aqiModerate: 'Mäßig', aqiPoor: 'Schlecht', aqiVeryPoor: 'Sehr schlecht', aqiExtreme: 'Extrem schlecht',
+        stormActive: 'Gewitter in der Nähe', stormSoon: 'Gewitter in wenigen Min.', stormIn: 'Gewitter in ca. {m} Min.',
+        pollenMod: 'Mäßig', pollenModHigh: 'Mittel–Hoch', pollenHigh: 'Hoch',
+    },
+    en: {
+        myLocation: 'My location', loading: 'Loading weather…', unavailable: 'Weather data unavailable',
+        noLocation: 'Choose a location in Regenschirm…', gusts: 'Gusts', raining: 'Raining',
+        rainSoon: 'Rain in a few min', rainIn: 'Rain in ~{m} min', untilAbout: 'until ~{time}',
+        until: 'until {time}', dryNext2h: 'Dry (next 2 h)', warning: 'Weather warning',
+        aqiModerate: 'Moderate', aqiPoor: 'Poor', aqiVeryPoor: 'Very poor', aqiExtreme: 'Extremely poor',
+        stormActive: 'Thunderstorm nearby', stormSoon: 'Thunderstorm in a few min', stormIn: 'Thunderstorm in ~{m} min',
+        pollenMod: 'Moderate', pollenModHigh: 'Mod.–High', pollenHigh: 'High',
+    },
+    es: {
+        myLocation: 'Mi ubicación', loading: 'Cargando el tiempo…', unavailable: 'Datos meteorológicos no disponibles',
+        noLocation: 'Elige una ubicación en Regenschirm…', gusts: 'Ráfagas', raining: 'Lloviendo',
+        rainSoon: 'Lluvia en unos minutos', rainIn: 'Lluvia en aprox. {m} min', untilAbout: 'hasta aprox. {time}',
+        until: 'hasta {time}', dryNext2h: 'Seco (próximas 2 h)', warning: 'Aviso meteorológico',
+        aqiModerate: 'Moderada', aqiPoor: 'Mala', aqiVeryPoor: 'Muy mala', aqiExtreme: 'Extremadamente mala',
+        stormActive: 'Tormenta cerca', stormSoon: 'Tormenta en unos minutos', stormIn: 'Tormenta en aprox. {m} min',
+        pollenMod: 'Moderada', pollenModHigh: 'Moderada–Alta', pollenHigh: 'Alta',
+    },
+    fr: {
+        myLocation: 'Ma position', loading: 'Chargement de la météo…', unavailable: 'Données météo indisponibles',
+        noLocation: 'Choisissez un lieu dans Regenschirm…', gusts: 'Rafales', raining: 'Il pleut',
+        rainSoon: 'Pluie dans quelques minutes', rainIn: 'Pluie dans env. {m} min', untilAbout: 'jusqu’à env. {time}',
+        until: 'jusqu’à {time}', dryNext2h: 'Sec (2 prochaines heures)', warning: 'Alerte météo',
+        aqiModerate: 'Modérée', aqiPoor: 'Mauvaise', aqiVeryPoor: 'Très mauvaise', aqiExtreme: 'Extrêmement mauvaise',
+        stormActive: 'Orage à proximité', stormSoon: 'Orage dans quelques minutes', stormIn: 'Orage dans env. {m} min',
+        pollenMod: 'Modéré', pollenModHigh: 'Modéré–Élevé', pollenHigh: 'Élevé',
+    },
+    sv: {
+        myLocation: 'Min plats', loading: 'Laddar väder…', unavailable: 'Väderdata otillgängliga',
+        noLocation: 'Välj en plats i Regenschirm…', gusts: 'Byar', raining: 'Regnar',
+        rainSoon: 'Regn om några minuter', rainIn: 'Regn om ca {m} min', untilAbout: 'till ca {time}',
+        until: 'till {time}', dryNext2h: 'Torrt (nästa 2 tim)', warning: 'Vädervarning',
+        aqiModerate: 'Måttlig', aqiPoor: 'Dålig', aqiVeryPoor: 'Mycket dålig', aqiExtreme: 'Extremt dålig',
+        stormActive: 'Åskväder i närheten', stormSoon: 'Åskväder om några minuter', stormIn: 'Åskväder om ca {m} min',
+        pollenMod: 'Måttlig', pollenModHigh: 'Måttlig–hög', pollenHigh: 'Hög',
+    },
+    nb: {
+        myLocation: 'Min plassering', loading: 'Laster vær…', unavailable: 'Værdata ikke tilgjengelig',
+        noLocation: 'Velg et sted i Regenschirm…', gusts: 'Vindkast', raining: 'Det regner',
+        rainSoon: 'Regn om noen minutter', rainIn: 'Regn om ca. {m} min', untilAbout: 'til ca. {time}',
+        until: 'til {time}', dryNext2h: 'Tørt (neste 2 timer)', warning: 'Værvarsel',
+        aqiModerate: 'Moderat', aqiPoor: 'Dårlig', aqiVeryPoor: 'Svært dårlig', aqiExtreme: 'Ekstremt dårlig',
+        stormActive: 'Torden i nærheten', stormSoon: 'Torden om noen minutter', stormIn: 'Torden om ca. {m} min',
+        pollenMod: 'Moderat', pollenModHigh: 'Moderat–høy', pollenHigh: 'Høy',
+    },
+    da: {
+        myLocation: 'Min placering', loading: 'Indlæser vejr…', unavailable: 'Vejrdata ikke tilgængelige',
+        noLocation: 'Vælg en placering i Regenschirm…', gusts: 'Stød', raining: 'Det regner',
+        rainSoon: 'Regn om få minutter', rainIn: 'Regn om ca. {m} min', untilAbout: 'til ca. {time}',
+        until: 'til {time}', dryNext2h: 'Tørt (næste 2 timer)', warning: 'Vejradvarsel',
+        aqiModerate: 'Moderat', aqiPoor: 'Dårlig', aqiVeryPoor: 'Meget dårlig', aqiExtreme: 'Ekstremt dårlig',
+        stormActive: 'Tordenvejr i nærheden', stormSoon: 'Tordenvejr om få minutter', stormIn: 'Tordenvejr om ca. {m} min',
+        pollenMod: 'Moderat', pollenModHigh: 'Moderat–høj', pollenHigh: 'Høj',
+    },
+    fi: {
+        myLocation: 'Sijaintini', loading: 'Ladataan säätä…', unavailable: 'Säätiedot eivät ole käytettävissä',
+        noLocation: 'Valitse sijainti Regenschirmissä…', gusts: 'Puuskat', raining: 'Sataa',
+        rainSoon: 'Sadetta muutaman minuutin kuluttua', rainIn: 'Sadetta noin {m} minuutin kuluttua', untilAbout: 'noin {time} asti',
+        until: 'noin {time} asti', dryNext2h: 'Kuivaa (seuraavat 2 tuntia)', warning: 'Säävaroitus',
+        aqiModerate: 'Kohtalainen', aqiPoor: 'Huono', aqiVeryPoor: 'Erittäin huono', aqiExtreme: 'Äärimmäisen huono',
+        stormActive: 'Ukkosta lähellä', stormSoon: 'Ukkosta muutaman minuutin kuluttua', stormIn: 'Ukkosta noin {m} minuutin kuluttua',
+        pollenMod: 'Kohtalainen', pollenModHigh: 'Kohtalainen–korkea', pollenHigh: 'Korkea',
+    },
+    pl: {
+        myLocation: 'Moja lokalizacja', loading: 'Ładowanie pogody…', unavailable: 'Dane pogodowe niedostępne',
+        noLocation: 'Wybierz lokalizację w Regenschirm…', gusts: 'Porywy', raining: 'Pada deszcz',
+        rainSoon: 'Deszcz za kilka minut', rainIn: 'Deszcz za ok. {m} min', untilAbout: 'do ok. {time}',
+        until: 'do {time}', dryNext2h: 'Sucho (najbliższe 2 godz.)', warning: 'Ostrzeżenie pogodowe',
+        aqiModerate: 'Umiarkowana', aqiPoor: 'Zła', aqiVeryPoor: 'Bardzo zła', aqiExtreme: 'Skrajnie zła',
+        stormActive: 'Burza w pobliżu', stormSoon: 'Burza za kilka minut', stormIn: 'Burza za ok. {m} min',
+        pollenMod: 'Umiarkowane', pollenModHigh: 'Umiarkowane–wysokie', pollenHigh: 'Wysokie',
+    },
+};
+
+export function t(key, lang) {
+    const table = STRINGS[normLang(lang)];
+    return table[key] ?? STRINGS.en[key] ?? key;
 }
 
 export function weatherIcon(apiIcon) {
@@ -141,12 +208,12 @@ export function weatherBgClass(apiIcon) {
 export function conditionText(cond, de) {
     if (!cond)
         return '';
-    return (de ? CONDITIONS_DE : CONDITIONS_EN)[cond] ?? '';
+    return CONDITIONS[normLang(de)][cond] ?? '';
 }
 
 function fmtNum(val, dec, de) {
     const s = val.toFixed(dec);
-    return de ? s.replace('.', ',') : s;
+    return normLang(de) !== 'en' ? s.replace('.', ',') : s;
 }
 
 function convertTemp(celsius, unit) {
@@ -187,7 +254,7 @@ export function compass(deg, de) {
     if (typeof deg !== 'number' || Number.isNaN(deg))
         return '';
     const idx = Math.round((((deg % 360) + 360) % 360) / 45) % 8;
-    return (de ? COMPASS_DE : COMPASS_EN)[idx];
+    return COMPASS[normLang(de)][idx];
 }
 
 export function formatWindSpeed(kmh, unit, de) {
@@ -248,7 +315,7 @@ export function formatAlertExpiry(expiresIso, nowMs, de, twelveHour = systemCloc
     const clock = formatClock(ms, twelveHour);
     const timeStr = sameDay
         ? clock
-        : `${(de ? WEEKDAYS_DE : WEEKDAYS_EN)[exp.getDay()]} ${clock}`;
+        : `${WEEKDAYS[normLang(de)][exp.getDay()]} ${clock}`;
     return t('until', de).replace('{time}', timeStr);
 }
 
@@ -326,7 +393,7 @@ export function pickTopAlert(alertsResp, nowMs, de) {
     const weight = a => (a.source && a.source !== 'DWD' ? 10 : 0) + severityRank(a.severity);
     active.sort((a, b) => weight(b) - weight(a));
     const top = active[0];
-    const title = (de ? (top.event_de || top.event_en || top.headline_de || top.headline_en)
+    const title = (normLang(de) === 'de' ? (top.event_de || top.event_en || top.headline_de || top.headline_en)
         : (top.event_en || top.event_de || top.headline_en || top.headline_de)) || t('warning', de);
     const until = formatAlertExpiry(top.expires, nowMs, de);
     const severity = ['minor', 'moderate', 'severe', 'extreme'].includes(top.severity)
@@ -681,14 +748,14 @@ export const POLLEN_REGIONS = [
 ];
 
 const POLLEN_NAMES = {
-    Hasel: ['Hazel', 'Hasel'],
-    Erle: ['Alder', 'Erle'],
-    Esche: ['Ash', 'Esche'],
-    Birke: ['Birch', 'Birke'],
-    Graeser: ['Grasses', 'Gräser'],
-    Roggen: ['Rye', 'Roggen'],
-    Beifuss: ['Mugwort', 'Beifuß'],
-    Ambrosia: ['Ragweed', 'Ambrosia'],
+    Hasel: {en: 'Hazel', de: 'Hasel', es: 'Avellano', fr: 'Noisetier', sv: 'Hassel', nb: 'Hassel', da: 'Hassel', fi: 'Pähkinä', pl: 'Leszczyna'},
+    Erle: {en: 'Alder', de: 'Erle', es: 'Aliso', fr: 'Aulne', sv: 'Al', nb: 'Or', da: 'El', fi: 'Leppä', pl: 'Olcha'},
+    Esche: {en: 'Ash', de: 'Esche', es: 'Fresno', fr: 'Frêne', sv: 'Ask', nb: 'Ask', da: 'Ask', fi: 'Saarni', pl: 'Jesion'},
+    Birke: {en: 'Birch', de: 'Birke', es: 'Abedul', fr: 'Bouleau', sv: 'Björk', nb: 'Bjørk', da: 'Birk', fi: 'Koivu', pl: 'Brzoza'},
+    Graeser: {en: 'Grasses', de: 'Gräser', es: 'Gramíneas', fr: 'Graminées', sv: 'Gräs', nb: 'Gress', da: 'Græs', fi: 'Heinäkasvit', pl: 'Trawy'},
+    Roggen: {en: 'Rye', de: 'Roggen', es: 'Centeno', fr: 'Seigle', sv: 'Råg', nb: 'Rug', da: 'Rug', fi: 'Ruis', pl: 'Żyto'},
+    Beifuss: {en: 'Mugwort', de: 'Beifuß', es: 'Artemisa', fr: 'Armoise', sv: 'Gråbo', nb: 'Burot', da: 'Bynke', fi: 'Pujo', pl: 'Bylica'},
+    Ambrosia: {en: 'Ragweed', de: 'Ambrosia', es: 'Ambrosia', fr: 'Ambroisie', sv: 'Ambrosia', nb: 'Ambrosia', da: 'Ambrosia', fi: 'Tuoksukki', pl: 'Ambrosja'},
 };
 
 const POLLEN_RANK = {'0': 0, '0-1': 1, '1': 2, '1-2': 3, '2': 4, '2-3': 5, '3': 6};
@@ -731,7 +798,7 @@ export function pickPollenBadge(pollenResp, lat, lon, filterKeys, de) {
     if (!topKey)
         return null;
 
-    const name = POLLEN_NAMES[topKey]?.[de ? 1 : 0] ?? topKey;
+    const name = POLLEN_NAMES[topKey]?.[normLang(de)] ?? topKey;
     const lvlKey = topCode === '3' ? 'pollenHigh' : topCode === '2-3' ? 'pollenModHigh' : 'pollenMod';
     const level = topCode === '3' ? 'danger' : topCode === '2-3' ? 'high' : 'warn';
     return {text: `${name} · ${t(lvlKey, de)}`, level};

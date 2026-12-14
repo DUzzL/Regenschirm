@@ -69,6 +69,8 @@ pub struct WidgetConfig {
     pub place: Option<String>,
     #[serde(default)]
     pub show_state: bool,
+    #[serde(default)]
+    pub show_country: bool,
     pub unit_temperature: String,
     pub unit_wind: String,
     pub language: String,
@@ -117,9 +119,10 @@ pub fn write_config(settings: &Settings, last_auto: Option<(f64, f64, &str)>) {
         city_lat: settings.double("city-lat"),
         city_lon: settings.double("city-lon"),
         show_state: settings.boolean("show-state"),
+        show_country: settings.boolean("show-country"),
         unit_temperature: settings.string("unit-temperature"),
         unit_wind: settings.string("unit-wind"),
-        language: if crate::units::is_german(settings) { "de" } else { "en" }.to_string(),
+        language: crate::units::lang_code(settings).to_string(),
         pollen_filter: settings.strv("pollen-filter"),
         weather_background: settings.boolean("weather-background"),
     };
@@ -135,6 +138,7 @@ struct ConfigInputs {
     city_lat: f64,
     city_lon: f64,
     show_state: bool,
+    show_country: bool,
     unit_temperature: String,
     unit_wind: String,
     language: String,
@@ -148,7 +152,13 @@ fn build_config(
     existing: Option<&WidgetConfig>,
 ) -> WidgetConfig {
     let format = |place: &str| {
-        regenschirm_core::location::format_place(place, None, input.show_state)
+        regenschirm_core::location::format_place(
+            place,
+            None,
+            None,
+            input.show_state,
+            input.show_country,
+        )
     };
     let (lat, lon, place) = if input.location_mode == "city" {
         if !input.city_name.is_empty() || input.city_lat != 0.0 || input.city_lon != 0.0 {
@@ -181,6 +191,7 @@ fn build_config(
         lon,
         place,
         show_state: input.show_state,
+        show_country: input.show_country,
         unit_temperature: input.unit_temperature.clone(),
         unit_wind: input.unit_wind.clone(),
         language: input.language.clone(),
@@ -503,6 +514,7 @@ mod tests {
             city_lat: lat,
             city_lon: lon,
             show_state: false,
+            show_country: false,
             unit_temperature: "c".into(),
             unit_wind: "kmh".into(),
             language: "de".into(),
@@ -516,11 +528,18 @@ mod tests {
         let mut i = inputs("city", "Bielefeld, Nordrhein-Westfalen, Deutschland", 52.02, 8.53);
         let plain = build_config(&i, None, None);
         assert_eq!(plain.place.as_deref(), Some("Bielefeld"));
-        assert!(!plain.show_state);
+        assert!(!plain.show_state && !plain.show_country);
         i.show_state = true;
         let with_state = build_config(&i, None, None);
         assert_eq!(with_state.place.as_deref(), Some("Bielefeld, Nordrhein-Westfalen"));
         assert!(with_state.show_state);
+        i.show_country = true;
+        let with_country = build_config(&i, None, None);
+        assert_eq!(
+            with_country.place.as_deref(),
+            Some("Bielefeld, Nordrhein-Westfalen, Deutschland")
+        );
+        assert!(with_country.show_country);
     }
 
     #[test]
@@ -549,6 +568,7 @@ mod tests {
             lon: Some(9.9),
             place: Some("Hamburg".into()),
             show_state: false,
+            show_country: false,
             unit_temperature: "c".into(),
             unit_wind: "kmh".into(),
             language: "de".into(),

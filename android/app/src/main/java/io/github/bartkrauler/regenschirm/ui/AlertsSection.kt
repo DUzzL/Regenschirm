@@ -2,14 +2,10 @@ package io.github.bartkrauler.regenschirm.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -33,16 +29,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.bartkrauler.regenschirm.ui.theme.isHighContrast
 import uniffi.regenschirm_ffi.FfiAlert
 
-private fun alertColor(alert: FfiAlert): Color = when {
-    alert.isCancel -> Color(0xFF808080)
-    alert.isCivil -> Color(0xFFE01B24)
-    else -> hexColor(alert.colorHex) ?: Color(0xFF808080)
+internal fun alertCardTint(
+    isCancel: Boolean,
+    isCivil: Boolean,
+    severity: String?,
+    colorHex: String?,
+): Pair<Color, Float>? = when {
+    isCancel -> null
+    isCivil -> Color(0xFFE01B24) to 0.24f
+    severity == "extreme" -> (hexColor(colorHex) ?: Color(0xFFE01B24)) to 0.24f
+    severity == "severe" -> (hexColor(colorHex) ?: Color(0xFFFF7800)) to 0.22f
+    severity == "moderate" -> (hexColor(colorHex) ?: Color(0xFFF6D32D)) to 0.20f
+    severity == "minor" -> (hexColor(colorHex) ?: Color(0xFF3584E4)) to 0.20f
+    else -> null
 }
 
 @Composable
@@ -74,106 +83,108 @@ private fun AlertCard(alert: FfiAlert, tr: (String) -> String) {
     var expanded by remember(alert.id) { mutableStateOf(false) }
     val civil = alert.isCivil
     val badge = if (alert.isCancel) tr("All-clear") else alert.sourceLabel
+    val tint = alertCardTint(alert.isCancel, civil, alert.severity, alert.colorHex)
+    val base = MaterialTheme.colorScheme.surfaceContainerHigh
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val highContrast = isHighContrast(LocalContext.current)
+    val containerColor = if (!highContrast && tint != null) {
+        val alpha = (tint.second + if (isDark) 0.04f else 0f).coerceAtMost(0.32f)
+        tint.first.copy(alpha = alpha).compositeOver(base)
+    } else {
+        base
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .semantics { contentDescription = "$badge: ${alert.headline.ifBlank { alert.event }}" },
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = containerColor,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
-        border = if (civil && !alert.isCancel) {
-            BorderStroke(1.5.dp, MaterialTheme.colorScheme.error)
-        } else {
-            null
+        border = when {
+            civil && !alert.isCancel -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.error)
+            highContrast && tint != null -> BorderStroke(1.5.dp, tint.first)
+            else -> null
         },
     ) {
-        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .fillMaxHeight()
-                    .background(alertColor(alert)),
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { expanded = !expanded }
-                    .padding(14.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (civil && !alert.isCancel) {
-                            MaterialTheme.colorScheme.errorContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
-                        },
-                        contentColor = if (civil && !alert.isCancel) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (civil && !alert.isCancel) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+                    },
+                    contentColor = if (civil && !alert.isCancel) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                ) {
+                    Text(
+                        text = badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = alert.headline.ifBlank { alert.event },
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            alert.areaDesc?.takeIf { it.isNotBlank() }?.let { area ->
+                Text(
+                    text = area,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (alert.validity.isNotBlank()) {
+                Text(
+                    text = alert.validity,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(modifier = Modifier.padding(top = 8.dp)) {
+                    if (alert.description.isNotBlank()) {
                         Text(
-                            text = badge,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            text = alert.description,
+                            style = MaterialTheme.typography.bodyMedium,
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = alert.headline.ifBlank { alert.event },
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                alert.areaDesc?.takeIf { it.isNotBlank() }?.let { area ->
-                    Text(
-                        text = area,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (alert.validity.isNotBlank()) {
-                    Text(
-                        text = alert.validity,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                AnimatedVisibility(visible = expanded) {
-                    Column(modifier = Modifier.padding(top = 8.dp)) {
-                        if (alert.description.isNotBlank()) {
-                            Text(
-                                text = alert.description,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                        alert.instruction?.let { instruction ->
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = instruction,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        alert.senderName?.takeIf { it.isNotBlank() }?.let { sender ->
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = sender,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                    alert.instruction?.let { instruction ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = instruction,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    alert.senderName?.takeIf { it.isNotBlank() }?.let { sender ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = sender,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }

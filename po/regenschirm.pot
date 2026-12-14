@@ -20,7 +20,10 @@ msgstr ""
 msgid "Appearance"
 msgstr ""
 
-msgid "Append the state to the city name"
+msgid "Append the country to the city name"
+msgstr ""
+
+msgid "Append the state, province or region to the city name"
 msgstr ""
 
 msgid "Applies after restart"
@@ -251,7 +254,10 @@ msgstr ""
 msgid "Settings"
 msgstr ""
 
-msgid "Show state"
+msgid "Show country"
+msgstr ""
+
+msgid "Show state or region"
 msgstr ""
 
 msgid "Sleet"

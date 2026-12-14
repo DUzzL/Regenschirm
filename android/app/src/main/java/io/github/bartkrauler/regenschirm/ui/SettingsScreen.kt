@@ -289,24 +289,30 @@ private fun GeneralTab(
         }
         if (settings.cityName.isNotBlank()) {
             Text(
-                text = formatPlaceName(settings.cityName, settings.showState),
+                text = formatPlaceName(settings.cityName, settings.showState, settings.showCountry),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
     SwitchRow(
-        title = tr("Show state"),
-        subtitle = tr("Append the state to the city name"),
+        title = tr("Show state or region"),
+        subtitle = tr("Append the state, province or region to the city name"),
         checked = settings.showState,
         onChecked = { on -> viewModel.applySettings { it.copy(showState = on) } },
+    )
+    SwitchRow(
+        title = tr("Show country"),
+        subtitle = tr("Append the country to the city name"),
+        checked = settings.showCountry,
+        onChecked = { on -> viewModel.applySettings { it.copy(showCountry = on) } },
     )
 
     SectionTitle(tr("Language"))
     ChoiceRow(
         title = tr("Language"),
         selectedValue = settings.language,
-        options = listOf("system" to tr("System"), "de" to tr("Deutsch"), "en" to tr("English")),
+        options = listOf("system" to tr("System"), "de" to tr("Deutsch"), "en" to tr("English"), "es" to tr("Español"), "fr" to tr("Français"), "sv" to tr("Svenska"), "nb" to tr("Norsk"), "da" to tr("Dansk"), "fi" to tr("Suomi"), "pl" to tr("Polski")),
         onSelect = { value -> viewModel.applySettings { it.copy(language = value) } },
     )
 

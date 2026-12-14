@@ -8,8 +8,10 @@ import java.util.TimeZone
 
 /** Platform facts the Rust core needs for language, clock and time zone. */
 object SystemLocale {
-    fun systemIsGerman(context: Context): Boolean =
-        currentLanguage(context) == "de"
+    /** ISO language code of the first system locale (e.g. "de", "fr", "nb"). */
+    fun systemLanguage(context: Context): String = currentLanguage(context)
+
+    fun systemIsGerman(context: Context): Boolean = currentLanguage(context) == "de"
 
     private fun currentLanguage(context: Context): String {
         val config = context.resources.configuration

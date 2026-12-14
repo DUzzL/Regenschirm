@@ -1,45 +1,57 @@
 //! Linux adapter: resolves the GSettings language choice to a core `Lang`.
-//! Translations live in `regenschirm_core::i18n` (embedded from `po/de.po`).
+//! Translations live in `regenschirm_core::i18n` (embedded from `po/*.po`).
 
 use regenschirm_core::i18n::{Lang, set_lang};
 
 /// Must run once at startup, before any threads are spawned.
 pub fn init(language: &str) {
     let resolved = match language {
-        "de" => Lang::De,
-        "en" => Lang::En,
-        _ => {
-            if system_lang_de() { Lang::De } else { Lang::En }
-        }
+        "system" | "" => system_lang(),
+        other => Lang::from_code(other),
     };
     set_lang(resolved);
+}
+
+/// Resolved language code (e.g. for Nominatim and the shell widget config).
+pub fn lang_code(s: &crate::settings::Settings) -> &'static str {
+    resolved_lang(s).code()
+}
+
+pub fn resolved_lang(s: &crate::settings::Settings) -> Lang {
+    match s.string("language").as_str() {
+        "system" | "" => system_lang(),
+        other => Lang::from_code(other),
+    }
 }
 
 fn is_c_locale(l: &str) -> bool {
     matches!(l, "C" | "POSIX") || l.starts_with("C.")
 }
 
-fn is_de(language: Option<&str>, vars: [Option<&str>; 3]) -> bool {
+fn first_locale(language: Option<&str>, vars: [Option<&str>; 3]) -> Option<String> {
     let posix = vars.into_iter().flatten().find(|l| !l.is_empty());
     // GNU gettext evaluates LANGUAGE first unless the POSIX locale is C/POSIX.
     if !posix.is_some_and(is_c_locale) {
         if let Some(first) = language.and_then(|l| l.split(':').find(|s| !s.is_empty())) {
-            return first.starts_with("de");
+            return Some(first.to_string());
         }
     }
-    posix.map(|l| l.starts_with("de")).unwrap_or(false)
+    posix.map(|l| l.to_string())
 }
 
-fn system_lang_de() -> bool {
+fn system_lang() -> Lang {
     let language = std::env::var("LANGUAGE").ok();
     let vars = ["LC_ALL", "LC_MESSAGES", "LANG"].map(|k| std::env::var(k).ok());
-    is_de(language.as_deref(), vars.each_ref().map(|v| v.as_deref()))
+    match first_locale(language.as_deref(), vars.each_ref().map(|v| v.as_deref())) {
+        Some(loc) => Lang::from_code(&loc),
+        None => Lang::En,
+    }
 }
 
-/// Is the UI German? Reads only GSettings and the environment, never the
-/// Settings portal, so it is cheap enough for every settings change.
+/// Is the UI German? Kept for callers that only need the DWD alert language.
+/// Reads only GSettings and the environment, never the Settings portal.
 pub fn is_german(s: &crate::settings::Settings) -> bool {
-    s.string("language") == "de" || (s.string("language") == "system" && system_lang_de())
+    resolved_lang(s).is_german()
 }
 
 /// Translate a message id.
@@ -58,18 +70,66 @@ mod tests {
 
     #[test]
     fn locale_precedence() {
-        assert!(!is_de(None, [Some("en_US.UTF-8"), Some("en_US.UTF-8"), Some("de_DE.UTF-8")]));
-        assert!(!is_de(None, [None, Some("en_US.UTF-8"), Some("de_DE.UTF-8")]));
-        assert!(is_de(None, [None, Some("de_DE.UTF-8"), Some("de_DE.UTF-8")]));
-        assert!(is_de(None, [None, None, Some("de_DE.UTF-8")]));
-        assert!(is_de(None, [Some(""), None, Some("de_DE.UTF-8")]));
-        assert!(!is_de(None, [None, None, Some("")]));
-        assert!(!is_de(None, [None, None, None]));
-        // LANGUAGE overrides LANG/LC_MESSAGES unless POSIX locale is C/POSIX.
-        assert!(!is_de(Some("en_US:en"), [None, None, Some("de_DE.UTF-8")]));
-        assert!(is_de(Some("de:en"), [None, None, Some("en_US.UTF-8")]));
-        assert!(is_de(Some(":de"), [None, None, Some("en_US.UTF-8")]));
-        assert!(!is_de(Some("de"), [None, None, Some("C.UTF-8")]));
-        assert!(!is_de(Some("de"), [Some("C"), None, Some("de_DE.UTF-8")]));
+        let code = |loc: Option<String>| loc.map(|l| Lang::from_code(&l).code().to_string());
+        assert_eq!(
+            code(first_locale(
+                None,
+                [
+                    Some("en_US.UTF-8"),
+                    Some("en_US.UTF-8"),
+                    Some("de_DE.UTF-8")
+                ]
+            )),
+            Some("en".into())
+        );
+        assert_eq!(
+            code(first_locale(
+                None,
+                [None, Some("de_DE.UTF-8"), Some("de_DE.UTF-8")]
+            )),
+            Some("de".into())
+        );
+        assert_eq!(
+            code(first_locale(None, [None, None, Some("fr_FR.UTF-8")])),
+            Some("fr".into())
+        );
+        assert_eq!(
+            code(first_locale(None, [None, None, Some("pl_PL.UTF-8")])),
+            Some("pl".into())
+        );
+        assert_eq!(
+            code(first_locale(None, [None, None, Some("no_NO.UTF-8")])),
+            Some("nb".into())
+        );
+        assert_eq!(
+            code(first_locale(
+                Some("es_ES:en"),
+                [None, None, Some("de_DE.UTF-8")]
+            )),
+            Some("es".into())
+        );
+        assert_eq!(
+            code(first_locale(
+                Some("sv_SE:en"),
+                [None, None, Some("en_US.UTF-8")]
+            )),
+            Some("sv".into())
+        );
+        assert_eq!(
+            code(first_locale(Some(":da"), [None, None, Some("en_US.UTF-8")])),
+            Some("da".into())
+        );
+        // POSIX C locale ignores LANGUAGE and falls back to English.
+        assert_eq!(
+            code(first_locale(Some("fi"), [None, None, Some("C.UTF-8")])),
+            Some("en".into())
+        );
+        assert_eq!(
+            code(first_locale(
+                Some("fi"),
+                [Some("C"), None, Some("de_DE.UTF-8")]
+            )),
+            Some("en".into())
+        );
     }
 }

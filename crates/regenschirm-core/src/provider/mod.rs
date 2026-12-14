@@ -15,6 +15,8 @@ pub mod nws;
 pub mod open_meteo;
 pub mod smhi;
 
+pub use crate::api::reset_brightsky_backoff;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProviderId {
     Dwd,

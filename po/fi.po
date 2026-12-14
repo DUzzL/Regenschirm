@@ -1,0 +1,1491 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: regenschirm 1.3.0\n"
+"Report-Msgid-Bugs-To: https://github.com/bartkrauler/Regenschirm/issues\n"
+"PO-Revision-Date: 2026-12-02 19:50+0100\n"
+"Last-Translator: Philip\n"
+"Language-Team: Finnish\n"
+"Language: fi\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "About Regenschirm"
+msgstr "Tietoa Regenschirmistä"
+
+msgid "Air quality"
+msgstr "Ilmanlaatu"
+
+msgid "+{m} min"
+msgstr "+{m} min"
+
+msgid "Appearance"
+msgstr "Ulkoasu"
+
+msgid "Append the state, province or region to the city name"
+msgstr "Lisää osavaltio, provinssi tai alue kaupungin nimen perään"
+
+msgid "Append the country to the city name"
+msgstr "Lisää maa kaupungin nimen perään"
+
+msgid "Applies after restart"
+msgstr "Käytössä uudelleenkäynnistyksen jälkeen"
+
+msgid "As of {time}"
+msgstr "Ajankohdassa {time}"
+
+msgid "Automatic"
+msgstr "Automaattinen"
+
+msgid "Autoplay"
+msgstr "Automaattinen toisto"
+
+msgid "Built with"
+msgstr "Tehty seuraavilla:"
+
+msgid "Choose location"
+msgstr "Valitse sijainti"
+
+msgid "City"
+msgstr "Kaupunki"
+
+msgid "Cloud cover"
+msgstr "Pilvisyys"
+
+msgid "Color scheme"
+msgstr "Väriteema"
+
+msgid "Could not load air quality"
+msgstr "Ilmanlaatua ei voitu ladata"
+
+msgid "Could not load current weather"
+msgstr "Nykyistä säätä ei voitu ladata"
+
+msgid "Could not load the forecast"
+msgstr "Ennustetta ei voitu ladata"
+
+msgid "Could not load the sun and moon data"
+msgstr "Auringon ja kuun tietoja ei voitu ladata"
+
+msgid "Could not load the radar"
+msgstr "Säätutkaa ei voitu ladata"
+
+msgid "Could not load warnings"
+msgstr "Varoituksia ei voitu ladata"
+
+msgid "Dark"
+msgstr "Tumma"
+
+msgid "Day length"
+msgstr "Päivän pituus"
+
+msgid "Dew point"
+msgstr "Kastepiste"
+
+msgid "Dry"
+msgstr "Kuiva"
+
+msgid "E"
+msgstr "I"
+
+msgid "Extremely poor"
+msgstr "Äärimmäisen huono"
+
+msgid "Fog"
+msgstr "Sumu"
+
+msgid "Fair"
+msgstr "Tyydyttävä"
+
+msgid "First quarter"
+msgstr "Ensimmäinen neljännes"
+
+msgid "Fri"
+msgstr "pe"
+
+msgid "Full moon"
+msgstr "Täysikuu"
+
+msgid "Good"
+msgstr "Hyvä"
+
+msgid "Gusts"
+msgstr "Puuskat"
+
+msgid "Hail"
+msgstr "Rakeet"
+
+msgid "Humidity"
+msgstr "Kosteus"
+
+msgid "Language"
+msgstr "Kieli"
+
+msgid "Last quarter"
+msgstr "Viimeinen neljännes"
+
+msgid "Light"
+msgstr "Vaalea"
+
+msgid "Loading…"
+msgstr "Ladataan…"
+
+msgid "Locating…"
+msgstr "Paikannetaan…"
+
+msgid "Location"
+msgstr "Sijainti"
+
+msgid "Location unavailable. Choose a city in the settings."
+msgstr "Sijainti ei ole käytettävissä. Valitse kaupunki asetuksista."
+
+msgid "Location services are disabled. Enable them in the system settings or choose a city."
+msgstr "Sijaintipalvelut ovat pois päältä. Ota ne käyttöön järjestelmäasetuksissa tai valitse kaupunki."
+
+msgid "Location estimated from your IP address"
+msgstr "Sijainti arvioitu IP-osoitteesi perusteella"
+
+msgid "Maps"
+msgstr "Kartat"
+
+msgid "Moderate"
+msgstr "Kohtalainen"
+
+msgid "Mon"
+msgstr "ma"
+
+msgid "Moon"
+msgstr "Kuu"
+
+msgid "My location"
+msgstr "Sijaintini"
+
+msgid "N"
+msgstr "P"
+
+msgid "NE"
+msgstr "KO"
+
+msgid "NW"
+msgstr "LU"
+
+msgid "New moon"
+msgstr "Uusikuu"
+
+msgid "Next 48 hours"
+msgstr "Seuraavat 48 tuntia"
+
+msgid "Next days"
+msgstr "Seuraavat päivät"
+
+msgid "Nitrogen dioxide"
+msgstr "Typpidioksidi"
+
+msgid "No radar data"
+msgstr "Ei tutkatietoja"
+
+msgid "No results"
+msgstr "Ei tuloksia"
+
+msgid "Search failed. Check your connection."
+msgstr "Haku epäonnistui. Tarkista yhteytesi."
+
+msgid "No warnings in your region"
+msgstr "Ei varoituksia alueellasi"
+
+msgid "Now"
+msgstr "Nyt"
+
+msgid "Ozone"
+msgstr "Otsoni"
+
+msgid "Pause"
+msgstr "Keskeytä"
+
+msgid "Play"
+msgstr "Toista"
+
+msgid "Poor"
+msgstr "Huono"
+
+msgid "Peak precipitation {peak}"
+msgstr "Suurin sademäärä {peak}"
+
+msgid "temperature {min} to {max}"
+msgstr "lämpötila {min} – {max}"
+
+msgid "Precipitation"
+msgstr "Sademäärä"
+
+msgid "Precipitation (1 h)"
+msgstr "Sademäärä (1 h)"
+
+msgid "Precipitation radar"
+msgstr "Sadetutka"
+
+msgid "Radar"
+msgstr "Tutka"
+
+msgid "Pressure"
+msgstr "Ilmanpaine"
+
+msgid "Radar covers Germany and nearby areas only"
+msgstr "Tutka kattaa vain Saksan ja lähialueet"
+
+msgid "Rain"
+msgstr "Sade"
+
+msgid "Refresh"
+msgstr "Päivitä"
+
+msgid "S"
+msgstr "E"
+
+msgid "SE"
+msgstr "KA"
+
+msgid "SW"
+msgstr "LO"
+
+msgid "Sat"
+msgstr "la"
+
+msgid "Search city"
+msgstr "Hae kaupunkia"
+
+msgid "Settings"
+msgstr "Asetukset"
+
+msgid "Show state or region"
+msgstr "Näytä osavaltio tai alue"
+
+msgid "Show country"
+msgstr "Näytä maa"
+
+msgid "Sleet"
+msgstr "Räntä"
+
+msgid "Snow"
+msgstr "Lumi"
+
+msgid "Start the radar loop automatically"
+msgstr "Aloita tutka-animaatio automaattisesti"
+
+msgid "Sun and moon"
+msgstr "Aurinko ja kuu"
+
+msgid "Sunrise"
+msgstr "Auringonnousu"
+
+msgid "Sunset"
+msgstr "Auringonlasku"
+
+msgid "Sun"
+msgstr "su"
+
+msgid "Sunshine (1 h)"
+msgstr "Auringonpaiste (1 h)"
+
+msgid "System"
+msgstr "Järjestelmä"
+
+msgid "Temperature"
+msgstr "Lämpötila"
+
+msgid "Thu"
+msgstr "to"
+
+msgid "Thunderstorm"
+msgstr "Ukkonen"
+
+msgid "Today"
+msgstr "Tänään"
+
+msgid "Try again"
+msgstr "Yritä uudelleen"
+
+msgid "Tue"
+msgstr "ti"
+
+msgid "Units"
+msgstr "Yksiköt"
+
+msgid "Use the device location"
+msgstr "Käytä laitteen sijaintia"
+
+msgid "Use my location"
+msgstr "Käytä sijaintiani"
+
+msgid "Very poor"
+msgstr "Erittäin huono"
+
+msgid "Visibility"
+msgstr "Näkyvyys"
+
+msgid "W"
+msgstr "L"
+
+msgid "Waning crescent"
+msgstr "Vähenevä sirppikuu"
+
+msgid "Waning gibbous"
+msgstr "Vähenevä kupera kuu"
+
+msgid "Warnings"
+msgstr "Varoitukset"
+
+msgid "Waxing crescent"
+msgstr "Kasvava sirppikuu"
+
+msgid "Waxing gibbous"
+msgstr "Kasvava kupera kuu"
+
+msgid "Crescent"
+msgstr "Sirppikuu"
+
+msgid "Gibbous"
+msgstr "Kupera kuu"
+
+msgid "Quarter"
+msgstr "Puolikuu"
+
+msgid "Weather data"
+msgstr "Säätiedot"
+
+msgid "Wed"
+msgstr "ke"
+
+msgid "Weather forecast and rain radar for Germany, using DWD data via Bright Sky."
+msgstr "Sääennuste ja sadetutka Saksalle, DWD-tietoja Bright Sky -palvelun kautta."
+
+msgid "Wind"
+msgstr "Tuuli"
+
+msgid "from {time}"
+msgstr "alkaen {time}"
+
+msgid "now"
+msgstr "nyt"
+
+msgid "until {time}"
+msgstr "{time} asti"
+
+msgid "−{m} min"
+msgstr "−{m} min"
+
+msgid "Active"
+msgstr "Aktiivinen"
+
+msgid "Background checks"
+msgstr "Taustatarkistukset"
+
+msgid "Check for weather warnings and rain in the background"
+msgstr "Tarkista säävaroitukset ja sade taustalla"
+
+msgid "Enabling…"
+msgstr "Otetaan käyttöön…"
+
+msgid "Extreme"
+msgstr "Äärimmäinen"
+
+msgid "High"
+msgstr "Korkea"
+
+msgid "Low"
+msgstr "Matala"
+
+msgid "Notifications"
+msgstr "Ilmoitukset"
+
+msgid "Notify me about new weather warnings"
+msgstr "Ilmoita minulle uusista säävaroituuksista"
+
+msgid "Notify me when rain is expected within the next hour"
+msgstr "Ilmoita, kun sateen odotetaan alkavan seuraavan tunnin aikana"
+
+msgid "Off"
+msgstr "Pois päältä"
+
+msgid "Only while the app is open"
+msgstr "Vain sovelluksen ollessa auki"
+
+msgid "Quit Regenschirm"
+msgstr "Lopeta Regenschirm"
+
+msgid "Rain in about {minutes} minutes"
+msgstr "Sade alkaa noin {minutes} minuutin kuluttua"
+
+msgid "Rain in the next few minutes"
+msgstr "Sade alkaa muutaman minuutin kuluttua"
+
+msgid "Rain in the next hour"
+msgstr "Sade alkaa seuraavan tunnin aikana"
+
+msgid "Rain until about {time}"
+msgstr "Sataa noin {time} asti"
+
+msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings and radar cover Germany only."
+msgstr "Regenschirm tarkistaa 15 minuutin välein sovelluksen toimiessa taustalla. Varoitukset ja tutka kattavat vain Saksan."
+
+msgid "OpenStreetMap contributors"
+msgstr "OpenStreetMapin tekijät"
+
+msgid "UV index"
+msgstr "UV-indeksi"
+
+msgid "Very high"
+msgstr "Erittäin korkea"
+
+msgid "Weather warning"
+msgstr "Säävaroitus"
+
+msgid "Weather warnings"
+msgstr "Säävaroituukset"
+
+msgid "DWD via Bright Sky"
+msgstr "DWD Bright Sky -palvelun kautta"
+
+msgid "Sources: {links}"
+msgstr "Lähteet: {links}"
+
+msgid "Show details"
+msgstr "Näytä tiedot"
+
+msgid "Current value"
+msgstr "Nykyinen arvo"
+
+msgid "What does it mean?"
+msgstr "Mitä tämä tarkoittaa?"
+
+msgid "Colors and limits"
+msgstr "Värit ja rajat"
+
+msgid "Good to know"
+msgstr "Hyvä tietää"
+
+msgid "Data source"
+msgstr "Datalähde"
+
+msgid "{hours} h {minutes} min"
+msgstr "{hours} h {minutes} min"
+
+msgid "Wind is the average movement of air near the ground over the past ten minutes. The direction names where the wind comes from: a westerly wind blows from west to east."
+msgstr "Tuuli on ilman keskimääräinen liike lähellä maanpintaa viimeisten kymmenen minuutin aikana. Suunta kertoo, mistä tuuli puhaltaa: länsituuli puhaltaa lännestä itään."
+
+msgid "Gusts are short-lived peaks in wind speed that can be much stronger than the average wind. The value is the strongest gust of the past ten minutes."
+msgstr "Puuskat ovat lyhytaikaisia tuulennopeuden huippuja, jotka voivat olla huomattavasti keskituulta voimakkaampia. Arvo on voimakkain puuska viimeisten kymmenen minuutin ajalta."
+
+msgid "Air pressure is the weight of the atmosphere at sea level. High and low describe relative pressure distributions, not two fixed values. The trend over about three hours shows whether pressure is rising, falling or almost steady."
+msgstr "Ilmanpaine on ilmakehän paino merenpinnan tasolla. Korkea- ja matalapaine kuvaavat suhteellisia painejakaumia, eivät kahta kiinteää arvoa. Noin kolmen tunnin kehitys kertoo, onko paine nousemassa, laskemassa vai lähes ennallaan."
+
+msgid "Visibility is the distance at which distant objects can still be clearly recognised. Fog, rain, snow and dust can reduce it."
+msgstr "Näkyvyys on etäisyys, jolta kaukaiset kohteet voidaan vielä tunnistaa selvästi. Sumu, sade, lumi ja pöly voivat heikentää sitä."
+
+msgid "Relative humidity says how much water vapour the air holds compared with the maximum possible at its current temperature. Warm air can hold much more moisture than cold air."
+msgstr "Suhteellinen kosteus kertoo, kuinka paljon vesihöyryä ilma sisältää verrattuna nykyisessä lämpötilassaan mahdolliseen enimmäismäärään. Lämmin ilma voi sisältää kosteutta huomattavasti enemmän kuin kylmä ilma."
+
+msgid "The dew point is the temperature to which air must cool for its water vapour to condense. Unlike relative humidity, it directly reflects the absolute amount of moisture in the air."
+msgstr "Kastepiste on lämpötila, johon ilman on jäähdyttävä, jotta sen vesihöyry tiivistyy. Toisin kuin suhteellinen kosteus, se kuvaa suoraan ilman absoluuttista kosteuden määrää."
+
+msgid "Cloud cover is the proportion of the sky covered by clouds. It does not by itself say whether rain will fall."
+msgstr "Pilvisyys on taivaan pilvien peittämä osuus. Se ei yksinään kerro, sataako."
+
+msgid "Precipitation is the amount measured during the past 60 minutes, not a forecast for the next hour."
+msgstr "Sademäärä on viimeisten 60 minuutin aikana mitattu määrä, ei ennuste seuraavalle tunnille."
+
+msgid "Sunshine is the number of minutes with direct sunlight during the past hour. Day length and UV intensity are separate values."
+msgstr "Auringonpaiste tarkoittaa minuutteja, jolloin aurinko paistoi suoraan viimeisen tunnin aikana. Päivän pituus ja UV-indeksi ovat erillisiä arvoja."
+
+msgid "Sunrise is the local time at which the upper edge of the sun appears on the horizon. Times are calculated for the selected location."
+msgstr "Auringonnousu on paikallinen aika, jolloin auringon yläreuna näkyy horisontissa. Ajat lasketaan valitulle sijainnille."
+
+msgid "Sunset is the local time at which the upper edge of the sun disappears below the horizon. Times are calculated for the selected location."
+msgstr "Auringonlasku on paikallinen aika, jolloin auringon yläreuna katoaa horisontin alle. Ajat lasketaan valitulle sijainnille."
+
+msgid "Day length is the time between sunrise and sunset. It changes with the season and depends on latitude; the gold intensity merely visualises this variation."
+msgstr "Päivän pituus on auringonnousun ja -laskun välinen aika. Se muuttuu vuodenajan mukaan ja riippuu leveysasteesta; kultainen voimakkuus vain havainnollistaa tätä vaihtelua."
+
+msgid "The European Air Quality Index summarises several pollutants into one value. Higher values mean worse air quality."
+msgstr "Euroopan ilmanlaatuindeksi yhdistää useita saasteita yhdeksi arvoksi. Korkeammat arvot merkitsevät huonompaa ilmanlaatua."
+
+msgid "The UV index measures the strength of sunburn-effective ultraviolet radiation. Higher values require more protection; it is not the same as temperature or sunshine duration."
+msgstr "UV-indeksi mittaa auringonpolttamalta vaikuttavan ultraviolettisäteilyn voimakkuutta. Suuremmat arvot vaativat enemmän suojaa; se ei ole sama asia kuin lämpötila tai auringonpaisteen kesto."
+
+msgid "PM2.5 denotes fine particles with an aerodynamic diameter of up to 2.5 micrometres. They can penetrate deep into the respiratory tract; higher concentrations are less favourable."
+msgstr "PM2.5 tarkoittaa hienojakoisia hiukkasia, joiden aerodynaaminen halkaisija on enintään 2,5 mikrometriä. Ne voivat tunkeutua syvälle hengitysteihin; suuremmat pitoisuudet ovat epäedullisempia."
+
+msgid "PM10 denotes particles with an aerodynamic diameter of up to 10 micrometres, including dust and pollen-sized particles."
+msgstr "PM10 tarkoittaa hiukkasia, joiden aerodynaaminen halkaisija on enintään 10 mikrometriä, mukaan lukien pöly- ja siitepölyn kokoiset hiukkaset."
+
+msgid "Ground-level ozone is an air pollutant and should not be confused with the stratospheric ozone layer that protects us from UV radiation."
+msgstr "Maanpinnan läheinen otsoni on ilmansaaste, eikä sitä pidä sekoittaa stratosfäärin otsonikerrokseen, joka suojaa meitä UV-säteilyltä."
+
+msgid "Nitrogen dioxide mainly forms during combustion, especially in road traffic. Higher concentrations indicate more polluted air."
+msgstr "Typpidioksidia syntyy pääasiassa palamisessa, erityisesti tieliikenteessä. Suuremmat pitoisuudet viittaavat saastuneempaan ilmaan."
+
+msgid "The moon phase describes the shape of the illuminated part as seen from Earth. Its illumination is independent of cloud cover and therefore not the same as visibility."
+msgstr "Kuun vaihe kuvaa Maan pinnalta nähtävän valaistun osan muotoa. Sen valaistus ei riipu pilvisyydestä, joten se ei ole sama asia kuin näkyvyys."
+
+msgid "The colour scale is a rough orientation for everyday wind speeds, not an official warning level."
+msgstr "Väriasteikko on karkea suuntaa-antava arvio jokapäiväisille tuulennopeuksille, ei virallinen varoitustaso."
+
+msgid "A high average wind speed is not required for strong gusts; short peaks can occur even in a moderate breeze."
+msgstr "Voimakkaisiin puuskiin ei tarvita suurta keskituulennopeutta; lyhyitä huippuja voi esiintyä myös kohtalaisessa tuulessa."
+
+msgid "The regional classification is model-based and deliberately leaves uncertain transition situations uncoloured."
+msgstr "Alueellinen luokittelu perustuu malliin ja jättää epävarmat siirtymätilanteet tietoisesti värittämättä."
+
+msgid "A high value is generally favourable; the cause of poor visibility can vary greatly."
+msgstr "Korkea arvo on yleensä suotuisa; huonon näkyvyyden syy voi vaihdella suuresti."
+
+msgid "The colour scale is a rough outdoor-comfort orientation. Indoor or health assessments need more context."
+msgstr "Väriasteikko on karkea arvio ulkona olon mukavuudesta. Sisätilojen tai terveyden arviointiin tarvitaan enemmän tietoa."
+
+msgid "A high dew point can make heat feel more oppressive because sweat evaporates more slowly."
+msgstr "Korkea kastepiste voi saada lämmön tuntumaan painostavammalta, koska hiki haihtuu hitaammin."
+
+msgid "A completely overcast sky can be dry, while rain can also occur where there are gaps in the clouds."
+msgstr "Täysin pilvinen taivas voi olla kuiva, kun taas sadetta voi esiintyä myös pilvien väleistä."
+
+msgid "A short heavy shower can produce more water in one hour than steady light rain over a whole day."
+msgstr "Lyhyt rankka sadekuuro voi tuoda tunnissa enemmän vettä kuin tasainen kevyt sade koko päivän aikana."
+
+msgid "Even without sunshine, UV radiation can be strong enough to require protection."
+msgstr "UV-säteily voi olla riittävän voimakasta suojaa vaatiakseen myös ilman auringonpaistetta."
+
+msgid "Atmospheric refraction and the local horizon can shift the visible time slightly."
+msgstr "Ilmakehän taittuminen ja paikallinen horisontti voivat siirtää näkyvää aikaa hieman."
+
+msgid "Short and long days are a natural seasonal effect, not a quality rating."
+msgstr "Lyhyet ja pitkät päivät ovat luonnollinen vuodenaikojen vaikutus, eivät laadun arvio."
+
+msgid "Individual pollutants can differ from the overall index; the separate pollutant tiles show more detail."
+msgstr "Yksittäiset saasteet voivat poiketa kokonaisindeksistä; erillisillä saasteruuduilla näytetään tarkempia tietoja."
+
+msgid "UV can be high even when it is cool or partly cloudy. Shade does not replace sun protection."
+msgstr "UV-säteily voi olla voimakasta myös viileällä tai osittain pilvisellä säällä. Varjo ei korvaa aurinkosuojaa."
+
+msgid "The colour bands are a simplified app scale, not a complete official EEA pollutant table."
+msgstr "Värikaistat ovat yksinkertaistettu sovelluksen asteikko, eivät täydellinen virallinen EEA-saastetaulukko."
+
+msgid "Ozone levels often peak on sunny afternoons because sunlight drives their formation."
+msgstr "Otsonitasot ovat usein korkeimmillaan aurinkoisina iltapäivinä, koska auringonvalo edistää niiden muodostumista."
+
+msgid "Concentrations are usually higher near busy roads than in open countryside."
+msgstr "Pitoisuudet ovat yleensä suurempia ruuhkaisten teiden lähellä kuin avoimella maaseudulla."
+
+msgid "A full moon can be hidden by clouds, while a thin crescent is easy to see in a clear sky."
+msgstr "Täysikuu voi peittyä pilvien taakse, kun taas ohut sirppikuu näkyy helposti kirkkaalla taivaalla."
+
+msgid "DWD via Bright Sky; regional analysis: DWD ICON via Open-Meteo"
+msgstr "DWD Bright Sky -palvelun kautta; alueanalyysi: DWD ICON Open-Meteo-palvelun kautta"
+
+msgid "Open-Meteo; regional analysis: Open-Meteo"
+msgstr "Open-Meteo; alueanalyysi: Open-Meteo"
+
+msgid "{provider}; regional analysis: Open-Meteo"
+msgstr "{provider}; alueanalyysi: Open-Meteo"
+
+msgid "{provider}; hourly curve: Open-Meteo (CAMS)"
+msgstr "{provider}; tuntikäyrä: Open-Meteo (CAMS)"
+
+msgid "Weather forecast and rain radar, using national weather services and Open-Meteo."
+msgstr "Sääennuste ja sadetutka kansallisten sääpalvelujen ja Open-Meteo-palvelun avulla."
+
+msgid "The illuminated fraction describes the phase, but not whether the moon is visible through clouds."
+msgstr "Valaistu osuus kuvaa vaihetta, mutta ei sitä, näkyykö kuu pilvien läpi."
+
+msgid "The calculated time is {value}."
+msgstr "Laskettu aika on {value}."
+
+msgid "The current value is {value}."
+msgstr "Nykyinen arvo on {value}."
+
+msgid "The current value falls in the range {range}: {meaning}."
+msgstr "Nykyinen arvo on välillä {range}: {meaning}."
+
+msgid "No regional pressure analysis is available right now. The value above is the current measured pressure."
+msgstr "Alueellista paineanalyysiä ei ole juuri nyt saatavilla. Yllä oleva arvo on nykyinen mitattu paine."
+
+msgid "High-pressure influence."
+msgstr "Korkeapaineen vaikutus."
+
+msgid "Low-pressure influence."
+msgstr "Matalapaineen vaikutus."
+
+msgid "The regional pressure field is not clearly assignable to a high or a low."
+msgstr "Alueellista painokenttää ei voida selkeästi liittää korkea- tai matalapaineeseen."
+
+msgid "The location is {delta} below the regional median."
+msgstr "Sijainti on {delta} alueellista mediaania alempana"
+
+msgid "The location is {delta} above the regional median."
+msgstr "Sijainti on {delta} alueellista mediaania korkeampana"
+
+msgid "The pressure has risen by {delta} over about three hours."
+msgstr "Paine on noussut {delta} noin kolmessa tunnissa"
+
+msgid "The pressure has fallen by {delta} over about three hours."
+msgstr "Paine on laskenut {delta} noin kolmessa tunnissa"
+
+msgid "The pressure has changed very little over about three hours."
+msgstr "Paine on muuttunut hyvin vähän noin kolmen tunnin aikana"
+
+msgid "The pressure trend is currently unavailable."
+msgstr "Paineen kehitys ei ole tällä hetkellä saatavilla"
+
+msgid "Blue"
+msgstr "Sininen"
+
+msgid "Red"
+msgstr "Punainen"
+
+msgid "No tint"
+msgstr "Ei sävytystä"
+
+msgid "High-pressure influence"
+msgstr "Korkeapaineen vaikutus"
+
+msgid "Low-pressure influence"
+msgstr "Matalapaineen vaikutus"
+
+msgid "Transitional or uncertain pressure situation"
+msgstr "Siirtymä- tai epävarma painetilanne"
+
+msgid "little wind"
+msgstr "vähän tuulta"
+
+msgid "fresh wind"
+msgstr "navakka tuuli"
+
+msgid "strong wind"
+msgstr "voimakas tuuli"
+
+msgid "very strong wind"
+msgstr "erittäin voimakas tuuli"
+
+msgid "little gusts"
+msgstr "heikkoja puuskia"
+
+msgid "fresh gusts"
+msgstr "navakoita puuskia"
+
+msgid "strong gusts"
+msgstr "voimakkaita puuskia"
+
+msgid "very strong gusts"
+msgstr "erittäin voimakkaita puuskia"
+
+msgid "excellent visibility"
+msgstr "erinomainen näkyvyys"
+
+msgid "good visibility"
+msgstr "hyvä näkyvyys"
+
+msgid "limited visibility"
+msgstr "rajoittunut näkyvyys"
+
+msgid "poor visibility"
+msgstr "huono näkyvyys"
+
+msgid "very dry"
+msgstr "erittäin kuiva"
+
+msgid "rather dry"
+msgstr "melko kuiva"
+
+msgid "usually comfortable"
+msgstr "yleensä mukava"
+
+msgid "rather humid"
+msgstr "melko kostea"
+
+msgid "very humid"
+msgstr "erittäin kostea"
+
+msgid "increasingly humid"
+msgstr "kosteus lisääntyy"
+
+msgid "often muggy"
+msgstr "usein painostava"
+
+msgid "very muggy"
+msgstr "erittäin painostava"
+
+msgid "cloudless light grey to overcast dark grey, with a continuous transition"
+msgstr "pilvettömästä vaaleanharmaasta täysin pilviseen tummanharmaaseen tasaisella siirtymällä"
+
+msgid "almost cloudless"
+msgstr "lähes pilvetön"
+
+msgid "mostly clear"
+msgstr "enimmäkseen selkeä"
+
+msgid "partly cloudy"
+msgstr "osittain pilvinen"
+
+msgid "mostly cloudy"
+msgstr "enimmäkseen pilvinen"
+
+msgid "completely overcast"
+msgstr "täysin pilvinen"
+
+msgid "The sky is {meaning} with {value} cloud cover."
+msgstr "Taivas on {meaning} ja pilvisyys on {value}."
+
+msgid "dry"
+msgstr "kuiva"
+
+msgid "light precipitation"
+msgstr "kevyt sade"
+
+msgid "moderate precipitation"
+msgstr "kohtalainen sademäärä"
+
+msgid "heavy precipitation"
+msgstr "runsas sademäärä"
+
+msgid "no sunshine"
+msgstr "ei auringonpaistetta"
+
+msgid "little sunshine"
+msgstr "vähän auringonpaistetta"
+
+msgid "some sunshine"
+msgstr "jonkin verran auringonpaistetta"
+
+msgid "much sunshine"
+msgstr "paljon auringonpaistetta"
+
+msgid "short day"
+msgstr "lyhyt päivä"
+
+msgid "medium-length day"
+msgstr "keskipitkä päivä"
+
+msgid "long day"
+msgstr "pitkä päivä"
+
+msgid "low pollution"
+msgstr "vähäinen saastuminen"
+
+msgid "moderate pollution"
+msgstr "kohtalainen saastuminen"
+
+msgid "high pollution"
+msgstr "voimakas saastuminen"
+
+msgid "very high pollution"
+msgstr "erittäin voimakas saastuminen"
+
+msgid "extremely high pollution"
+msgstr "äärimmäisen voimakas saastuminen"
+
+msgid "< {hours} h"
+msgstr "< {hours} h"
+
+msgid "{from} – < {to} h"
+msgstr "{from} – < {to} h"
+
+msgid "≥ {hours} h"
+msgstr "≥ {hours} h"
+
+msgid "Thunderstorm cell"
+msgstr "Ukkossolu"
+
+msgid "Lightning area"
+msgstr "Salamointialue"
+
+msgid "GNOME Notification Center"
+msgstr "GNOME-ilmoituskeskus"
+
+msgid "Replaces the built-in GNOME Weather widget with weather forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed."
+msgstr "Korvaa sisäänrakennetun GNOME Weather -widgetin sääennusteilla, sadetutkan lähiennusteella ja varoituksilla. Toimii myös, kun Regenschirm on suljettu."
+
+msgid "Replace GNOME Weather widget"
+msgstr "Korvaa GNOME Weather -widget"
+
+msgid "Show Regenschirm in the GNOME notification center"
+msgstr "Näytä Regenschirm GNOME-ilmoituskeskuksessa"
+
+msgid "Status"
+msgstr "Tila"
+
+msgid "Log out and back in to activate"
+msgstr "Kirjaudu ulos ja sisään uudelleen aktivoimiseksi"
+
+msgid "GNOME extensions are disabled"
+msgstr "GNOME-laajennukset ovat poissa käytöstä"
+
+msgid "Disabled in GNOME Extensions"
+msgstr "Pois käytöstä GNOME-laajennuksissa"
+
+msgid "Only available on GNOME Shell"
+msgstr "Saatavilla vain GNOME Shellissä"
+
+msgid "Extension error"
+msgstr "Laajennusvirhe"
+
+msgid "Could not install extension"
+msgstr "Laajennusta ei voitu asentaa"
+
+msgid "Raining · until about {time}"
+msgstr "Sataa · noin {time} asti"
+
+msgid "Currently raining"
+msgstr "Sataa parhaillaan"
+
+msgid "until about {time}"
+msgstr "noin {time} asti"
+
+msgid "Show the rain radar"
+msgstr "Näytä sadetutka"
+
+msgid "Feels like {temp}"
+msgstr "Tuntuu kuin {temp}"
+
+msgid "Offline — showing the last data"
+msgstr "Ei yhteyttä — näytetään viimeisimmät tiedot"
+
+msgid "Saved places"
+msgstr "Tallennetut paikat"
+
+msgid "Remove"
+msgstr "Poista"
+
+msgid "Morning"
+msgstr "Aamulla"
+
+msgid "Afternoon"
+msgstr "Iltapäivällä"
+
+msgid "Evening"
+msgstr "Illalla"
+
+msgid "Wind up to {wind}"
+msgstr "Tuuli jopa {wind}"
+
+msgid "Gusts up to {gusts}"
+msgstr "Puuskat jopa {gusts}"
+
+msgid "feels like {temp}"
+msgstr "tuntuu kuin {temp}"
+
+msgid "None"
+msgstr "Ei mitään"
+
+msgid "None to low"
+msgstr "Ei mitään – vähäinen"
+
+msgid "Low to moderate"
+msgstr "Vähäinen – kohtalainen"
+
+msgid "Moderate to high"
+msgstr "Kohtalainen – korkea"
+
+msgid "Hazel"
+msgstr "Pähkinäpensas"
+
+msgid "Alder"
+msgstr "Leppä"
+
+msgid "Ash"
+msgstr "Saarni"
+
+msgid "Birch"
+msgstr "Koivu"
+
+msgid "Grasses"
+msgstr "Heinät"
+
+msgid "Rye"
+msgstr "Ruis"
+
+msgid "Mugwort"
+msgstr "Pujo"
+
+msgid "Ragweed"
+msgstr "Tuoksukki"
+
+msgid "Pollen"
+msgstr "Siitepöly"
+
+msgid "No load"
+msgstr "Ei kuormitusta"
+
+msgid "No data"
+msgstr "Ei tietoja"
+
+msgid "Pollen forecast"
+msgstr "Siitepölyennuste"
+
+msgid "Updated {time}"
+msgstr "Päivitetty {time}"
+
+msgid "Today {today} · tomorrow {tomorrow} · day after {dayafter}"
+msgstr "Tänään {today} · huomenna {tomorrow} · ylihuomenna {dayafter}"
+
+msgid "Deutscher Wetterdienst (DWD)"
+msgstr "Deutscher Wetterdienst (DWD)"
+
+msgid "The DWD pollen hazard index combines the expected load for eight pollen types into seven levels, from no load to high load. It is an orientation, not a medical diagnosis."
+msgstr "DWD:n siitepölyvaaraindeksi yhdistää odotettavan kuormituksen kahdeksalle siitepölytyypille seitsemään tasoon, ei kuormituksesta korkeaan kuormitukseen. Se on suuntaa-antava, ei lääketieteellinen diagnoosi."
+
+msgid "Allergies vary by person and by pollen type; a low overall load can still matter for a specific allergy."
+msgstr "Allergiat vaihtelevat henkilön ja siitepölytyypin mukaan; yleisesti vähäinen kuormitus voi silti olla merkittävä tietyn allergian kannalta."
+
+msgid "Dry for the next 2 hours"
+msgstr "Kuivaa seuraavat 2 tuntia"
+
+msgid "4-day text forecast"
+msgstr "4 päivän tekstiennuste"
+
+msgid "5-day forecast"
+msgstr "5 päivän ennuste"
+
+msgid "All (Minor and above)"
+msgstr "Kaikki (vähäiset ja sitä vakavammat)"
+
+msgid "Asthma"
+msgstr "Astma"
+
+msgid "Bioweather"
+msgstr "Biosää"
+
+msgid "Check your allergies to filter the dashboard tile, widget and notifications (leave unchecked for all types)."
+msgstr "Valitse allergiasi suodattaaksesi kojelaudan ruudun, widgetin ja ilmoitukset (jätä valitsematta näyttääksesi kaikki tyypit)."
+
+msgid "Circulation"
+msgstr "Verenkierto"
+
+msgid "Circulation (high BP)"
+msgstr "Verenkierto (korkea verenpaine)"
+
+msgid "Circulation (low BP)"
+msgstr "Verenkierto (matala verenpaine)"
+
+msgid "DWD UV forecast"
+msgstr "DWD:n UV-ennuste"
+
+msgid "Day after tomorrow"
+msgstr "Ylihuomenna"
+
+msgid "Day after tomorrow afternoon"
+msgstr "Ylihuomenna iltapäivällä"
+
+msgid "Day after tomorrow morning"
+msgstr "Ylihuomenna aamulla"
+
+msgid "Deutscher Wetterdienst (DWD); hourly curve: Open-Meteo (CAMS)"
+msgstr "Deutscher Wetterdienst (DWD); tuntikäyrä: Open-Meteo (CAMS)"
+
+msgid "Expected load today: {level}"
+msgstr "Odotettu kuormitus tänään: {level}"
+
+msgid "Extreme only"
+msgstr "Vain äärimmäiset"
+
+msgid "Filter for this pollen type"
+msgstr "Suodata tämän siitepölytyypin mukaan"
+
+msgid "Fire danger"
+msgstr "Palovaara"
+
+msgid "Forest fire danger"
+msgstr "Metsäpalovaara"
+
+msgid "General well-being"
+msgstr "Yleinen hyvinvointi"
+
+msgid "German only"
+msgstr "Vain saksaksi"
+
+msgid "Health & environment"
+msgstr "Terveys ja ympäristö"
+
+msgid "High pollen load"
+msgstr "Suuri siitepölykuormitus"
+
+msgid "High risk"
+msgstr "Suuri riski"
+
+msgid "Local forestry authorities issue official bans and warnings; always follow local signs and rules in forests."
+msgstr "Paikalliset metsäviranomaiset antavat virallisia kieltoja ja varoituksia; noudata aina paikallisia opasteita ja sääntöjä metsissä."
+
+msgid "Low risk"
+msgstr "Pieni riski"
+
+msgid "Max"
+msgstr "Maks."
+
+msgid "Mean global solar irradiance (1 h)"
+msgstr "Keskimääräinen globaali auringon säteilyvoimakkuus (1 h)"
+
+msgid "Minimum warning level"
+msgstr "Vähimmäisvaroitustaso"
+
+msgid "Moderate and above"
+msgstr "Kohtalaiset ja vakavammat"
+
+msgid "No influence"
+msgstr "Ei vaikutusta"
+
+msgid "No significant hazards"
+msgstr "Ei merkittäviä vaaroja"
+
+msgid "Notify me in the morning when pollen load is high"
+msgstr "Ilmoita aamulla, kun siitepölykuormitus on suuri"
+
+msgid "Notify me when a thunderstorm is active or approaching within an hour"
+msgstr "Ilmoita, kun ukkonen on aktiivinen tai lähestyy tunnin sisällä"
+
+msgid "Outlook"
+msgstr "Näkymät"
+
+msgid "Pollen alert: {kind}"
+msgstr "Siitepölyvaroitus: {kind}"
+
+msgid "Positive influence"
+msgstr "Myönteinen vaikutus"
+
+msgid "Recommendations"
+msgstr "Suositukset"
+
+msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms and pollen depend on the national service covering your location."
+msgstr "Regenschirm tarkistaa 15 minuutin välein sovelluksen toimiessa taustalla. Varoitukset, tutka, ukkoset ja siitepöly riippuvat sijaintisi kattavasta kansallisesta palvelusta."
+
+msgid "Rheumatism"
+msgstr "Reuma"
+
+msgid "Rheumatism (degen.)"
+msgstr "Reuma (rappeuttava)"
+
+msgid "Rheumatism (inflamm.)"
+msgstr "Reuma (tulehduksellinen)"
+
+msgid "Severe and above"
+msgstr "Vakavat ja sitä vakavammat"
+
+msgid "Station {name}"
+msgstr "Asema {name}"
+
+msgid "Station {station}"
+msgstr "Asema {station}"
+
+msgid "Station {station} ({dist} km) · {date}"
+msgstr "Asema {station} ({dist} km) · {date}"
+
+msgid "Station {station} · Forecast {day}"
+msgstr "Asema {station} · Ennuste {day}"
+
+msgid "Synoptic situation"
+msgstr "Synoptinen tilanne"
+
+msgid "The DWD Forest Fire Danger Index (WBI) estimates the meteorological fire risk in forests on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "DWD:n metsäpalovaaraindeksi (WBI) arvioi metsäpaloriskin meteorologisesti viisiportaisella asteikolla 1 (erittäin pieni) – 5 (erittäin suuri)."
+
+msgid "The DWD bioweather forecast assesses how current weather changes may affect circulation, migraine, rheumatism and respiratory conditions."
+msgstr "DWD:n biosääennuste arvioi, kuinka nykyiset säämuutokset voivat vaikuttaa verenkiertoon, migreeniin, reumaan ja hengitysteihin."
+
+msgid "Thermal"
+msgstr "Lämpö/kylmyys"
+
+msgid "Thermal stress"
+msgstr "Lämpökuormitus"
+
+msgid "Thunderstorm in about {minutes} minutes"
+msgstr "Ukkonen noin {minutes} minuutin kuluttua"
+
+msgid "Thunderstorm in the next few minutes"
+msgstr "Ukkonen muutaman minuutin kuluttua"
+
+msgid "Thunderstorm in your area"
+msgstr "Ukkonen alueellasi"
+
+msgid "Thunderstorm nearby"
+msgstr "Ukkonen lähellä"
+
+msgid "Thunderstorm nearby · until about {time}"
+msgstr "Ukkonen lähellä · noin {time} asti"
+
+msgid "Thunderstorms"
+msgstr "Ukkoset"
+
+msgid "Today (peak around {time})"
+msgstr "Tänään (huippu noin {time})"
+
+msgid "Today morning"
+msgstr "Tänä aamuna"
+
+msgid "Today's effects"
+msgstr "Tämän päivän vaikutukset"
+
+msgid "Tomorrow"
+msgstr "Huomenna"
+
+msgid "Tomorrow afternoon"
+msgstr "Huomenna iltapäivällä"
+
+msgid "Tomorrow morning"
+msgstr "Huomenna aamulla"
+
+msgid "Until about {time}"
+msgstr "Noin {time} asti"
+
+msgid "Very low"
+msgstr "Erittäin pieni"
+
+msgid "Warning area (tap for details)"
+msgstr "Varoitusalue (napauta lisätietoja varten)"
+
+msgid "Warning outlook"
+msgstr "Varoitusten näkymät"
+
+msgid "Warning outlook (48 h)"
+msgstr "Varoitusten näkymät (48 h)"
+
+msgid "Weather report"
+msgstr "Sääraportti"
+
+msgid "Weather report · {area}"
+msgstr "Sääraportti · {area}"
+
+msgid "Weather sensitivity varies from person to person; the forecast is a general medical-meteorological orientation rather than medical advice."
+msgstr "Sääherkkyys vaihtelee henkilöstä toiseen; ennuste on yleinen lääketieteellis-säätieteellinen suuntaa-antava arvio, ei lääketieteellinen neuvo."
+
+msgid "Weather situation (DWD)"
+msgstr "Säätilanne (DWD)"
+
+msgid "Well-being"
+msgstr "Hyvinvointi"
+
+msgid "Customize"
+msgstr "Mukauta"
+
+msgid "Details"
+msgstr "Tiedot"
+
+msgid "Measurements"
+msgstr "Mittaukset"
+
+msgid "General"
+msgstr "Yleiset"
+
+msgid "Health and hazards"
+msgstr "Terveys ja vaarat"
+
+msgid "High {high} · Low {low}"
+msgstr "Korkea {high} · Matala {low}"
+
+msgid "Only appears at danger level 3 and above."
+msgstr "Näkyy vain vaaratasolla 3 ja sitä korkeammalla."
+
+msgid "Only appears when a hazard is forecast."
+msgstr "Näkyy vain, kun vaara on ennustettu."
+
+msgid "Pin to the top"
+msgstr "Kiinnitä yläosaan"
+
+msgid "Pinned favourites appear at the top of the current weather card. Up to four fit; a fifth replaces the oldest."
+msgstr "Kiinnitetyt suosikit näkyvät nykyisen sään kortin yläosassa. Niitä mahtuu enintään neljä; viides korvaa vanhimman."
+
+msgid "Reset to defaults"
+msgstr "Palauta oletukset"
+
+msgid "Show on the dashboard"
+msgstr "Näytä kojelaudalla"
+
+msgid "Tiles"
+msgstr "Ruudut"
+
+msgid "Uses your personal pollen filter."
+msgstr "Käyttää henkilökohtaista siitepölysuodatintasi."
+
+msgid "Weather"
+msgstr "Sää"
+
+msgid "Radar intensity"
+msgstr "Tutkan voimakkuus"
+
+msgid "High pressure"
+msgstr "Korkeapaine"
+
+msgid "Individual pollutants can differ from the overall index; the pollutant list above shows the main components."
+msgstr "Yksittäiset saasteet voivat poiketa kokonaisindeksistä; yllä oleva saasteluettelo näyttää tärkeimmät aineosat."
+
+msgid "Low pressure"
+msgstr "Matalapaine"
+
+msgid "Pollutants"
+msgstr "Saasteet"
+
+msgid "Sun times"
+msgstr "Auringon ajat"
+
+msgid "Sunrise and sunset mark the local times at which the upper edge of the sun crosses the horizon. Day length is the span between them."
+msgstr "Auringonnousu ja -lasku merkitsevät paikallisia aikoja, jolloin auringon yläreuna ylittää horisontin. Päivän pituus on niiden välinen aika."
+
+msgid "Tint the window to match the current weather"
+msgstr "Sävytä ikkuna nykyiseen säähän sopivaksi"
+
+msgid "Weather background"
+msgstr "Säätausta"
+
+msgid "Past weather"
+msgstr "Mennyt sää"
+
+msgid "Date"
+msgstr "Päivämäärä"
+
+msgid "Day"
+msgstr "Päivä"
+
+msgid "Month"
+msgstr "Kuukausi"
+
+msgid "Period"
+msgstr "Ajanjakso"
+
+msgid "Last 5 years"
+msgstr "Viimeiset 5 vuotta"
+
+msgid "January"
+msgstr "Tammikuu"
+
+msgid "February"
+msgstr "Helmikuu"
+
+msgid "March"
+msgstr "Maaliskuu"
+
+msgid "April"
+msgstr "Huhtikuu"
+
+msgid "May"
+msgstr "Toukokuu"
+
+msgid "June"
+msgstr "Kesäkuu"
+
+msgid "July"
+msgstr "Heinäkuu"
+
+msgid "August"
+msgstr "Elokuu"
+
+msgid "September"
+msgstr "Syyskuu"
+
+msgid "October"
+msgstr "Lokakuu"
+
+msgid "November"
+msgstr "Marraskuu"
+
+msgid "December"
+msgstr "Joulukuu"
+
+msgid "Sunshine"
+msgstr "Auringonpaiste"
+
+msgid "Sunshine · {hours} h"
+msgstr "Auringonpaiste · {hours} h"
+
+msgid "Temperature · Range {min} – {max}"
+msgstr "Lämpötila · Väli {min} – {max}"
+
+msgid "{rainy} of {total} years with rain"
+msgstr "{total} vuodesta {rainy} oli sateisia"
+
+msgid "Precipitation · Average {avg}"
+msgstr "Sademäärä · Keskiarvo {avg}"
+
+msgid "Sunshine · Range {min} h – {max} h"
+msgstr "Auringonpaiste · Väli {min} h – {max} h"
+
+msgid "This date is not in the past yet"
+msgstr "Tämä päivämäärä ei ole vielä menneisyydessä"
+
+msgid "Could not load historical weather"
+msgstr "Historiallista säätä ei voitu ladata"
+
+msgid "No historical data available for this location"
+msgstr "Tälle sijainnille ei ole historiallisia tietoja saatavilla"
+
+msgid "Radar coverage"
+msgstr "Tutka-alue"
+
+msgid "Small (100 km)"
+msgstr "Pieni (100 km)"
+
+msgid "Medium (150 km)"
+msgstr "Keskikokoinen (150 km)"
+
+msgid "Large (200 km)"
+msgstr "Suuri (200 km)"
+
+msgid "Maximum (500 km)"
+msgstr "Suurin mahdollinen (500 km)"
+
+msgid "Larger area = slower download. Small is fastest and kindest to the providers."
+msgstr "Suurempi alue = hitaampi lataus. Pieni on nopein ja ystävällisin palveluntarjoajille."
+
+msgid "Radar coverage depends on the national weather service"
+msgstr "Tutkan kattavuus riippuu kansallisesta sääpalvelusta"
+
+msgid "Reset north"
+msgstr "Palauta pohjoinen"
+
+msgid "Center on location"
+msgstr "Keskitä sijaintiin"
+
+msgid "About"
+msgstr "Tietoja"
+
+msgid "Free and open-source weather app (GPL-3.0-or-later)."
+msgstr "Ilmainen ja avoimen lähdekoodin sääsovellus (GPL-3.0-or-later)."
+
+msgid "Built with Rust, Jetpack Compose and MapLibre."
+msgstr "Tehty Rustilla, Jetpack Composella ja MapLibrella."
+
+msgid "min"
+msgstr "min"
+
+msgid "Regenschirm"
+msgstr "Regenschirm"
+
+msgid "Deutscher Wetterdienst (DWD) via Bright Sky"
+msgstr "Deutscher Wetterdienst (DWD) Bright Sky -palvelun kautta"
+
+msgid "Open-Meteo (CAMS)"
+msgstr "Open-Meteo (CAMS)"
+
+msgid "sunrise-sunset.org"
+msgstr "sunrise-sunset.org"
+
+msgid "English"
+msgstr "Englanti"
+
+msgid "Deutsch"
+msgstr "Saksa"
+
+msgid "Back"
+msgstr "Takaisin"
+
+msgid "Back to start"
+msgstr "Takaisin alkuun"
+
+msgid "Close"
+msgstr "Sulje"
+
+msgid "Average"
+msgstr "Keskiarvo"
+
+msgid "Search"
+msgstr "Hae"
+
+msgid "Notify me about high pollen loads"
+msgstr "Ilmoita minulle suuresta siitepölykuormituksesta"
+
+msgid "Leave all unchecked to show every pollen type."
+msgstr "Jätä kaikki valitsematta näyttääksesi kaikki siitepölytyypit."
+
+msgid "Your pollen types"
+msgstr "Siitepölytyyppisi"
+
+msgid "Peak today"
+msgstr "Huippu tänään"
+
+msgid "Trend"
+msgstr "Kehitys"
+
+msgid "Change"
+msgstr "Muutos"
+
+msgid "Rainy days"
+msgstr "Sateisia päiviä"
+
+msgid "Single year"
+msgstr "Yksittäinen vuosi"
+
+msgid "Search results"
+msgstr "Hakutulokset"
+
+msgid "Search city (voice)"
+msgstr "Hae kaupunkia (ääni)"
+
+msgid "Hourly"
+msgstr "Tunnittain"
+
+msgid "Rain radar"
+msgstr "Sadetutka"
+
+msgid "Data sources"
+msgstr "Datalähteet"
+
+msgid "Coverage"
+msgstr "Kattavuus"
+
+msgid "UV forecast"
+msgstr "UV-ennuste"
+
+msgid "Warnings (short term)"
+msgstr "Varoitukset (lyhyellä aikavälillä)"
+
+msgid "Warnings (medium term)"
+msgstr "Varoitukset (keskipitkällä aikavälillä)"
+
+msgid "Could not determine location"
+msgstr "Sijaintia ei voitu määrittää"
+
+msgid "Could not load past weather"
+msgstr "Menneen sään tietoja ei voitu ladata"
+
+msgid "Could not load the weather report"
+msgstr "Sääraporttia ei voitu ladata"
+
+msgid "Rising"
+msgstr "Nouseva"
+
+msgid "Falling"
+msgstr "Laskeva"
+
+msgid "Steady"
+msgstr "Pysyy ennallaan"
+
+msgid "Unknown"
+msgstr "Tuntematon"
+
+msgid "Flood"
+msgstr "Tulva"
+
+msgid "Police"
+msgstr "Poliisi"
+
+msgid "UV index up to {uv}"
+msgstr "UV-indeksi enintään {uv}"
+
+msgid "Pollen: {kind} ({level})"
+msgstr "Siitepöly: {kind} ({level})"
+
+msgid "Civil protection warnings"
+msgstr "Väestönsuojelun varoitukset"
+
+msgid "All-clear"
+msgstr "Vaara ohi"
+
+msgid "PM2.5"
+msgstr "PM2.5"
+
+msgid "PM10"
+msgstr "PM10"
+
+msgid "Unpin"
+msgstr "Irrota kiinnitys"
+
+msgid "Pinned"
+msgstr "Kiinnitetty"
+
+msgid "Jump to now"
+msgstr "Siirry nykyhetkeen"

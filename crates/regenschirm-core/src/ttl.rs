@@ -22,6 +22,8 @@ pub const REPORT_TTL_SECS: u64 = 3600;
 pub const LOCATION_TTL_SECS: u64 = 300;
 /// A failed fetch retries this much earlier than the full TTL.
 pub const RETRY_BACKOFF_SECS: u64 = 120;
+/// Fallback responses re-check the national provider sooner than normal TTLs.
+pub const FALLBACK_TTL_SECS: u64 = 180;
 
 pub fn is_fresh(saved: Option<SystemTime>, ttl_secs: u64) -> bool {
     saved

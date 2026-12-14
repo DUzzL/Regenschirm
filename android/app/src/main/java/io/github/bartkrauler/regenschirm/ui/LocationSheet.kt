@@ -181,6 +181,7 @@ fun LocationSheet(
                         preview = preview,
                         selected = selected,
                         showState = state.settings?.showState == true,
+                        showCountry = state.settings?.showCountry == true,
                         tr = tr,
                         onPick = {
                             viewModel.pickSaved(preview)
@@ -242,6 +243,7 @@ private fun SavedPlaceRow(
     preview: FfiSavedPlacePreview,
     selected: Boolean,
     showState: Boolean,
+    showCountry: Boolean,
     tr: (String) -> String,
     onPick: () -> Unit,
     onRemove: () -> Unit,
@@ -262,7 +264,7 @@ private fun SavedPlaceRow(
         )
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = formatPlaceName(preview.name, showState), style = MaterialTheme.typography.bodyLarge)
+            Text(text = formatPlaceName(preview.name, showState, showCountry), style = MaterialTheme.typography.bodyLarge)
             preview.tempText?.let { temp ->
                 Text(
                     text = temp,

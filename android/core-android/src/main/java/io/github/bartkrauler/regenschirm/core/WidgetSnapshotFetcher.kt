@@ -23,7 +23,7 @@ suspend fun fetchWidgetSnapshot(context: Context, includeRadarImage: Boolean = f
                     coords.first, coords.second, place,
                     SystemLocale.localTimezoneId(),
                     settings,
-                    SystemLocale.systemIsGerman(context),
+                    SystemLocale.systemLanguage(context),
                     SystemLocale.isClock12h(context),
                     includeRadarImage,
                 )

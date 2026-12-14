@@ -1,0 +1,1491 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: regenschirm 1.3.0\n"
+"Report-Msgid-Bugs-To: https://github.com/bartkrauler/Regenschirm/issues\n"
+"PO-Revision-Date: 2026-12-02 19:50+0100\n"
+"Last-Translator: Philip\n"
+"Language-Team: Norwegian Bokmål\n"
+"Language: nb\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "About Regenschirm"
+msgstr "Om Regenschirm"
+
+msgid "Air quality"
+msgstr "Luftkvalitet"
+
+msgid "+{m} min"
+msgstr "+{m} min"
+
+msgid "Appearance"
+msgstr "Utseende"
+
+msgid "Append the state, province or region to the city name"
+msgstr "Vis delstat, provins eller region etter bynavnet"
+
+msgid "Append the country to the city name"
+msgstr "Vis land etter bynavnet"
+
+msgid "Applies after restart"
+msgstr "Gjelder etter omstart"
+
+msgid "As of {time}"
+msgstr "Per {time}"
+
+msgid "Automatic"
+msgstr "Automatisk"
+
+msgid "Autoplay"
+msgstr "Spill av automatisk"
+
+msgid "Built with"
+msgstr "Bygget med"
+
+msgid "Choose location"
+msgstr "Velg posisjon"
+
+msgid "City"
+msgstr "By"
+
+msgid "Cloud cover"
+msgstr "Skydekke"
+
+msgid "Color scheme"
+msgstr "Fargeskjema"
+
+msgid "Could not load air quality"
+msgstr "Kunne ikke laste luftkvaliteten"
+
+msgid "Could not load current weather"
+msgstr "Kunne ikke laste gjeldende vær"
+
+msgid "Could not load the forecast"
+msgstr "Kunne ikke laste værvarselet"
+
+msgid "Could not load the sun and moon data"
+msgstr "Kunne ikke laste data om sol og måne"
+
+msgid "Could not load the radar"
+msgstr "Kunne ikke laste radaren"
+
+msgid "Could not load warnings"
+msgstr "Kunne ikke laste varsler"
+
+msgid "Dark"
+msgstr "Mørk"
+
+msgid "Day length"
+msgstr "Daglengde"
+
+msgid "Dew point"
+msgstr "Duggpunkt"
+
+msgid "Dry"
+msgstr "Tørt"
+
+msgid "E"
+msgstr "Ø"
+
+msgid "Extremely poor"
+msgstr "Ekstremt dårlig"
+
+msgid "Fog"
+msgstr "Tåke"
+
+msgid "Fair"
+msgstr "Akseptabel"
+
+msgid "First quarter"
+msgstr "Første kvarter"
+
+msgid "Fri"
+msgstr "fre."
+
+msgid "Full moon"
+msgstr "Fullmåne"
+
+msgid "Good"
+msgstr "God"
+
+msgid "Gusts"
+msgstr "Vindstøt"
+
+msgid "Hail"
+msgstr "Hagl"
+
+msgid "Humidity"
+msgstr "Luftfuktighet"
+
+msgid "Language"
+msgstr "Språk"
+
+msgid "Last quarter"
+msgstr "Siste kvarter"
+
+msgid "Light"
+msgstr "Lys"
+
+msgid "Loading…"
+msgstr "Laster inn…"
+
+msgid "Locating…"
+msgstr "Finner posisjon…"
+
+msgid "Location"
+msgstr "Posisjon"
+
+msgid "Location unavailable. Choose a city in the settings."
+msgstr "Posisjonen er ikke tilgjengelig. Velg en by i innstillingene."
+
+msgid "Location services are disabled. Enable them in the system settings or choose a city."
+msgstr "Posisjonstjenester er deaktivert. Aktiver dem i systeminnstillingene, eller velg en by."
+
+msgid "Location estimated from your IP address"
+msgstr "Posisjon anslått fra IP-adressen din"
+
+msgid "Maps"
+msgstr "Kart"
+
+msgid "Moderate"
+msgstr "Moderat"
+
+msgid "Mon"
+msgstr "man."
+
+msgid "Moon"
+msgstr "Måne"
+
+msgid "My location"
+msgstr "Min posisjon"
+
+msgid "N"
+msgstr "N"
+
+msgid "NE"
+msgstr "NØ"
+
+msgid "NW"
+msgstr "NV"
+
+msgid "New moon"
+msgstr "Nymåne"
+
+msgid "Next 48 hours"
+msgstr "Neste 48 timer"
+
+msgid "Next days"
+msgstr "Neste dager"
+
+msgid "Nitrogen dioxide"
+msgstr "Nitrogendioksid"
+
+msgid "No radar data"
+msgstr "Ingen radardata"
+
+msgid "No results"
+msgstr "Ingen resultater"
+
+msgid "Search failed. Check your connection."
+msgstr "Søket mislyktes. Sjekk nettverksforbindelsen din."
+
+msgid "No warnings in your region"
+msgstr "Ingen varsler i regionen din"
+
+msgid "Now"
+msgstr "Nå"
+
+msgid "Ozone"
+msgstr "Ozon"
+
+msgid "Pause"
+msgstr "Sett på pause"
+
+msgid "Play"
+msgstr "Spill av"
+
+msgid "Poor"
+msgstr "Dårlig"
+
+msgid "Peak precipitation {peak}"
+msgstr "Høyeste nedbør {peak}"
+
+msgid "temperature {min} to {max}"
+msgstr "temperatur {min} til {max}"
+
+msgid "Precipitation"
+msgstr "Nedbør"
+
+msgid "Precipitation (1 h)"
+msgstr "Nedbør (1 t)"
+
+msgid "Precipitation radar"
+msgstr "Nedbørradar"
+
+msgid "Radar"
+msgstr "Radar"
+
+msgid "Pressure"
+msgstr "Lufttrykk"
+
+msgid "Radar covers Germany and nearby areas only"
+msgstr "Radaren dekker kun Tyskland og nærliggende områder"
+
+msgid "Rain"
+msgstr "Regn"
+
+msgid "Refresh"
+msgstr "Oppdater"
+
+msgid "S"
+msgstr "S"
+
+msgid "SE"
+msgstr "SØ"
+
+msgid "SW"
+msgstr "SV"
+
+msgid "Sat"
+msgstr "lør."
+
+msgid "Search city"
+msgstr "Søk etter by"
+
+msgid "Settings"
+msgstr "Innstillinger"
+
+msgid "Show state or region"
+msgstr "Vis delstat eller region"
+
+msgid "Show country"
+msgstr "Vis land"
+
+msgid "Sleet"
+msgstr "Slaps"
+
+msgid "Snow"
+msgstr "Snø"
+
+msgid "Start the radar loop automatically"
+msgstr "Spill radar-animasjonen av automatisk"
+
+msgid "Sun and moon"
+msgstr "Sol og måne"
+
+msgid "Sunrise"
+msgstr "Soloppgang"
+
+msgid "Sunset"
+msgstr "Solnedgang"
+
+msgid "Sun"
+msgstr "søn."
+
+msgid "Sunshine (1 h)"
+msgstr "Solskinn (1 t)"
+
+msgid "System"
+msgstr "System"
+
+msgid "Temperature"
+msgstr "Temperatur"
+
+msgid "Thu"
+msgstr "tor."
+
+msgid "Thunderstorm"
+msgstr "Tordenvær"
+
+msgid "Today"
+msgstr "I dag"
+
+msgid "Try again"
+msgstr "Prøv igjen"
+
+msgid "Tue"
+msgstr "tir."
+
+msgid "Units"
+msgstr "Enheter"
+
+msgid "Use the device location"
+msgstr "Bruk enhetens posisjon"
+
+msgid "Use my location"
+msgstr "Bruk posisjonen min"
+
+msgid "Very poor"
+msgstr "Svært dårlig"
+
+msgid "Visibility"
+msgstr "Sikt"
+
+msgid "W"
+msgstr "V"
+
+msgid "Waning crescent"
+msgstr "Avtagende sigd"
+
+msgid "Waning gibbous"
+msgstr "Avtagende trekvartmåne"
+
+msgid "Warnings"
+msgstr "Varsler"
+
+msgid "Waxing crescent"
+msgstr "Voksende sigd"
+
+msgid "Waxing gibbous"
+msgstr "Voksende trekvartmåne"
+
+msgid "Crescent"
+msgstr "Sigd"
+
+msgid "Gibbous"
+msgstr "Trekvartmåne"
+
+msgid "Quarter"
+msgstr "Halvmåne"
+
+msgid "Weather data"
+msgstr "Værdata"
+
+msgid "Wed"
+msgstr "ons."
+
+msgid "Weather forecast and rain radar for Germany, using DWD data via Bright Sky."
+msgstr "Værvarsel og nedbørradar for Tyskland, med DWD-data via Bright Sky."
+
+msgid "Wind"
+msgstr "Vind"
+
+msgid "from {time}"
+msgstr "fra {time}"
+
+msgid "now"
+msgstr "nå"
+
+msgid "until {time}"
+msgstr "til {time}"
+
+msgid "−{m} min"
+msgstr "−{m} min"
+
+msgid "Active"
+msgstr "Aktiv"
+
+msgid "Background checks"
+msgstr "Bakgrunnskontroller"
+
+msgid "Check for weather warnings and rain in the background"
+msgstr "Se etter værvarsler og regn i bakgrunnen"
+
+msgid "Enabling…"
+msgstr "Aktiverer…"
+
+msgid "Extreme"
+msgstr "Ekstrem"
+
+msgid "High"
+msgstr "Høy"
+
+msgid "Low"
+msgstr "Lav"
+
+msgid "Notifications"
+msgstr "Varslinger"
+
+msgid "Notify me about new weather warnings"
+msgstr "Varsle meg om nye værvarsler"
+
+msgid "Notify me when rain is expected within the next hour"
+msgstr "Varsle meg når det ventes regn i løpet av den kommende timen"
+
+msgid "Off"
+msgstr "Av"
+
+msgid "Only while the app is open"
+msgstr "Kun mens appen er åpen"
+
+msgid "Quit Regenschirm"
+msgstr "Avslutt Regenschirm"
+
+msgid "Rain in about {minutes} minutes"
+msgstr "Regn om omtrent {minutes} minutter"
+
+msgid "Rain in the next few minutes"
+msgstr "Regn i løpet av få minutter"
+
+msgid "Rain in the next hour"
+msgstr "Regn i løpet av den kommende timen"
+
+msgid "Rain until about {time}"
+msgstr "Regn til omtrent {time}"
+
+msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings and radar cover Germany only."
+msgstr "Regenschirm kontrollerer hvert 15. minutt mens appen kjører i bakgrunnen. Varsler og radar dekker kun Tyskland."
+
+msgid "OpenStreetMap contributors"
+msgstr "Bidragsytere til OpenStreetMap"
+
+msgid "UV index"
+msgstr "UV-indeks"
+
+msgid "Very high"
+msgstr "Svært høy"
+
+msgid "Weather warning"
+msgstr "Værvarsel"
+
+msgid "Weather warnings"
+msgstr "Værvarsler"
+
+msgid "DWD via Bright Sky"
+msgstr "DWD via Bright Sky"
+
+msgid "Sources: {links}"
+msgstr "Kilder: {links}"
+
+msgid "Show details"
+msgstr "Vis detaljer"
+
+msgid "Current value"
+msgstr "Gjeldende verdi"
+
+msgid "What does it mean?"
+msgstr "Hva betyr det?"
+
+msgid "Colors and limits"
+msgstr "Farger og grenser"
+
+msgid "Good to know"
+msgstr "Godt å vite"
+
+msgid "Data source"
+msgstr "Datakilde"
+
+msgid "{hours} h {minutes} min"
+msgstr "{hours} t {minutes} min"
+
+msgid "Wind is the average movement of air near the ground over the past ten minutes. The direction names where the wind comes from: a westerly wind blows from west to east."
+msgstr "Vind er den gjennomsnittlige luftbevegelsen nær bakken i løpet av de siste ti minuttene. Retningen angir hvor vinden kommer fra: en vestlig vind blåser fra vest mot øst."
+
+msgid "Gusts are short-lived peaks in wind speed that can be much stronger than the average wind. The value is the strongest gust of the past ten minutes."
+msgstr "Vindstøt er kortvarige topper i vindhastigheten som kan være mye sterkere enn gjennomsnittsvinden. Verdien er det sterkeste vindstøtet i løpet av de siste ti minuttene."
+
+msgid "Air pressure is the weight of the atmosphere at sea level. High and low describe relative pressure distributions, not two fixed values. The trend over about three hours shows whether pressure is rising, falling or almost steady."
+msgstr "Lufttrykk er atmosfærens vekt ved havnivå. Høytrykk og lavtrykk beskriver relative trykkforhold, ikke to faste verdier. Trenden over omtrent tre timer viser om trykket stiger, faller eller er nesten uendret."
+
+msgid "Visibility is the distance at which distant objects can still be clearly recognised. Fog, rain, snow and dust can reduce it."
+msgstr "Sikt er avstanden der fjerne objekter fortsatt kan gjenkjennes tydelig. Tåke, regn, snø og støv kan redusere sikten."
+
+msgid "Relative humidity says how much water vapour the air holds compared with the maximum possible at its current temperature. Warm air can hold much more moisture than cold air."
+msgstr "Relativ luftfuktighet angir hvor mye vanndamp luften inneholder sammenlignet med maksimum mulig ved gjeldende temperatur. Varm luft kan holde mye mer fuktighet enn kald luft."
+
+msgid "The dew point is the temperature to which air must cool for its water vapour to condense. Unlike relative humidity, it directly reflects the absolute amount of moisture in the air."
+msgstr "Duggpunktet er temperaturen luften må kjøles ned til for at vanndampen skal kondensere. I motsetning til relativ luftfuktighet gjenspeiler det direkte den absolutte fuktighetsmengden i luften."
+
+msgid "Cloud cover is the proportion of the sky covered by clouds. It does not by itself say whether rain will fall."
+msgstr "Skydekke er andelen av himmelen som er dekket av skyer. Det sier ikke i seg selv om det vil falle regn."
+
+msgid "Precipitation is the amount measured during the past 60 minutes, not a forecast for the next hour."
+msgstr "Nedbør er mengden som er målt i løpet av de siste 60 minuttene, ikke et varsel for neste time."
+
+msgid "Sunshine is the number of minutes with direct sunlight during the past hour. Day length and UV intensity are separate values."
+msgstr "Solskinn er antall minutter med direkte sollys i løpet av den siste timen. Daglengde og UV-intensitet er separate verdier."
+
+msgid "Sunrise is the local time at which the upper edge of the sun appears on the horizon. Times are calculated for the selected location."
+msgstr "Soloppgang er lokaltidspunktet hvor solens øvre kant viser seg ved horisonten. Tidspunktene beregnes for valgt sted."
+
+msgid "Sunset is the local time at which the upper edge of the sun disappears below the horizon. Times are calculated for the selected location."
+msgstr "Solnedgang er lokaltidspunktet hvor solens øvre kant forsvinner under horisonten. Tidspunktene beregnes for valgt sted."
+
+msgid "Day length is the time between sunrise and sunset. It changes with the season and depends on latitude; the gold intensity merely visualises this variation."
+msgstr "Daglengden er tiden mellom soloppgang og solnedgang. Den endrer seg med årstiden og avhenger av breddegraden; gullintensiteten visualiserer bare denne variasjonen."
+
+msgid "The European Air Quality Index summarises several pollutants into one value. Higher values mean worse air quality."
+msgstr "Den europeiske luftkvalitetsindeksen oppsummerer flere forurensningsstoffer til én verdi. Høyere verdier betyr dårligere luftkvalitet."
+
+msgid "The UV index measures the strength of sunburn-effective ultraviolet radiation. Higher values require more protection; it is not the same as temperature or sunshine duration."
+msgstr "UV-indeksen måler styrken på ultrafiolett stråling som kan gi solbrenthet. Høyere verdier krever mer beskyttelse; den er ikke det samme som temperatur eller solskinnsvarighet."
+
+msgid "PM2.5 denotes fine particles with an aerodynamic diameter of up to 2.5 micrometres. They can penetrate deep into the respiratory tract; higher concentrations are less favourable."
+msgstr "PM2.5 betegner fine partikler med en aerodynamisk diameter på opptil 2,5 mikrometer. De kan trenge dypt ned i luftveiene; høyere konsentrasjoner er mindre gunstige."
+
+msgid "PM10 denotes particles with an aerodynamic diameter of up to 10 micrometres, including dust and pollen-sized particles."
+msgstr "PM10 betegner partikler med en aerodynamisk diameter på opptil 10 mikrometer, inkludert støv og partikler på størrelse med pollen."
+
+msgid "Ground-level ozone is an air pollutant and should not be confused with the stratospheric ozone layer that protects us from UV radiation."
+msgstr "Bakkenært ozon er en luftforurensning og må ikke forveksles med ozonlaget i stratosfæren som beskytter oss mot UV-stråling."
+
+msgid "Nitrogen dioxide mainly forms during combustion, especially in road traffic. Higher concentrations indicate more polluted air."
+msgstr "Nitrogendioksid dannes hovedsakelig ved forbrenning, særlig i veitrafikken. Høyere konsentrasjoner tyder på mer forurenset luft."
+
+msgid "The moon phase describes the shape of the illuminated part as seen from Earth. Its illumination is independent of cloud cover and therefore not the same as visibility."
+msgstr "Månefasen beskriver formen på den belyste delen sett fra jorden. Belysningen er uavhengig av skydekket og er derfor ikke det samme som sikt."
+
+msgid "The colour scale is a rough orientation for everyday wind speeds, not an official warning level."
+msgstr "Fargeskalaen er en grov veiledning for vanlige vindhastigheter, ikke et offisielt varslingsnivå."
+
+msgid "A high average wind speed is not required for strong gusts; short peaks can occur even in a moderate breeze."
+msgstr "Høy gjennomsnittlig vindhastighet er ikke nødvendig for sterke vindstøt; korte topper kan oppstå selv ved moderat bris."
+
+msgid "The regional classification is model-based and deliberately leaves uncertain transition situations uncoloured."
+msgstr "Den regionale klassifiseringen er modellbasert og lar bevisst usikre overgangssituasjoner forbli uten farge."
+
+msgid "A high value is generally favourable; the cause of poor visibility can vary greatly."
+msgstr "En høy verdi er generelt gunstig; årsaken til dårlig sikt kan variere mye."
+
+msgid "The colour scale is a rough outdoor-comfort orientation. Indoor or health assessments need more context."
+msgstr "Fargeskalaen er en grov veiledning for komfort utendørs. Vurderinger innendørs eller for helse krever mer sammenheng."
+
+msgid "A high dew point can make heat feel more oppressive because sweat evaporates more slowly."
+msgstr "Et høyt duggpunkt kan gjøre varmen mer trykkende fordi svette fordamper saktere."
+
+msgid "A completely overcast sky can be dry, while rain can also occur where there are gaps in the clouds."
+msgstr "En helt overskyet himmel kan være tørr, mens regn også kan falle der det er hull i skyene."
+
+msgid "A short heavy shower can produce more water in one hour than steady light rain over a whole day."
+msgstr "En kort, kraftig byge kan gi mer vann på én time enn jevnt, lett regn over en hel dag."
+
+msgid "Even without sunshine, UV radiation can be strong enough to require protection."
+msgstr "Selv uten solskinn kan UV-strålingen være sterk nok til å kreve beskyttelse."
+
+msgid "Atmospheric refraction and the local horizon can shift the visible time slightly."
+msgstr "Atmosfærisk brytning og den lokale horisonten kan forskyve det synlige tidspunktet litt."
+
+msgid "Short and long days are a natural seasonal effect, not a quality rating."
+msgstr "Korte og lange dager er en naturlig sesongeffekt, ikke en kvalitetsvurdering."
+
+msgid "Individual pollutants can differ from the overall index; the separate pollutant tiles show more detail."
+msgstr "Enkelte forurensningsstoffer kan avvike fra den samlede indeksen; de separate rutene for forurensningsstoffer viser flere detaljer."
+
+msgid "UV can be high even when it is cool or partly cloudy. Shade does not replace sun protection."
+msgstr "UV-strålingen kan være høy selv når det er kjølig eller delvis skyet. Skygge erstatter ikke solbeskyttelse."
+
+msgid "The colour bands are a simplified app scale, not a complete official EEA pollutant table."
+msgstr "Fargene er en forenklet skala i appen, ikke en fullstendig offisiell EEA-tabell over forurensningsstoffer."
+
+msgid "Ozone levels often peak on sunny afternoons because sunlight drives their formation."
+msgstr "Ozonnivåene topper seg ofte på solrike ettermiddager fordi sollyset driver dannelsen."
+
+msgid "Concentrations are usually higher near busy roads than in open countryside."
+msgstr "Konsentrasjonene er vanligvis høyere nær sterkt trafikkerte veier enn på åpent land."
+
+msgid "A full moon can be hidden by clouds, while a thin crescent is easy to see in a clear sky."
+msgstr "En fullmåne kan være skjult av skyer, mens en smal sigd er lett å se på klar himmel."
+
+msgid "DWD via Bright Sky; regional analysis: DWD ICON via Open-Meteo"
+msgstr "DWD via Bright Sky; regional analyse: DWD ICON via Open-Meteo"
+
+msgid "Open-Meteo; regional analysis: Open-Meteo"
+msgstr "Open-Meteo; regional analyse: Open-Meteo"
+
+msgid "{provider}; regional analysis: Open-Meteo"
+msgstr "{provider}; regional analyse: Open-Meteo"
+
+msgid "{provider}; hourly curve: Open-Meteo (CAMS)"
+msgstr "{provider}; kurve per time: Open-Meteo (CAMS)"
+
+msgid "Weather forecast and rain radar, using national weather services and Open-Meteo."
+msgstr "Værvarsel og nedbørradar, med nasjonale værtjenester og Open-Meteo."
+
+msgid "The illuminated fraction describes the phase, but not whether the moon is visible through clouds."
+msgstr "Andelen som er belyst, beskriver fasen, men ikke om månen er synlig gjennom skyene."
+
+msgid "The calculated time is {value}."
+msgstr "Beregnet tidspunkt er {value}."
+
+msgid "The current value is {value}."
+msgstr "Gjeldende verdi er {value}."
+
+msgid "The current value falls in the range {range}: {meaning}."
+msgstr "Gjeldende verdi ligger i området {range}: {meaning}."
+
+msgid "No regional pressure analysis is available right now. The value above is the current measured pressure."
+msgstr "Ingen regional trykkanalyse er tilgjengelig akkurat nå. Verdien ovenfor er gjeldende målt lufttrykk."
+
+msgid "High-pressure influence."
+msgstr "Påvirkning fra høytrykk."
+
+msgid "Low-pressure influence."
+msgstr "Påvirkning fra lavtrykk."
+
+msgid "The regional pressure field is not clearly assignable to a high or a low."
+msgstr "Det regionale trykkfeltet kan ikke entydig tilordnes et høytrykk eller et lavtrykk."
+
+msgid "The location is {delta} below the regional median."
+msgstr "Stedet ligger {delta} under den regionale medianen."
+
+msgid "The location is {delta} above the regional median."
+msgstr "Stedet ligger {delta} over den regionale medianen."
+
+msgid "The pressure has risen by {delta} over about three hours."
+msgstr "Lufttrykket har steget med {delta} i løpet av omtrent tre timer."
+
+msgid "The pressure has fallen by {delta} over about three hours."
+msgstr "Lufttrykket har falt med {delta} i løpet av omtrent tre timer."
+
+msgid "The pressure has changed very little over about three hours."
+msgstr "Lufttrykket har endret seg svært lite i løpet av omtrent tre timer."
+
+msgid "The pressure trend is currently unavailable."
+msgstr "Trykktrenden er for øyeblikket ikke tilgjengelig."
+
+msgid "Blue"
+msgstr "Blå"
+
+msgid "Red"
+msgstr "Rød"
+
+msgid "No tint"
+msgstr "Ingen fargetone"
+
+msgid "High-pressure influence"
+msgstr "Påvirkning fra høytrykk"
+
+msgid "Low-pressure influence"
+msgstr "Påvirkning fra lavtrykk"
+
+msgid "Transitional or uncertain pressure situation"
+msgstr "Overgangs- eller usikker trykksituasjon"
+
+msgid "little wind"
+msgstr "lite vind"
+
+msgid "fresh wind"
+msgstr "frisk vind"
+
+msgid "strong wind"
+msgstr "sterk vind"
+
+msgid "very strong wind"
+msgstr "svært sterk vind"
+
+msgid "little gusts"
+msgstr "svake vindstøt"
+
+msgid "fresh gusts"
+msgstr "friske vindstøt"
+
+msgid "strong gusts"
+msgstr "sterke vindstøt"
+
+msgid "very strong gusts"
+msgstr "svært sterke vindstøt"
+
+msgid "excellent visibility"
+msgstr "utmerket sikt"
+
+msgid "good visibility"
+msgstr "god sikt"
+
+msgid "limited visibility"
+msgstr "begrenset sikt"
+
+msgid "poor visibility"
+msgstr "dårlig sikt"
+
+msgid "very dry"
+msgstr "svært tørr"
+
+msgid "rather dry"
+msgstr "ganske tørr"
+
+msgid "usually comfortable"
+msgstr "vanligvis behagelig"
+
+msgid "rather humid"
+msgstr "ganske fuktig"
+
+msgid "very humid"
+msgstr "svært fuktig"
+
+msgid "increasingly humid"
+msgstr "stadig fuktigere"
+
+msgid "often muggy"
+msgstr "ofte lummert"
+
+msgid "very muggy"
+msgstr "svært lummert"
+
+msgid "cloudless light grey to overcast dark grey, with a continuous transition"
+msgstr "fra skyfritt lysgrått til overskyet mørkegrått, med jevn overgang"
+
+msgid "almost cloudless"
+msgstr "nesten skyfritt"
+
+msgid "mostly clear"
+msgstr "hovedsakelig klart"
+
+msgid "partly cloudy"
+msgstr "delvis skyet"
+
+msgid "mostly cloudy"
+msgstr "for det meste skyet"
+
+msgid "completely overcast"
+msgstr "helt overskyet"
+
+msgid "The sky is {meaning} with {value} cloud cover."
+msgstr "Himmelen er {meaning} med {value} skydekke."
+
+msgid "dry"
+msgstr "tørt"
+
+msgid "light precipitation"
+msgstr "lett nedbør"
+
+msgid "moderate precipitation"
+msgstr "moderat nedbør"
+
+msgid "heavy precipitation"
+msgstr "kraftig nedbør"
+
+msgid "no sunshine"
+msgstr "intet solskinn"
+
+msgid "little sunshine"
+msgstr "lite solskinn"
+
+msgid "some sunshine"
+msgstr "noe solskinn"
+
+msgid "much sunshine"
+msgstr "mye solskinn"
+
+msgid "short day"
+msgstr "kort dag"
+
+msgid "medium-length day"
+msgstr "middels lang dag"
+
+msgid "long day"
+msgstr "lang dag"
+
+msgid "low pollution"
+msgstr "lav forurensning"
+
+msgid "moderate pollution"
+msgstr "moderat forurensning"
+
+msgid "high pollution"
+msgstr "høy forurensning"
+
+msgid "very high pollution"
+msgstr "svært høy forurensning"
+
+msgid "extremely high pollution"
+msgstr "ekstremt høy forurensning"
+
+msgid "< {hours} h"
+msgstr "< {hours} t"
+
+msgid "{from} – < {to} h"
+msgstr "{from} – < {to} t"
+
+msgid "≥ {hours} h"
+msgstr "≥ {hours} t"
+
+msgid "Thunderstorm cell"
+msgstr "Tordenværcelle"
+
+msgid "Lightning area"
+msgstr "Lynområde"
+
+msgid "GNOME Notification Center"
+msgstr "GNOME-varslingssenter"
+
+msgid "Replaces the built-in GNOME Weather widget with weather forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed."
+msgstr "Erstatter den innebygde GNOME Weather-widgeten med værvarsler, nåvarsel for nedbørradar og varsler. Fungerer også når Regenschirm er lukket."
+
+msgid "Replace GNOME Weather widget"
+msgstr "Erstatt GNOME Weather-widgeten"
+
+msgid "Show Regenschirm in the GNOME notification center"
+msgstr "Vis Regenschirm i GNOME-varslingssenteret"
+
+msgid "Status"
+msgstr "Status"
+
+msgid "Log out and back in to activate"
+msgstr "Logg ut og inn igjen for å aktivere"
+
+msgid "GNOME extensions are disabled"
+msgstr "GNOME-utvidelser er deaktivert"
+
+msgid "Disabled in GNOME Extensions"
+msgstr "Deaktivert i GNOME-utvidelser"
+
+msgid "Only available on GNOME Shell"
+msgstr "Kun tilgjengelig i GNOME Shell"
+
+msgid "Extension error"
+msgstr "Utvidelsesfeil"
+
+msgid "Could not install extension"
+msgstr "Kunne ikke installere utvidelsen"
+
+msgid "Raining · until about {time}"
+msgstr "Det regner · til omtrent {time}"
+
+msgid "Currently raining"
+msgstr "Det regner nå"
+
+msgid "until about {time}"
+msgstr "til omtrent {time}"
+
+msgid "Show the rain radar"
+msgstr "Vis nedbørradaren"
+
+msgid "Feels like {temp}"
+msgstr "Føles som {temp}"
+
+msgid "Offline — showing the last data"
+msgstr "Frakoblet — viser de siste dataene"
+
+msgid "Saved places"
+msgstr "Lagrede steder"
+
+msgid "Remove"
+msgstr "Fjern"
+
+msgid "Morning"
+msgstr "Morgen"
+
+msgid "Afternoon"
+msgstr "Ettermiddag"
+
+msgid "Evening"
+msgstr "Kveld"
+
+msgid "Wind up to {wind}"
+msgstr "Vind opptil {wind}"
+
+msgid "Gusts up to {gusts}"
+msgstr "Vindstøt opptil {gusts}"
+
+msgid "feels like {temp}"
+msgstr "føles som {temp}"
+
+msgid "None"
+msgstr "Ingen"
+
+msgid "None to low"
+msgstr "Ingen til lav"
+
+msgid "Low to moderate"
+msgstr "Lav til moderat"
+
+msgid "Moderate to high"
+msgstr "Moderat til høy"
+
+msgid "Hazel"
+msgstr "Hassel"
+
+msgid "Alder"
+msgstr "Or"
+
+msgid "Ash"
+msgstr "Ask"
+
+msgid "Birch"
+msgstr "Bjørk"
+
+msgid "Grasses"
+msgstr "Gress"
+
+msgid "Rye"
+msgstr "Rug"
+
+msgid "Mugwort"
+msgstr "Burot"
+
+msgid "Ragweed"
+msgstr "Ambrosia"
+
+msgid "Pollen"
+msgstr "Pollen"
+
+msgid "No load"
+msgstr "Ingen belastning"
+
+msgid "No data"
+msgstr "Ingen data"
+
+msgid "Pollen forecast"
+msgstr "Pollenvarsel"
+
+msgid "Updated {time}"
+msgstr "Oppdatert {time}"
+
+msgid "Today {today} · tomorrow {tomorrow} · day after {dayafter}"
+msgstr "I dag {today} · i morgen {tomorrow} · i overmorgen {dayafter}"
+
+msgid "Deutscher Wetterdienst (DWD)"
+msgstr "Deutscher Wetterdienst (DWD)"
+
+msgid "The DWD pollen hazard index combines the expected load for eight pollen types into seven levels, from no load to high load. It is an orientation, not a medical diagnosis."
+msgstr "DWDs pollenfareindeks kombinerer den forventede belastningen for åtte pollentyper til sju nivåer, fra ingen belastning til høy belastning. Den er en veiledning, ikke en medisinsk diagnose."
+
+msgid "Allergies vary by person and by pollen type; a low overall load can still matter for a specific allergy."
+msgstr "Allergier varierer fra person til person og fra pollentype til pollentype; en samlet lav belastning kan likevel ha betydning for en bestemt allergi."
+
+msgid "Dry for the next 2 hours"
+msgstr "Tørt i de neste 2 timene"
+
+msgid "4-day text forecast"
+msgstr "4-dagers tekstvarsel"
+
+msgid "5-day forecast"
+msgstr "5-dagersvarsel"
+
+msgid "All (Minor and above)"
+msgstr "Alle (mindre og over)"
+
+msgid "Asthma"
+msgstr "Astma"
+
+msgid "Bioweather"
+msgstr "Biovær"
+
+msgid "Check your allergies to filter the dashboard tile, widget and notifications (leave unchecked for all types)."
+msgstr "Kryss av for allergiene dine for å filtrere dashbordruten, widgeten og varsler (la stå umarkert for alle typer)."
+
+msgid "Circulation"
+msgstr "Blodsirkulasjon"
+
+msgid "Circulation (high BP)"
+msgstr "Blodsirkulasjon (høyt blodtrykk)"
+
+msgid "Circulation (low BP)"
+msgstr "Blodsirkulasjon (lavt blodtrykk)"
+
+msgid "DWD UV forecast"
+msgstr "DWD UV-varsel"
+
+msgid "Day after tomorrow"
+msgstr "I overmorgen"
+
+msgid "Day after tomorrow afternoon"
+msgstr "Ettermiddagen i overmorgen"
+
+msgid "Day after tomorrow morning"
+msgstr "På morgenen i overmorgen"
+
+msgid "Deutscher Wetterdienst (DWD); hourly curve: Open-Meteo (CAMS)"
+msgstr "Deutscher Wetterdienst (DWD); kurve per time: Open-Meteo (CAMS)"
+
+msgid "Expected load today: {level}"
+msgstr "Forventet belastning i dag: {level}"
+
+msgid "Extreme only"
+msgstr "Kun ekstrem"
+
+msgid "Filter for this pollen type"
+msgstr "Filtrer etter denne pollentypen"
+
+msgid "Fire danger"
+msgstr "Brannfare"
+
+msgid "Forest fire danger"
+msgstr "Skogbrannfare"
+
+msgid "General well-being"
+msgstr "Allment velbefinnende"
+
+msgid "German only"
+msgstr "Bare på tysk"
+
+msgid "Health & environment"
+msgstr "Helse og miljø"
+
+msgid "High pollen load"
+msgstr "Høy pollenbelastning"
+
+msgid "High risk"
+msgstr "Høy risiko"
+
+msgid "Local forestry authorities issue official bans and warnings; always follow local signs and rules in forests."
+msgstr "Lokale skogmyndigheter utsteder offisielle forbud og varsler; følg alltid lokale skilt og regler i skogen."
+
+msgid "Low risk"
+msgstr "Lav risiko"
+
+msgid "Max"
+msgstr "Maks"
+
+msgid "Mean global solar irradiance (1 h)"
+msgstr "Gjennomsnittlig global solinnstråling (1 t)"
+
+msgid "Minimum warning level"
+msgstr "Laveste varslingsnivå"
+
+msgid "Moderate and above"
+msgstr "Moderat og over"
+
+msgid "No influence"
+msgstr "Ingen påvirkning"
+
+msgid "No significant hazards"
+msgstr "Ingen betydelige farer"
+
+msgid "Notify me in the morning when pollen load is high"
+msgstr "Varsle meg om morgenen når pollenbelastningen er høy"
+
+msgid "Notify me when a thunderstorm is active or approaching within an hour"
+msgstr "Varsle meg når et tordenvær er aktivt eller nærmer seg innen en time"
+
+msgid "Outlook"
+msgstr "Utsikt"
+
+msgid "Pollen alert: {kind}"
+msgstr "Pollenvarsel: {kind}"
+
+msgid "Positive influence"
+msgstr "Positiv påvirkning"
+
+msgid "Recommendations"
+msgstr "Anbefalinger"
+
+msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms and pollen depend on the national service covering your location."
+msgstr "Regenschirm kontrollerer hvert 15. minutt mens appen kjører i bakgrunnen. Varsler, radar, tordenvær og pollen avhenger av den nasjonale tjenesten som dekker stedet ditt."
+
+msgid "Rheumatism"
+msgstr "Revmatisme"
+
+msgid "Rheumatism (degen.)"
+msgstr "Revmatisme (degenerativ)"
+
+msgid "Rheumatism (inflamm.)"
+msgstr "Revmatisme (inflammatorisk)"
+
+msgid "Severe and above"
+msgstr "Alvorlig og over"
+
+msgid "Station {name}"
+msgstr "Stasjon {name}"
+
+msgid "Station {station}"
+msgstr "Stasjon {station}"
+
+msgid "Station {station} ({dist} km) · {date}"
+msgstr "Stasjon {station} ({dist} km) · {date}"
+
+msgid "Station {station} · Forecast {day}"
+msgstr "Stasjon {station} · Varsel for {day}"
+
+msgid "Synoptic situation"
+msgstr "Synoptisk situasjon"
+
+msgid "The DWD Forest Fire Danger Index (WBI) estimates the meteorological fire risk in forests on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "DWDs skogbrannfareindeks (WBI) anslår den meteorologiske brannrisikoen i skogen på en femtrinnsskala fra 1 (svært lav) til 5 (svært høy)."
+
+msgid "The DWD bioweather forecast assesses how current weather changes may affect circulation, migraine, rheumatism and respiratory conditions."
+msgstr "DWDs bioværvarsel vurderer hvordan dagens værforandringer kan påvirke blodsirkulasjon, migrene, revmatisme og luftveislidelser."
+
+msgid "Thermal"
+msgstr "Varme/kulde"
+
+msgid "Thermal stress"
+msgstr "Termisk belastning"
+
+msgid "Thunderstorm in about {minutes} minutes"
+msgstr "Tordenvær om omtrent {minutes} minutter"
+
+msgid "Thunderstorm in the next few minutes"
+msgstr "Tordenvær i løpet av få minutter"
+
+msgid "Thunderstorm in your area"
+msgstr "Tordenvær i området ditt"
+
+msgid "Thunderstorm nearby"
+msgstr "Tordenvær i nærheten"
+
+msgid "Thunderstorm nearby · until about {time}"
+msgstr "Tordenvær i nærheten · til omtrent {time}"
+
+msgid "Thunderstorms"
+msgstr "Tordenvær"
+
+msgid "Today (peak around {time})"
+msgstr "I dag (topp rundt {time})"
+
+msgid "Today morning"
+msgstr "I dag på morgenen"
+
+msgid "Today's effects"
+msgstr "Dagens påvirkninger"
+
+msgid "Tomorrow"
+msgstr "I morgen"
+
+msgid "Tomorrow afternoon"
+msgstr "I morgen ettermiddag"
+
+msgid "Tomorrow morning"
+msgstr "I morgen på morgenen"
+
+msgid "Until about {time}"
+msgstr "Til omtrent {time}"
+
+msgid "Very low"
+msgstr "Svært lav"
+
+msgid "Warning area (tap for details)"
+msgstr "Varselområde (trykk for detaljer)"
+
+msgid "Warning outlook"
+msgstr "Varselutsikt"
+
+msgid "Warning outlook (48 h)"
+msgstr "Varselutsikt (48 t)"
+
+msgid "Weather report"
+msgstr "Værrapport"
+
+msgid "Weather report · {area}"
+msgstr "Værrapport · {area}"
+
+msgid "Weather sensitivity varies from person to person; the forecast is a general medical-meteorological orientation rather than medical advice."
+msgstr "Værfølsomhet varierer fra person til person; varselet er en generell medisinsk-meteorologisk veiledning, ikke medisinske råd."
+
+msgid "Weather situation (DWD)"
+msgstr "Værsituasjon (DWD)"
+
+msgid "Well-being"
+msgstr "Velbefinnende"
+
+msgid "Customize"
+msgstr "Tilpass"
+
+msgid "Details"
+msgstr "Detaljer"
+
+msgid "Measurements"
+msgstr "Målinger"
+
+msgid "General"
+msgstr "Generelt"
+
+msgid "Health and hazards"
+msgstr "Helse og farer"
+
+msgid "High {high} · Low {low}"
+msgstr "Høy {high} · Lav {low}"
+
+msgid "Only appears at danger level 3 and above."
+msgstr "Vises kun fra farenivå 3 og oppover."
+
+msgid "Only appears when a hazard is forecast."
+msgstr "Vises kun når en fare er varslet."
+
+msgid "Pin to the top"
+msgstr "Fest til toppen"
+
+msgid "Pinned favourites appear at the top of the current weather card. Up to four fit; a fifth replaces the oldest."
+msgstr "Festede favoritter vises øverst på kortet for gjeldende vær. Opptil fire får plass; en femte erstatter den eldste."
+
+msgid "Reset to defaults"
+msgstr "Tilbakestill til standard"
+
+msgid "Show on the dashboard"
+msgstr "Vis på dashbordet"
+
+msgid "Tiles"
+msgstr "Ruter"
+
+msgid "Uses your personal pollen filter."
+msgstr "Bruker ditt personlige pollenfilter."
+
+msgid "Weather"
+msgstr "Vær"
+
+msgid "Radar intensity"
+msgstr "Radarintensitet"
+
+msgid "High pressure"
+msgstr "Høytrykk"
+
+msgid "Individual pollutants can differ from the overall index; the pollutant list above shows the main components."
+msgstr "Enkelte forurensningsstoffer kan avvike fra den samlede indeksen; listen over forurensningsstoffer ovenfor viser hovedkomponentene."
+
+msgid "Low pressure"
+msgstr "Lavtrykk"
+
+msgid "Pollutants"
+msgstr "Forurensningsstoffer"
+
+msgid "Sun times"
+msgstr "Soltider"
+
+msgid "Sunrise and sunset mark the local times at which the upper edge of the sun crosses the horizon. Day length is the span between them."
+msgstr "Soloppgang og solnedgang angir lokaltidspunktene hvor solens øvre kant krysser horisonten. Daglengden er tiden mellom dem."
+
+msgid "Tint the window to match the current weather"
+msgstr "Gi vinduet en diskret farge som matcher dagens vær"
+
+msgid "Weather background"
+msgstr "Værbakgrunn"
+
+msgid "Past weather"
+msgstr "Tidligere vær"
+
+msgid "Date"
+msgstr "Dato"
+
+msgid "Day"
+msgstr "Dag"
+
+msgid "Month"
+msgstr "Måned"
+
+msgid "Period"
+msgstr "Periode"
+
+msgid "Last 5 years"
+msgstr "Siste 5 år"
+
+msgid "January"
+msgstr "Januar"
+
+msgid "February"
+msgstr "Februar"
+
+msgid "March"
+msgstr "Mars"
+
+msgid "April"
+msgstr "April"
+
+msgid "May"
+msgstr "Mai"
+
+msgid "June"
+msgstr "Juni"
+
+msgid "July"
+msgstr "Juli"
+
+msgid "August"
+msgstr "August"
+
+msgid "September"
+msgstr "September"
+
+msgid "October"
+msgstr "Oktober"
+
+msgid "November"
+msgstr "November"
+
+msgid "December"
+msgstr "Desember"
+
+msgid "Sunshine"
+msgstr "Solskinn"
+
+msgid "Sunshine · {hours} h"
+msgstr "Solskinn · {hours} t"
+
+msgid "Temperature · Range {min} – {max}"
+msgstr "Temperatur · Område {min} – {max}"
+
+msgid "{rainy} of {total} years with rain"
+msgstr "{rainy} av {total} år med regn"
+
+msgid "Precipitation · Average {avg}"
+msgstr "Nedbør · Gjennomsnitt {avg}"
+
+msgid "Sunshine · Range {min} h – {max} h"
+msgstr "Solskinn · Område {min} t – {max} t"
+
+msgid "This date is not in the past yet"
+msgstr "Denne datoen er ikke i fortiden ennå"
+
+msgid "Could not load historical weather"
+msgstr "Kunne ikke laste historisk vær"
+
+msgid "No historical data available for this location"
+msgstr "Ingen historiske data tilgjengelig for dette stedet"
+
+msgid "Radar coverage"
+msgstr "Radardekning"
+
+msgid "Small (100 km)"
+msgstr "Liten (100 km)"
+
+msgid "Medium (150 km)"
+msgstr "Middels (150 km)"
+
+msgid "Large (200 km)"
+msgstr "Stor (200 km)"
+
+msgid "Maximum (500 km)"
+msgstr "Maksimal (500 km)"
+
+msgid "Larger area = slower download. Small is fastest and kindest to the providers."
+msgstr "Større område = tregere nedlasting. Lite er raskest og mest skånsomt for leverandørene."
+
+msgid "Radar coverage depends on the national weather service"
+msgstr "Radardekningen avhenger av den nasjonale værtjenesten"
+
+msgid "Reset north"
+msgstr "Tilbakestill til nord"
+
+msgid "Center on location"
+msgstr "Sentrer på posisjonen"
+
+msgid "About"
+msgstr "Om"
+
+msgid "Free and open-source weather app (GPL-3.0-or-later)."
+msgstr "Fri vær-app med åpen kildekode (GPL-3.0-or-later)."
+
+msgid "Built with Rust, Jetpack Compose and MapLibre."
+msgstr "Bygget med Rust, Jetpack Compose og MapLibre."
+
+msgid "min"
+msgstr "min."
+
+msgid "Regenschirm"
+msgstr "Regenschirm"
+
+msgid "Deutscher Wetterdienst (DWD) via Bright Sky"
+msgstr "Deutscher Wetterdienst (DWD) via Bright Sky"
+
+msgid "Open-Meteo (CAMS)"
+msgstr "Open-Meteo (CAMS)"
+
+msgid "sunrise-sunset.org"
+msgstr "sunrise-sunset.org"
+
+msgid "English"
+msgstr "Engelsk"
+
+msgid "Deutsch"
+msgstr "Tysk"
+
+msgid "Back"
+msgstr "Tilbake"
+
+msgid "Back to start"
+msgstr "Tilbake til start"
+
+msgid "Close"
+msgstr "Lukk"
+
+msgid "Average"
+msgstr "Gjennomsnitt"
+
+msgid "Search"
+msgstr "Søk"
+
+msgid "Notify me about high pollen loads"
+msgstr "Varsle meg om høy pollenbelastning"
+
+msgid "Leave all unchecked to show every pollen type."
+msgstr "La alle stå umarkert for å vise alle pollentyper."
+
+msgid "Your pollen types"
+msgstr "Dine pollentyper"
+
+msgid "Peak today"
+msgstr "Topp i dag"
+
+msgid "Trend"
+msgstr "Utvikling"
+
+msgid "Change"
+msgstr "Endring"
+
+msgid "Rainy days"
+msgstr "Regndager"
+
+msgid "Single year"
+msgstr "Enkeltår"
+
+msgid "Search results"
+msgstr "Søkeresultater"
+
+msgid "Search city (voice)"
+msgstr "Søk etter by (stemme)"
+
+msgid "Hourly"
+msgstr "Timevis"
+
+msgid "Rain radar"
+msgstr "Nedbørradar"
+
+msgid "Data sources"
+msgstr "Datakilder"
+
+msgid "Coverage"
+msgstr "Dekning"
+
+msgid "UV forecast"
+msgstr "UV-varsel"
+
+msgid "Warnings (short term)"
+msgstr "Varsler (kort sikt)"
+
+msgid "Warnings (medium term)"
+msgstr "Varsler (mellomlang sikt)"
+
+msgid "Could not determine location"
+msgstr "Kunne ikke fastslå posisjonen"
+
+msgid "Could not load past weather"
+msgstr "Kunne ikke laste tidligere vær"
+
+msgid "Could not load the weather report"
+msgstr "Kunne ikke laste værrapporten"
+
+msgid "Rising"
+msgstr "Stigende"
+
+msgid "Falling"
+msgstr "Fallende"
+
+msgid "Steady"
+msgstr "Stabil"
+
+msgid "Unknown"
+msgstr "Ukjent"
+
+msgid "Flood"
+msgstr "Flom"
+
+msgid "Police"
+msgstr "Politi"
+
+msgid "UV index up to {uv}"
+msgstr "UV-indeks opptil {uv}"
+
+msgid "Pollen: {kind} ({level})"
+msgstr "Pollen: {kind} ({level})"
+
+msgid "Civil protection warnings"
+msgstr "Varsler fra sivilforsvaret"
+
+msgid "All-clear"
+msgstr "Faren over"
+
+msgid "PM2.5"
+msgstr "PM2.5"
+
+msgid "PM10"
+msgstr "PM10"
+
+msgid "Unpin"
+msgstr "Løsne festet"
+
+msgid "Pinned"
+msgstr "Festet"
+
+msgid "Jump to now"
+msgstr "Hopp til nå"

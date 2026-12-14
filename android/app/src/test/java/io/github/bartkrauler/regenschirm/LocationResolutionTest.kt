@@ -107,8 +107,12 @@ class LocationResolutionTest {
     @Test
     fun startupFixOnlyCountsAsMovedBeyondCacheRounding() {
         val cached = DeviceLocation(52.02, 8.53)
-        assertFalse("GPS drift within ~1 km is the same place", locationMoved(cached, 52.025, 8.535))
-        assertTrue("a different place refetches", locationMoved(cached, 52.04, 8.53))
+        assertFalse("coarse drift within ~2 km is the same place", locationMoved(cached, 52.035, 8.545))
+        assertTrue("a different place refetches", locationMoved(cached, 52.06, 8.53))
         assertTrue("no stored fix yet", locationMoved(null, 52.02, 8.53))
+        // Upgrading from IP estimate to a system fix should happen quickly.
+        val ip = DeviceLocation(52.02, 8.53, ip = true)
+        assertTrue("system fix replaces IP estimate beyond 0.5 km", locationMoved(ip, 52.03, 8.53))
+        assertFalse("IP jitter inside 0.5 km stays", locationMoved(ip, 52.021, 8.531))
     }
 }

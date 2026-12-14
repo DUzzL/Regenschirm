@@ -825,7 +825,7 @@ pub fn nowcast_text(nc: Option<&Nowcast>, units: &Units) -> Option<String> {
 /// One-line dashboard briefing, first matching priority wins:
 /// civil alert → DWD warning → thunderstorm → rain → daily risk → DWD report.
 pub fn briefing(input: &BriefingInputs) -> Option<BriefingModel> {
-    let de = input.units.comma;
+    let de = crate::i18n::lang().is_german();
     if let Some(resp) = input.alerts {
         let active = alerts::visible_alerts(resp, input.now);
         if let Some(a) = active

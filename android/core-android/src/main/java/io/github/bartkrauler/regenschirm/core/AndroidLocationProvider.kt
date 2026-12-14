@@ -17,8 +17,11 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.regenschirm_ffi.FfiLocation
 import kotlin.coroutines.resume
@@ -38,6 +41,35 @@ data class DeviceLocation(
 private const val MAX_LAST_KNOWN_AGE_MS = 5 * 60 * 1000L
 /** Coarse-permission fused requests are throttled, so do not wait longer. */
 private const val FRESH_FIX_TIMEOUT_MS = 4_000L
+/** Coarse fixes jitter up to ~2 km; only a real move should reset the dashboard. */
+const val COARSE_MOVE_THRESHOLD_KM = 3.0
+
+/** Great-circle distance in km between two WGS84 coordinates. */
+fun distanceKm(aLat: Double, aLon: Double, bLat: Double, bLon: Double): Double {
+    val radius = 6371.0088
+    val dLat = Math.toRadians(bLat - aLat)
+    val dLon = Math.toRadians(bLon - aLon)
+    val h = kotlin.math.sin(dLat / 2) * kotlin.math.sin(dLat / 2) +
+        kotlin.math.cos(Math.toRadians(aLat)) * kotlin.math.cos(Math.toRadians(bLat)) *
+        kotlin.math.sin(dLon / 2) * kotlin.math.sin(dLon / 2)
+    return 2 * radius * kotlin.math.asin(kotlin.math.sqrt(h))
+}
+
+/**
+ * Whether a new fix counts as a different place. A system fix replacing an IP
+ * estimate is tested tighter (0.5 km); positive system fixes use the coarse
+ * drift threshold.
+ */
+fun hasLocationMoved(
+    previous: DeviceLocation?,
+    candidate: DeviceLocation,
+    thresholdKm: Double = COARSE_MOVE_THRESHOLD_KM,
+): Boolean = when {
+    previous == null -> true
+    previous.ip && !candidate.ip ->
+        distanceKm(previous.lat, previous.lon, candidate.lat, candidate.lon) > 0.5
+    else -> distanceKm(previous.lat, previous.lon, candidate.lat, candidate.lon) >= thresholdKm
+}
 
 /**
  * Providers to ask for a fresh fix, best first. GPS is slow indoors, so it
@@ -189,7 +221,7 @@ class AndroidLocationProvider(private val context: Context) {
                                 provider,
                                 request,
                                 cancellation,
-                                ContextCompat.getMainExecutor(context),
+                                Dispatchers.IO.asExecutor(),
                             ) { fix -> deliver(fix) }
                         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                             val cancellation = CancellationSignal()
@@ -201,7 +233,7 @@ class AndroidLocationProvider(private val context: Context) {
                             locationManager.getCurrentLocation(
                                 provider,
                                 cancellation,
-                                ContextCompat.getMainExecutor(context),
+                                Dispatchers.IO.asExecutor(),
                             ) { fix -> deliver(fix) }
                         } else {
                             val listener = object : LocationListenerCompat {
@@ -282,29 +314,29 @@ class AndroidLocationProvider(private val context: Context) {
      */
     suspend fun currentLocation(
         ipFallback: (suspend () -> FfiLocation?)? = null,
-    ): DeviceLocation? {
+    ): DeviceLocation? = withContext(Dispatchers.IO) {
         if (hasCoarsePermission()) {
             val last = bestSystemLocation()
             if (last != null && locationAgeMs(last) <= MAX_LAST_KNOWN_AGE_MS) {
                 val fix = last.toDevice()
                 saveLast(fix)
-                return fix
+                return@withContext fix
             }
             freshFix()?.let { fix ->
                 saveLast(fix)
-                return fix
+                return@withContext fix
             }
             if (last != null) {
                 val fix = last.toDevice()
                 saveLast(fix)
-                return fix
+                return@withContext fix
             }
         }
         ipFallback?.invoke()?.let {
             val fix = DeviceLocation(it.lat, it.lon, it.city, ip = true)
             saveLast(fix)
-            return fix
+            return@withContext fix
         }
-        return lastKnownStored()
+        lastKnownStored()
     }
 }

@@ -27,13 +27,24 @@
     </key>
     <key name="show-state" type="b">
       <default>false</default>
-      <summary>Append the federal state to the city name</summary>
+      <summary>Append the state or region to the city name</summary>
+    </key>
+    <key name="show-country" type="b">
+      <default>false</default>
+      <summary>Append the country to the city name</summary>
     </key>
     <key name="language" type="s">
       <choices>
         <choice value="system"/>
         <choice value="de"/>
         <choice value="en"/>
+        <choice value="es"/>
+        <choice value="fr"/>
+        <choice value="sv"/>
+        <choice value="nb"/>
+        <choice value="da"/>
+        <choice value="fi"/>
+        <choice value="pl"/>
       </choices>
       <default>"system"</default>
       <summary>UI language (applied after restart)</summary>

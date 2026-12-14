@@ -1,0 +1,1491 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: regenschirm 1.3.0\n"
+"Report-Msgid-Bugs-To: https://github.com/bartkrauler/Regenschirm/issues\n"
+"PO-Revision-Date: 2026-12-02 19:50+0100\n"
+"Last-Translator: Philip\n"
+"Language-Team: Polish\n"
+"Language: pl\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<12 || n%100>14) ? 1 : 2);\n"
+msgid "About Regenschirm"
+msgstr "Informacje o Regenschirm"
+
+msgid "Air quality"
+msgstr "Jakość powietrza"
+
+msgid "+{m} min"
+msgstr "+{m} min"
+
+msgid "Appearance"
+msgstr "Wygląd"
+
+msgid "Append the state, province or region to the city name"
+msgstr "Dopisuj stan, prowincję lub region do nazwy miasta"
+
+msgid "Append the country to the city name"
+msgstr "Dopisuj kraj do nazwy miasta"
+
+msgid "Applies after restart"
+msgstr "Dotyczy po ponownym uruchomieniu"
+
+msgid "As of {time}"
+msgstr "Stan na {time}"
+
+msgid "Automatic"
+msgstr "Automatycznie"
+
+msgid "Autoplay"
+msgstr "Automatyczne odtwarzanie"
+
+msgid "Built with"
+msgstr "Zbudowano przy użyciu"
+
+msgid "Choose location"
+msgstr "Wybierz lokalizację"
+
+msgid "City"
+msgstr "Miasto"
+
+msgid "Cloud cover"
+msgstr "Zachmurzenie"
+
+msgid "Color scheme"
+msgstr "Schemat kolorów"
+
+msgid "Could not load air quality"
+msgstr "Nie udało się wczytać jakości powietrza"
+
+msgid "Could not load current weather"
+msgstr "Nie udało się wczytać bieżącej pogody"
+
+msgid "Could not load the forecast"
+msgstr "Nie udało się wczytać prognozy"
+
+msgid "Could not load the sun and moon data"
+msgstr "Nie udało się wczytać danych dotyczących Słońca i Księżyca"
+
+msgid "Could not load the radar"
+msgstr "Nie udało się wczytać radaru"
+
+msgid "Could not load warnings"
+msgstr "Nie udało się wczytać ostrzeżeń"
+
+msgid "Dark"
+msgstr "Ciemny"
+
+msgid "Day length"
+msgstr "Długość dnia"
+
+msgid "Dew point"
+msgstr "Punkt rosy"
+
+msgid "Dry"
+msgstr "Sucho"
+
+msgid "E"
+msgstr "E"
+
+msgid "Extremely poor"
+msgstr "Niezwykle słaba"
+
+msgid "Fog"
+msgstr "Mgła"
+
+msgid "Fair"
+msgstr "Dostateczna"
+
+msgid "First quarter"
+msgstr "Pierwsza kwadra"
+
+msgid "Fri"
+msgstr "pt."
+
+msgid "Full moon"
+msgstr "Pełnia Księżyca"
+
+msgid "Good"
+msgstr "Dobra"
+
+msgid "Gusts"
+msgstr "Porywy wiatru"
+
+msgid "Hail"
+msgstr "Grad"
+
+msgid "Humidity"
+msgstr "Wilgotność"
+
+msgid "Language"
+msgstr "Język"
+
+msgid "Last quarter"
+msgstr "Ostatnia kwadra"
+
+msgid "Light"
+msgstr "Jasny"
+
+msgid "Loading…"
+msgstr "Wczytywanie…"
+
+msgid "Locating…"
+msgstr "Ustalanie lokalizacji…"
+
+msgid "Location"
+msgstr "Lokalizacja"
+
+msgid "Location unavailable. Choose a city in the settings."
+msgstr "Lokalizacja niedostępna. Wybierz miasto w ustawieniach."
+
+msgid "Location services are disabled. Enable them in the system settings or choose a city."
+msgstr "Usługi lokalizacji są wyłączone. Włącz je w ustawieniach systemowych lub wybierz miasto."
+
+msgid "Location estimated from your IP address"
+msgstr "Lokalizacja oszacowana na podstawie adresu IP"
+
+msgid "Maps"
+msgstr "Mapy"
+
+msgid "Moderate"
+msgstr "Umiarkowana"
+
+msgid "Mon"
+msgstr "pon."
+
+msgid "Moon"
+msgstr "Księżyc"
+
+msgid "My location"
+msgstr "Moja lokalizacja"
+
+msgid "N"
+msgstr "N"
+
+msgid "NE"
+msgstr "NE"
+
+msgid "NW"
+msgstr "NZ"
+
+msgid "New moon"
+msgstr "Nów Księżyca"
+
+msgid "Next 48 hours"
+msgstr "Następne 48 godzin"
+
+msgid "Next days"
+msgstr "Następne dni"
+
+msgid "Nitrogen dioxide"
+msgstr "Dwutlenek azotu"
+
+msgid "No radar data"
+msgstr "Brak danych radarowych"
+
+msgid "No results"
+msgstr "Brak wyników"
+
+msgid "Search failed. Check your connection."
+msgstr "Wyszukiwanie nie powiodło się. Sprawdź połączenie."
+
+msgid "No warnings in your region"
+msgstr "Brak ostrzeżeń w Twoim regionie"
+
+msgid "Now"
+msgstr "Teraz"
+
+msgid "Ozone"
+msgstr "Ozon"
+
+msgid "Pause"
+msgstr "Pauza"
+
+msgid "Play"
+msgstr "Odtwórz"
+
+msgid "Poor"
+msgstr "Słaba"
+
+msgid "Peak precipitation {peak}"
+msgstr "Maksymalne opady {peak}"
+
+msgid "temperature {min} to {max}"
+msgstr "temperatura od {min} do {max}"
+
+msgid "Precipitation"
+msgstr "Opady"
+
+msgid "Precipitation (1 h)"
+msgstr "Opady (1 godz.)"
+
+msgid "Precipitation radar"
+msgstr "Radar opadów"
+
+msgid "Radar"
+msgstr "Radar"
+
+msgid "Pressure"
+msgstr "Ciśnienie"
+
+msgid "Radar covers Germany and nearby areas only"
+msgstr "Radar obejmuje tylko Niemcy i okoliczne obszary"
+
+msgid "Rain"
+msgstr "Deszcz"
+
+msgid "Refresh"
+msgstr "Odśwież"
+
+msgid "S"
+msgstr "S"
+
+msgid "SE"
+msgstr "SE"
+
+msgid "SW"
+msgstr "SW"
+
+msgid "Sat"
+msgstr "sob."
+
+msgid "Search city"
+msgstr "Szukaj miasta"
+
+msgid "Settings"
+msgstr "Ustawienia"
+
+msgid "Show state or region"
+msgstr "Pokaż stan lub region"
+
+msgid "Show country"
+msgstr "Pokaż kraj"
+
+msgid "Sleet"
+msgstr "Deszcz ze śniegiem"
+
+msgid "Snow"
+msgstr "Śnieg"
+
+msgid "Start the radar loop automatically"
+msgstr "Uruchamiaj pętlę radaru automatycznie"
+
+msgid "Sun and moon"
+msgstr "Słońce i Księżyc"
+
+msgid "Sunrise"
+msgstr "Wschód słońca"
+
+msgid "Sunset"
+msgstr "Zachód słońca"
+
+msgid "Sun"
+msgstr "niedz."
+
+msgid "Sunshine (1 h)"
+msgstr "Nasłonecznienie (1 godz.)"
+
+msgid "System"
+msgstr "System"
+
+msgid "Temperature"
+msgstr "Temperatura"
+
+msgid "Thu"
+msgstr "czw."
+
+msgid "Thunderstorm"
+msgstr "Burza"
+
+msgid "Today"
+msgstr "Dziś"
+
+msgid "Try again"
+msgstr "Spróbuj ponownie"
+
+msgid "Tue"
+msgstr "wt."
+
+msgid "Units"
+msgstr "Jednostki"
+
+msgid "Use the device location"
+msgstr "Użyj lokalizacji urządzenia"
+
+msgid "Use my location"
+msgstr "Użyj mojej lokalizacji"
+
+msgid "Very poor"
+msgstr "Bardzo słaba"
+
+msgid "Visibility"
+msgstr "Widoczność"
+
+msgid "W"
+msgstr "Z"
+
+msgid "Waning crescent"
+msgstr "Ubywający sierp"
+
+msgid "Waning gibbous"
+msgstr "Księżyc garbaty ubywający"
+
+msgid "Warnings"
+msgstr "Ostrzeżenia"
+
+msgid "Waxing crescent"
+msgstr "Rosnący sierp"
+
+msgid "Waxing gibbous"
+msgstr "Księżyc garbaty rosnący"
+
+msgid "Crescent"
+msgstr "Sierp"
+
+msgid "Gibbous"
+msgstr "Garbaty księżyc"
+
+msgid "Quarter"
+msgstr "Kwadra"
+
+msgid "Weather data"
+msgstr "Dane pogodowe"
+
+msgid "Wed"
+msgstr "śr."
+
+msgid "Weather forecast and rain radar for Germany, using DWD data via Bright Sky."
+msgstr "Prognoza pogody i radar deszczu dla Niemiec, z danymi DWD za pośrednictwem Bright Sky."
+
+msgid "Wind"
+msgstr "Wiatr"
+
+msgid "from {time}"
+msgstr "od {time}"
+
+msgid "now"
+msgstr "teraz"
+
+msgid "until {time}"
+msgstr "do {time}"
+
+msgid "−{m} min"
+msgstr "−{m} min"
+
+msgid "Active"
+msgstr "Aktywne"
+
+msgid "Background checks"
+msgstr "Sprawdzanie w tle"
+
+msgid "Check for weather warnings and rain in the background"
+msgstr "Sprawdzaj ostrzeżenia pogodowe i deszcz w tle"
+
+msgid "Enabling…"
+msgstr "Włączanie…"
+
+msgid "Extreme"
+msgstr "Ekstremalne"
+
+msgid "High"
+msgstr "Wysoki"
+
+msgid "Low"
+msgstr "Niski"
+
+msgid "Notifications"
+msgstr "Powiadomienia"
+
+msgid "Notify me about new weather warnings"
+msgstr "Powiadamiaj mnie o nowych ostrzeżeniach pogodowych"
+
+msgid "Notify me when rain is expected within the next hour"
+msgstr "Powiadamiaj mnie, gdy w ciągu najbliższej godziny spodziewany jest deszcz"
+
+msgid "Off"
+msgstr "Wyłączone"
+
+msgid "Only while the app is open"
+msgstr "Tylko przy otwartej aplikacji"
+
+msgid "Quit Regenschirm"
+msgstr "Zamknij Regenschirm"
+
+msgid "Rain in about {minutes} minutes"
+msgstr "Deszcz za około {minutes} minut"
+
+msgid "Rain in the next few minutes"
+msgstr "Deszcz w ciągu najbliższych minut"
+
+msgid "Rain in the next hour"
+msgstr "Deszcz w ciągu najbliższej godziny"
+
+msgid "Rain until about {time}"
+msgstr "Deszcz do około {time}"
+
+msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings and radar cover Germany only."
+msgstr "Regenschirm sprawdza co 15 minut, gdy działa w tle. Ostrzeżenia i radar obejmują tylko Niemcy."
+
+msgid "OpenStreetMap contributors"
+msgstr "Współtwórcy OpenStreetMap"
+
+msgid "UV index"
+msgstr "Indeks UV"
+
+msgid "Very high"
+msgstr "Bardzo wysoki"
+
+msgid "Weather warning"
+msgstr "Ostrzeżenie pogodowe"
+
+msgid "Weather warnings"
+msgstr "Ostrzeżenia pogodowe"
+
+msgid "DWD via Bright Sky"
+msgstr "DWD za pośrednictwem Bright Sky"
+
+msgid "Sources: {links}"
+msgstr "Źródła: {links}"
+
+msgid "Show details"
+msgstr "Pokaż szczegóły"
+
+msgid "Current value"
+msgstr "Bieżąca wartość"
+
+msgid "What does it mean?"
+msgstr "Co to oznacza?"
+
+msgid "Colors and limits"
+msgstr "Kolory i wartości graniczne"
+
+msgid "Good to know"
+msgstr "Warto wiedzieć"
+
+msgid "Data source"
+msgstr "Źródło danych"
+
+msgid "{hours} h {minutes} min"
+msgstr "{hours} godz. {minutes} min"
+
+msgid "Wind is the average movement of air near the ground over the past ten minutes. The direction names where the wind comes from: a westerly wind blows from west to east."
+msgstr "Wiatr to średni ruch powietrza przy gruncie w ciągu ostatnich dziesięciu minut. Kierunek oznacza, skąd wieje wiatr: wiatr zachodni wieje z zachodu na wschód."
+
+msgid "Gusts are short-lived peaks in wind speed that can be much stronger than the average wind. The value is the strongest gust of the past ten minutes."
+msgstr "Porywy to krótkotrwałe szczyty prędkości wiatru, które mogą być znacznie silniejsze od średniego wiatru. Wartość oznacza najsilniejszy poryw z ostatnich dziesięciu minut."
+
+msgid "Air pressure is the weight of the atmosphere at sea level. High and low describe relative pressure distributions, not two fixed values. The trend over about three hours shows whether pressure is rising, falling or almost steady."
+msgstr "Ciśnienie powietrza to ciężar atmosfery na poziomie morza. Wyże i niże opisują względne rozkłady ciśnienia, a nie dwie stałe wartości. Tendencja z około trzech godzin pokazuje, czy ciśnienie rośnie, maleje czy pozostaje niemal stałe."
+
+msgid "Visibility is the distance at which distant objects can still be clearly recognised. Fog, rain, snow and dust can reduce it."
+msgstr "Widoczność to odległość, z jakiej wciąż można wyraźnie rozpoznać odległe obiekty. Mogą ją ograniczać mgła, deszcz, śnieg i kurz."
+
+msgid "Relative humidity says how much water vapour the air holds compared with the maximum possible at its current temperature. Warm air can hold much more moisture than cold air."
+msgstr "Wilgotność względna określa, ile pary wodnej znajduje się w powietrzu w porównaniu z maksymalną ilością możliwą w jego aktualnej temperaturze. Ciepłe powietrze może pomieścić znacznie więcej wilgoci niż zimne."
+
+msgid "The dew point is the temperature to which air must cool for its water vapour to condense. Unlike relative humidity, it directly reflects the absolute amount of moisture in the air."
+msgstr "Punkt rosy to temperatura, do której powietrze musi się ochłodzić, aby para wodna się skropliła. W przeciwieństwie do wilgotności względnej bezpośrednio odzwierciedla bezwzględną ilość wilgoci w powietrzu."
+
+msgid "Cloud cover is the proportion of the sky covered by clouds. It does not by itself say whether rain will fall."
+msgstr "Zachmurzenie to część nieba pokryta chmurami. Samo w sobie nie mówi, czy spadnie deszcz."
+
+msgid "Precipitation is the amount measured during the past 60 minutes, not a forecast for the next hour."
+msgstr "Opady to ilość zmierzona w ciągu ostatnich 60 minut, a nie prognoza na następną godzinę."
+
+msgid "Sunshine is the number of minutes with direct sunlight during the past hour. Day length and UV intensity are separate values."
+msgstr "Nasłonecznienie to liczba minut z bezpośrednim światłem słonecznym w ciągu ostatniej godziny. Długość dnia i natężenie UV są odrębnymi wartościami."
+
+msgid "Sunrise is the local time at which the upper edge of the sun appears on the horizon. Times are calculated for the selected location."
+msgstr "Wschód słońca to lokalny czas, w którym górna krawędź Słońca pojawia się na horyzoncie. Czasy są obliczane dla wybranej lokalizacji."
+
+msgid "Sunset is the local time at which the upper edge of the sun disappears below the horizon. Times are calculated for the selected location."
+msgstr "Zachód słońca to lokalny czas, w którym górna krawędź Słońca znika pod horyzontem. Czasy są obliczane dla wybranej lokalizacji."
+
+msgid "Day length is the time between sunrise and sunset. It changes with the season and depends on latitude; the gold intensity merely visualises this variation."
+msgstr "Długość dnia to czas między wschodem a zachodem słońca. Zmienia się z porą roku i zależy od szerokości geograficznej; złote natężenie jedynie wizualizuje tę zmianę."
+
+msgid "The European Air Quality Index summarises several pollutants into one value. Higher values mean worse air quality."
+msgstr "Europejski indeks jakości powietrza podsumowuje kilka zanieczyszczeń w jednej wartości. Wyższe wartości oznaczają gorszą jakość powietrza."
+
+msgid "The UV index measures the strength of sunburn-effective ultraviolet radiation. Higher values require more protection; it is not the same as temperature or sunshine duration."
+msgstr "Indeks UV mierzy siłę promieniowania ultrafioletowego wywołującego poparzenia słoneczne. Wyższe wartości wymagają większej ochrony; nie jest to to samo co temperatura ani czas nasłonecznienia."
+
+msgid "PM2.5 denotes fine particles with an aerodynamic diameter of up to 2.5 micrometres. They can penetrate deep into the respiratory tract; higher concentrations are less favourable."
+msgstr "PM2.5 oznacza drobne cząstki o średnicy aerodynamicznej do 2,5 mikrometra. Mogą one przenikać głęboko do dróg oddechowych; wyższe stężenia są mniej korzystne."
+
+msgid "PM10 denotes particles with an aerodynamic diameter of up to 10 micrometres, including dust and pollen-sized particles."
+msgstr "PM10 oznacza cząstki o średnicy aerodynamicznej do 10 mikrometrów, w tym kurz i cząstki o rozmiarach pyłku."
+
+msgid "Ground-level ozone is an air pollutant and should not be confused with the stratospheric ozone layer that protects us from UV radiation."
+msgstr "Ozon przypowierzchniowy jest zanieczyszczeniem powietrza i nie należy go mylić ze stratosferyczną warstwą ozonu, która chroni nas przed promieniowaniem UV."
+
+msgid "Nitrogen dioxide mainly forms during combustion, especially in road traffic. Higher concentrations indicate more polluted air."
+msgstr "Dwutlenek azotu powstaje głównie podczas spalania, zwłaszcza w ruchu drogowym. Wyższe stężenia wskazują na bardziej zanieczyszczone powietrze."
+
+msgid "The moon phase describes the shape of the illuminated part as seen from Earth. Its illumination is independent of cloud cover and therefore not the same as visibility."
+msgstr "Faza Księżyca opisuje kształt oświetlonej części widzianej z Ziemi. Jej oświetlenie jest niezależne od zachmurzenia i dlatego nie jest tożsame z widocznością."
+
+msgid "The colour scale is a rough orientation for everyday wind speeds, not an official warning level."
+msgstr "Skala kolorów jest zgrubną orientacją dla codziennych prędkości wiatru, a nie oficjalnym poziomem ostrzeżenia."
+
+msgid "A high average wind speed is not required for strong gusts; short peaks can occur even in a moderate breeze."
+msgstr "Do silnych porywów nie jest konieczna wysoka średnia prędkość wiatru; krótkotrwałe szczyty mogą występować nawet przy umiarkowanym wietrze."
+
+msgid "The regional classification is model-based and deliberately leaves uncertain transition situations uncoloured."
+msgstr "Klasyfikacja regionalna opiera się na modelu i celowo pozostawia niepewne sytuacje przejściowe bez koloru."
+
+msgid "A high value is generally favourable; the cause of poor visibility can vary greatly."
+msgstr "Wysoka wartość jest ogólnie korzystna; przyczyna słabej widoczności może być bardzo różna."
+
+msgid "The colour scale is a rough outdoor-comfort orientation. Indoor or health assessments need more context."
+msgstr "Skala kolorów jest zgrubną orientacją dotyczącą komfortu na zewnątrz. Oceny w pomieszczeniach lub zdrowotne wymagają więcej kontekstu."
+
+msgid "A high dew point can make heat feel more oppressive because sweat evaporates more slowly."
+msgstr "Wysoki punkt rosy może sprawiać, że upał wydaje się bardziej duszny, ponieważ pot wolniej odparowuje."
+
+msgid "A completely overcast sky can be dry, while rain can also occur where there are gaps in the clouds."
+msgstr "Całkowicie zachmurzone niebo może być suche, podczas gdy deszcz może występować także tam, gdzie są przerwy w chmurach."
+
+msgid "A short heavy shower can produce more water in one hour than steady light rain over a whole day."
+msgstr "Krótka ulewa może przynieść w ciągu godziny więcej wody niż stały lekki deszcz przez cały dzień."
+
+msgid "Even without sunshine, UV radiation can be strong enough to require protection."
+msgstr "Nawet bez słońca promieniowanie UV może być na tyle silne, że wymaga ochrony."
+
+msgid "Atmospheric refraction and the local horizon can shift the visible time slightly."
+msgstr "Refrakcja atmosferyczna i lokalny horyzont mogą nieznacznie przesunąć widoczny czas."
+
+msgid "Short and long days are a natural seasonal effect, not a quality rating."
+msgstr "Krótkie i długie dni to naturalny efekt sezonowy, a nie ocena jakości dnia."
+
+msgid "Individual pollutants can differ from the overall index; the separate pollutant tiles show more detail."
+msgstr "Poszczególne zanieczyszczenia mogą różnić się od ogólnego indeksu; osobne kafelki zanieczyszczeń pokazują więcej szczegółów."
+
+msgid "UV can be high even when it is cool or partly cloudy. Shade does not replace sun protection."
+msgstr "UV może być wysokie nawet przy chłodnej lub częściowo zachmurzonej pogodzie. Cień nie zastępuje ochrony przeciwsłonecznej."
+
+msgid "The colour bands are a simplified app scale, not a complete official EEA pollutant table."
+msgstr "Pasy kolorów są uproszczoną skalą aplikacji, a nie pełną oficjalną tabelą zanieczyszczeń Europejskiej Agencji Środowiska (EEA)."
+
+msgid "Ozone levels often peak on sunny afternoons because sunlight drives their formation."
+msgstr "Poziomy ozonu często osiągają szczyt w słoneczne popołudnia, ponieważ światło słoneczne napędza jego powstawanie."
+
+msgid "Concentrations are usually higher near busy roads than in open countryside."
+msgstr "Stężenia są zwykle wyższe w pobliżu ruchliwych dróg niż na otwartej wsi."
+
+msgid "A full moon can be hidden by clouds, while a thin crescent is easy to see in a clear sky."
+msgstr "Pełnia Księżyca może być ukryta za chmurami, podczas gdy cienki sierp jest łatwo widoczny na czystym niebie."
+
+msgid "DWD via Bright Sky; regional analysis: DWD ICON via Open-Meteo"
+msgstr "DWD za pośrednictwem Bright Sky; analiza regionalna: DWD ICON za pośrednictwem Open-Meteo"
+
+msgid "Open-Meteo; regional analysis: Open-Meteo"
+msgstr "Open-Meteo; analiza regionalna: Open-Meteo"
+
+msgid "{provider}; regional analysis: Open-Meteo"
+msgstr "{provider}; analiza regionalna: Open-Meteo"
+
+msgid "{provider}; hourly curve: Open-Meteo (CAMS)"
+msgstr "{provider}; przebieg godzinowy: Open-Meteo (CAMS)"
+
+msgid "Weather forecast and rain radar, using national weather services and Open-Meteo."
+msgstr "Prognoza pogody i radar deszczu z wykorzystaniem krajowych służb pogodowych i Open-Meteo."
+
+msgid "The illuminated fraction describes the phase, but not whether the moon is visible through clouds."
+msgstr "Oświetlona część opisuje fazę, ale nie to, czy Księżyc jest widoczny przez chmury."
+
+msgid "The calculated time is {value}."
+msgstr "Obliczony czas to {value}."
+
+msgid "The current value is {value}."
+msgstr "Bieżąca wartość to {value}."
+
+msgid "The current value falls in the range {range}: {meaning}."
+msgstr "Bieżąca wartość mieści się w zakresie {range}: {meaning}."
+
+msgid "No regional pressure analysis is available right now. The value above is the current measured pressure."
+msgstr "Obecnie nie jest dostępna regionalna analiza ciśnienia. Powyższa wartość to bieżące zmierzone ciśnienie."
+
+msgid "High-pressure influence."
+msgstr "Wpływ wyżu."
+
+msgid "Low-pressure influence."
+msgstr "Wpływ niżu."
+
+msgid "The regional pressure field is not clearly assignable to a high or a low."
+msgstr "Regionalnego pola ciśnienia nie można jednoznacznie przypisać do wyżu ani niżu."
+
+msgid "The location is {delta} below the regional median."
+msgstr "Lokalizacja znajduje się o {delta} poniżej regionalnej mediany."
+
+msgid "The location is {delta} above the regional median."
+msgstr "Lokalizacja znajduje się o {delta} powyżej regionalnej mediany."
+
+msgid "The pressure has risen by {delta} over about three hours."
+msgstr "Ciśnienie wzrosło o {delta} w ciągu około trzech godzin."
+
+msgid "The pressure has fallen by {delta} over about three hours."
+msgstr "Ciśnienie spadło o {delta} w ciągu około trzech godzin."
+
+msgid "The pressure has changed very little over about three hours."
+msgstr "Ciśnienie zmieniło się bardzo niewiele w ciągu około trzech godzin."
+
+msgid "The pressure trend is currently unavailable."
+msgstr "Tendencja ciśnienia jest obecnie niedostępna."
+
+msgid "Blue"
+msgstr "Niebieski"
+
+msgid "Red"
+msgstr "Czerwony"
+
+msgid "No tint"
+msgstr "Bez odcienia"
+
+msgid "High-pressure influence"
+msgstr "Wpływ wyżu"
+
+msgid "Low-pressure influence"
+msgstr "Wpływ niżu"
+
+msgid "Transitional or uncertain pressure situation"
+msgstr "Sytuacja ciśnienia przejściowa lub niepewna"
+
+msgid "little wind"
+msgstr "słaby wiatr"
+
+msgid "fresh wind"
+msgstr "umiarkowany wiatr"
+
+msgid "strong wind"
+msgstr "silny wiatr"
+
+msgid "very strong wind"
+msgstr "bardzo silny wiatr"
+
+msgid "little gusts"
+msgstr "słabe porywy"
+
+msgid "fresh gusts"
+msgstr "umiarkowane porywy"
+
+msgid "strong gusts"
+msgstr "silne porywy"
+
+msgid "very strong gusts"
+msgstr "bardzo silne porywy"
+
+msgid "excellent visibility"
+msgstr "doskonała widoczność"
+
+msgid "good visibility"
+msgstr "dobra widoczność"
+
+msgid "limited visibility"
+msgstr "ograniczona widoczność"
+
+msgid "poor visibility"
+msgstr "słaba widoczność"
+
+msgid "very dry"
+msgstr "bardzo suche"
+
+msgid "rather dry"
+msgstr "raczej suche"
+
+msgid "usually comfortable"
+msgstr "zwykle komfortowe"
+
+msgid "rather humid"
+msgstr "raczej wilgotne"
+
+msgid "very humid"
+msgstr "bardzo wilgotne"
+
+msgid "increasingly humid"
+msgstr "coraz bardziej wilgotne"
+
+msgid "often muggy"
+msgstr "często duszne"
+
+msgid "very muggy"
+msgstr "bardzo duszne"
+
+msgid "cloudless light grey to overcast dark grey, with a continuous transition"
+msgstr "bezchmurny jasnoszary do zachmurzonego ciemnoszarego, z ciągłym przejściem"
+
+msgid "almost cloudless"
+msgstr "prawie bezchmurne"
+
+msgid "mostly clear"
+msgstr "przeważnie bezchmurne"
+
+msgid "partly cloudy"
+msgstr "częściowo zachmurzone"
+
+msgid "mostly cloudy"
+msgstr "w większości zachmurzone"
+
+msgid "completely overcast"
+msgstr "całkowicie zachmurzone"
+
+msgid "The sky is {meaning} with {value} cloud cover."
+msgstr "Niebo jest {meaning} przy zachmurzeniu {value}."
+
+msgid "dry"
+msgstr "suche"
+
+msgid "light precipitation"
+msgstr "lekkie opady"
+
+msgid "moderate precipitation"
+msgstr "umiarkowane opady"
+
+msgid "heavy precipitation"
+msgstr "intensywne opady"
+
+msgid "no sunshine"
+msgstr "brak nasłonecznienia"
+
+msgid "little sunshine"
+msgstr "mało nasłonecznienia"
+
+msgid "some sunshine"
+msgstr "trochę nasłonecznienia"
+
+msgid "much sunshine"
+msgstr "dużo nasłonecznienia"
+
+msgid "short day"
+msgstr "krótki dzień"
+
+msgid "medium-length day"
+msgstr "dzień średniej długości"
+
+msgid "long day"
+msgstr "długi dzień"
+
+msgid "low pollution"
+msgstr "niskie zanieczyszczenie"
+
+msgid "moderate pollution"
+msgstr "umiarkowane zanieczyszczenie"
+
+msgid "high pollution"
+msgstr "wysokie zanieczyszczenie"
+
+msgid "very high pollution"
+msgstr "bardzo wysokie zanieczyszczenie"
+
+msgid "extremely high pollution"
+msgstr "ekstremalnie wysokie zanieczyszczenie"
+
+msgid "< {hours} h"
+msgstr "< {hours} godz."
+
+msgid "{from} – < {to} h"
+msgstr "{from} – < {to} godz."
+
+msgid "≥ {hours} h"
+msgstr "≥ {hours} godz."
+
+msgid "Thunderstorm cell"
+msgstr "Komórka burzowa"
+
+msgid "Lightning area"
+msgstr "Obszar wyładowań"
+
+msgid "GNOME Notification Center"
+msgstr "Centrum powiadomień GNOME"
+
+msgid "Replaces the built-in GNOME Weather widget with weather forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed."
+msgstr "Zastępuje wbudowany widżet Pogoda GNOME prognozami pogody, krótkoterminową prognozą radarową deszczu i ostrzeżeniami. Działa także przy zamkniętym Regenschirm."
+
+msgid "Replace GNOME Weather widget"
+msgstr "Zastąp widżet Pogoda GNOME"
+
+msgid "Show Regenschirm in the GNOME notification center"
+msgstr "Pokaż Regenschirm w centrum powiadomień GNOME"
+
+msgid "Status"
+msgstr "Status"
+
+msgid "Log out and back in to activate"
+msgstr "Wyloguj się i zaloguj ponownie, aby aktywować"
+
+msgid "GNOME extensions are disabled"
+msgstr "Rozszerzenia GNOME są wyłączone"
+
+msgid "Disabled in GNOME Extensions"
+msgstr "Wyłączone w Rozszerzeniach GNOME"
+
+msgid "Only available on GNOME Shell"
+msgstr "Dostępne tylko w GNOME Shell"
+
+msgid "Extension error"
+msgstr "Błąd rozszerzenia"
+
+msgid "Could not install extension"
+msgstr "Nie udało się zainstalować rozszerzenia"
+
+msgid "Raining · until about {time}"
+msgstr "Pada deszcz · do około {time}"
+
+msgid "Currently raining"
+msgstr "Obecnie pada deszcz"
+
+msgid "until about {time}"
+msgstr "do około {time}"
+
+msgid "Show the rain radar"
+msgstr "Pokaż radar deszczu"
+
+msgid "Feels like {temp}"
+msgstr "Odczuwalna temperatura {temp}"
+
+msgid "Offline — showing the last data"
+msgstr "Brak połączenia — wyświetlanie ostatnich danych"
+
+msgid "Saved places"
+msgstr "Zapisane miejsca"
+
+msgid "Remove"
+msgstr "Usuń"
+
+msgid "Morning"
+msgstr "Rano"
+
+msgid "Afternoon"
+msgstr "Po południu"
+
+msgid "Evening"
+msgstr "Wieczorem"
+
+msgid "Wind up to {wind}"
+msgstr "Wiatr do {wind}"
+
+msgid "Gusts up to {gusts}"
+msgstr "Porywy do {gusts}"
+
+msgid "feels like {temp}"
+msgstr "odczuwalna temperatura {temp}"
+
+msgid "None"
+msgstr "Brak"
+
+msgid "None to low"
+msgstr "Brak do niskiego"
+
+msgid "Low to moderate"
+msgstr "Od niskiego do umiarkowanego"
+
+msgid "Moderate to high"
+msgstr "Od umiarkowanego do wysokiego"
+
+msgid "Hazel"
+msgstr "Leszczyna"
+
+msgid "Alder"
+msgstr "Olcha"
+
+msgid "Ash"
+msgstr "Jesion"
+
+msgid "Birch"
+msgstr "Brzoza"
+
+msgid "Grasses"
+msgstr "Trawy"
+
+msgid "Rye"
+msgstr "Żyto"
+
+msgid "Mugwort"
+msgstr "Bylica"
+
+msgid "Ragweed"
+msgstr "Ambrozja"
+
+msgid "Pollen"
+msgstr "Pyłek"
+
+msgid "No load"
+msgstr "Brak obciążenia"
+
+msgid "No data"
+msgstr "Brak danych"
+
+msgid "Pollen forecast"
+msgstr "Prognoza pylenia"
+
+msgid "Updated {time}"
+msgstr "Zaktualizowano {time}"
+
+msgid "Today {today} · tomorrow {tomorrow} · day after {dayafter}"
+msgstr "Dziś {today} · jutro {tomorrow} · pojutrze {dayafter}"
+
+msgid "Deutscher Wetterdienst (DWD)"
+msgstr "Deutscher Wetterdienst (DWD)"
+
+msgid "The DWD pollen hazard index combines the expected load for eight pollen types into seven levels, from no load to high load. It is an orientation, not a medical diagnosis."
+msgstr "Indeks zagrożenia pyłkowego DWD łączy oczekiwane obciążenie dla ośmiu rodzajów pyłku w siedmiu poziomach, od braku obciążenia do wysokiego obciążenia. Jest to orientacja, a nie diagnoza medyczna."
+
+msgid "Allergies vary by person and by pollen type; a low overall load can still matter for a specific allergy."
+msgstr "Alergie różnią się w zależności od osoby i rodzaju pyłku; ogólnie niskie obciążenie może mieć znaczenie dla konkretnej alergii."
+
+msgid "Dry for the next 2 hours"
+msgstr "Sucho przez następne 2 godziny"
+
+msgid "4-day text forecast"
+msgstr "4-dniowa prognoza tekstowa"
+
+msgid "5-day forecast"
+msgstr "5-dniowa prognoza"
+
+msgid "All (Minor and above)"
+msgstr "Wszystkie (drobne i wyższe)"
+
+msgid "Asthma"
+msgstr "Astma"
+
+msgid "Bioweather"
+msgstr "Biopogoda"
+
+msgid "Check your allergies to filter the dashboard tile, widget and notifications (leave unchecked for all types)."
+msgstr "Zaznacz swoje alergie, aby odfiltrować kafelek panelu, widżet i powiadomienia (pozostaw bez zaznaczenia, aby uwzględnić wszystkie rodzaje)."
+
+msgid "Circulation"
+msgstr "Krążenie"
+
+msgid "Circulation (high BP)"
+msgstr "Krążenie (wysokie ciśnienie)"
+
+msgid "Circulation (low BP)"
+msgstr "Krążenie (niskie ciśnienie)"
+
+msgid "DWD UV forecast"
+msgstr "Prognoza UV DWD"
+
+msgid "Day after tomorrow"
+msgstr "Pojutrze"
+
+msgid "Day after tomorrow afternoon"
+msgstr "Pojutrze po południu"
+
+msgid "Day after tomorrow morning"
+msgstr "Pojutrze rano"
+
+msgid "Deutscher Wetterdienst (DWD); hourly curve: Open-Meteo (CAMS)"
+msgstr "Deutscher Wetterdienst (DWD); przebieg godzinowy: Open-Meteo (CAMS)"
+
+msgid "Expected load today: {level}"
+msgstr "Oczekiwane obciążenie dziś: {level}"
+
+msgid "Extreme only"
+msgstr "Tylko ekstremalne"
+
+msgid "Filter for this pollen type"
+msgstr "Filtruj według tego rodzaju pyłku"
+
+msgid "Fire danger"
+msgstr "Zagrożenie pożarowe"
+
+msgid "Forest fire danger"
+msgstr "Ryzyko pożaru lasu"
+
+msgid "General well-being"
+msgstr "Ogólne samopoczucie"
+
+msgid "German only"
+msgstr "Tylko po niemiecku"
+
+msgid "Health & environment"
+msgstr "Zdrowie i środowisko"
+
+msgid "High pollen load"
+msgstr "Wysokie obciążenie pyłkowe"
+
+msgid "High risk"
+msgstr "Wysokie ryzyko"
+
+msgid "Local forestry authorities issue official bans and warnings; always follow local signs and rules in forests."
+msgstr "Lokalne władze leśne wydają oficjalne zakazy i ostrzeżenia; zawsze przestrzegaj lokalnych znaków i zasad w lasach."
+
+msgid "Low risk"
+msgstr "Niskie ryzyko"
+
+msgid "Max"
+msgstr "Maks."
+
+msgid "Mean global solar irradiance (1 h)"
+msgstr "Średnie globalne promieniowanie słoneczne (1 godz.)"
+
+msgid "Minimum warning level"
+msgstr "Minimalny poziom ostrzeżenia"
+
+msgid "Moderate and above"
+msgstr "Umiarkowane i wyższe"
+
+msgid "No influence"
+msgstr "Brak wpływu"
+
+msgid "No significant hazards"
+msgstr "Brak istotnych zagrożeń"
+
+msgid "Notify me in the morning when pollen load is high"
+msgstr "Powiadamiaj mnie rano, gdy obciążenie pyłkowe jest wysokie"
+
+msgid "Notify me when a thunderstorm is active or approaching within an hour"
+msgstr "Powiadamiaj mnie, gdy burza jest aktywna lub zbliża się w ciągu godziny"
+
+msgid "Outlook"
+msgstr "Perspektywy"
+
+msgid "Pollen alert: {kind}"
+msgstr "Alarm pyłkowy: {kind}"
+
+msgid "Positive influence"
+msgstr "Pozytywny wpływ"
+
+msgid "Recommendations"
+msgstr "Zalecenia"
+
+msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms and pollen depend on the national service covering your location."
+msgstr "Regenschirm sprawdza co 15 minut, gdy działa w tle. Ostrzeżenia, radar, burze i pyłek zależą od krajowej służby obejmującej Twoją lokalizację."
+
+msgid "Rheumatism"
+msgstr "Reumatyzm"
+
+msgid "Rheumatism (degen.)"
+msgstr "Reumatyzm (zwyrodnieniowy)"
+
+msgid "Rheumatism (inflamm.)"
+msgstr "Reumatyzm (zapalny)"
+
+msgid "Severe and above"
+msgstr "Poważne i wyższe"
+
+msgid "Station {name}"
+msgstr "Stacja {name}"
+
+msgid "Station {station}"
+msgstr "Stacja {station}"
+
+msgid "Station {station} ({dist} km) · {date}"
+msgstr "Stacja {station} ({dist} km) · {date}"
+
+msgid "Station {station} · Forecast {day}"
+msgstr "Stacja {station} · Prognoza {day}"
+
+msgid "Synoptic situation"
+msgstr "Sytuacja synoptyczna"
+
+msgid "The DWD Forest Fire Danger Index (WBI) estimates the meteorological fire risk in forests on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "Indeks zagrożenia pożarowego lasów DWD (WBI) ocenia meteorologiczne ryzyko pożaru lasów w pięciostopniowej skali od 1 (bardzo niskie) do 5 (bardzo wysokie)."
+
+msgid "The DWD bioweather forecast assesses how current weather changes may affect circulation, migraine, rheumatism and respiratory conditions."
+msgstr "Prognoza biopogody DWD ocenia, jak bieżące zmiany pogody mogą wpływać na krążenie, migrenę, reumatyzm i dolegliwości dróg oddechowych."
+
+msgid "Thermal"
+msgstr "Termiczne"
+
+msgid "Thermal stress"
+msgstr "Stres termiczny"
+
+msgid "Thunderstorm in about {minutes} minutes"
+msgstr "Burza za około {minutes} minut"
+
+msgid "Thunderstorm in the next few minutes"
+msgstr "Burza w ciągu najbliższych minut"
+
+msgid "Thunderstorm in your area"
+msgstr "Burza w Twojej okolicy"
+
+msgid "Thunderstorm nearby"
+msgstr "Burza w pobliżu"
+
+msgid "Thunderstorm nearby · until about {time}"
+msgstr "Burza w pobliżu · do około {time}"
+
+msgid "Thunderstorms"
+msgstr "Burze"
+
+msgid "Today (peak around {time})"
+msgstr "Dziś (szczyt około {time})"
+
+msgid "Today morning"
+msgstr "Dziś rano"
+
+msgid "Today's effects"
+msgstr "Dzisiejszy wpływ"
+
+msgid "Tomorrow"
+msgstr "Jutro"
+
+msgid "Tomorrow afternoon"
+msgstr "Jutro po południu"
+
+msgid "Tomorrow morning"
+msgstr "Jutro rano"
+
+msgid "Until about {time}"
+msgstr "Do około {time}"
+
+msgid "Very low"
+msgstr "Bardzo niskie"
+
+msgid "Warning area (tap for details)"
+msgstr "Obszar ostrzeżenia (dotknij, aby zobaczyć szczegóły)"
+
+msgid "Warning outlook"
+msgstr "Perspektywy ostrzeżeń"
+
+msgid "Warning outlook (48 h)"
+msgstr "Perspektywy ostrzeżeń (48 godz.)"
+
+msgid "Weather report"
+msgstr "Raport pogodowy"
+
+msgid "Weather report · {area}"
+msgstr "Raport pogodowy · {area}"
+
+msgid "Weather sensitivity varies from person to person; the forecast is a general medical-meteorological orientation rather than medical advice."
+msgstr "Wrażliwość na pogodę różni się między osobami; prognoza jest ogólną orientacją medyczno-meteorologiczną, a nie poradą medyczną."
+
+msgid "Weather situation (DWD)"
+msgstr "Sytuacja pogodowa (DWD)"
+
+msgid "Well-being"
+msgstr "Samopoczucie"
+
+msgid "Customize"
+msgstr "Dostosuj"
+
+msgid "Details"
+msgstr "Szczegóły"
+
+msgid "Measurements"
+msgstr "Pomiary"
+
+msgid "General"
+msgstr "Ogólne"
+
+msgid "Health and hazards"
+msgstr "Zdrowie i zagrożenia"
+
+msgid "High {high} · Low {low}"
+msgstr "Maks. {high} · Min. {low}"
+
+msgid "Only appears at danger level 3 and above."
+msgstr "Pojawia się tylko od poziomu zagrożenia 3."
+
+msgid "Only appears when a hazard is forecast."
+msgstr "Pojawia się tylko przy prognozowanym zagrożeniu."
+
+msgid "Pin to the top"
+msgstr "Przypnij na górze"
+
+msgid "Pinned favourites appear at the top of the current weather card. Up to four fit; a fifth replaces the oldest."
+msgstr "Przypięte ulubione pojawiają się u góry bieżącej karty pogody. Mieszczą się maksymalnie cztery; piąte zastępuje najstarsze."
+
+msgid "Reset to defaults"
+msgstr "Przywróć domyślne"
+
+msgid "Show on the dashboard"
+msgstr "Pokaż na panelu"
+
+msgid "Tiles"
+msgstr "Kafelki"
+
+msgid "Uses your personal pollen filter."
+msgstr "Uwzględnia Twój osobisty filtr pyłkowy."
+
+msgid "Weather"
+msgstr "Pogoda"
+
+msgid "Radar intensity"
+msgstr "Intensywność radaru"
+
+msgid "High pressure"
+msgstr "Wyż"
+
+msgid "Individual pollutants can differ from the overall index; the pollutant list above shows the main components."
+msgstr "Poszczególne zanieczyszczenia mogą różnić się od ogólnego indeksu; lista zanieczyszczeń powyżej pokazuje główne składniki."
+
+msgid "Low pressure"
+msgstr "Niż"
+
+msgid "Pollutants"
+msgstr "Zanieczyszczenia"
+
+msgid "Sun times"
+msgstr "Czasy słoneczne"
+
+msgid "Sunrise and sunset mark the local times at which the upper edge of the sun crosses the horizon. Day length is the span between them."
+msgstr "Wschód i zachód słońca oznaczają lokalne czasy, w których górna krawędź Słońca przekracza horyzont. Długość dnia to czas między nimi."
+
+msgid "Tint the window to match the current weather"
+msgstr "Lekko zabarw okno, aby pasowało do bieżącej pogody"
+
+msgid "Weather background"
+msgstr "Tło pogodowe"
+
+msgid "Past weather"
+msgstr "Pogoda z przeszłości"
+
+msgid "Date"
+msgstr "Data"
+
+msgid "Day"
+msgstr "Dzień"
+
+msgid "Month"
+msgstr "Miesiąc"
+
+msgid "Period"
+msgstr "Okres"
+
+msgid "Last 5 years"
+msgstr "Ostatnie 5 lat"
+
+msgid "January"
+msgstr "Styczeń"
+
+msgid "February"
+msgstr "Luty"
+
+msgid "March"
+msgstr "Marzec"
+
+msgid "April"
+msgstr "Kwiecień"
+
+msgid "May"
+msgstr "Maj"
+
+msgid "June"
+msgstr "Czerwiec"
+
+msgid "July"
+msgstr "Lipiec"
+
+msgid "August"
+msgstr "Sierpień"
+
+msgid "September"
+msgstr "Wrzesień"
+
+msgid "October"
+msgstr "Październik"
+
+msgid "November"
+msgstr "Listopad"
+
+msgid "December"
+msgstr "Grudzień"
+
+msgid "Sunshine"
+msgstr "Nasłonecznienie"
+
+msgid "Sunshine · {hours} h"
+msgstr "Nasłonecznienie · {hours} godz."
+
+msgid "Temperature · Range {min} – {max}"
+msgstr "Temperatura · Zakres od {min} do {max}"
+
+msgid "{rainy} of {total} years with rain"
+msgstr "{rainy} z {total} lat z deszczem"
+
+msgid "Precipitation · Average {avg}"
+msgstr "Opady · Średnia {avg}"
+
+msgid "Sunshine · Range {min} h – {max} h"
+msgstr "Nasłonecznienie · Zakres od {min} godz. do {max} godz."
+
+msgid "This date is not in the past yet"
+msgstr "Ta data jeszcze nie jest w przeszłości"
+
+msgid "Could not load historical weather"
+msgstr "Nie udało się wczytać historycznych danych pogodowych"
+
+msgid "No historical data available for this location"
+msgstr "Brak dostępnych danych historycznych dla tej lokalizacji"
+
+msgid "Radar coverage"
+msgstr "Zasięg radaru"
+
+msgid "Small (100 km)"
+msgstr "Mały (100 km)"
+
+msgid "Medium (150 km)"
+msgstr "Średni (150 km)"
+
+msgid "Large (200 km)"
+msgstr "Duży (200 km)"
+
+msgid "Maximum (500 km)"
+msgstr "Maksymalny (500 km)"
+
+msgid "Larger area = slower download. Small is fastest and kindest to the providers."
+msgstr "Większy obszar = wolniejsze pobieranie. Mały jest najszybszy i najłagodniejszy dla dostawców."
+
+msgid "Radar coverage depends on the national weather service"
+msgstr "Zasięg radaru zależy od krajowej służby pogodowej"
+
+msgid "Reset north"
+msgstr "Przywróć północ"
+
+msgid "Center on location"
+msgstr "Wyśrodkuj na lokalizacji"
+
+msgid "About"
+msgstr "Informacje"
+
+msgid "Free and open-source weather app (GPL-3.0-or-later)."
+msgstr "Darmowa aplikacja pogodowa o otwartym kodzie źródłowym (GPL-3.0-or-later)."
+
+msgid "Built with Rust, Jetpack Compose and MapLibre."
+msgstr "Zbudowano przy użyciu Rust, Jetpack Compose i MapLibre."
+
+msgid "min"
+msgstr "min"
+
+msgid "Regenschirm"
+msgstr "Regenschirm"
+
+msgid "Deutscher Wetterdienst (DWD) via Bright Sky"
+msgstr "Deutscher Wetterdienst (DWD) za pośrednictwem Bright Sky"
+
+msgid "Open-Meteo (CAMS)"
+msgstr "Open-Meteo (CAMS)"
+
+msgid "sunrise-sunset.org"
+msgstr "sunrise-sunset.org"
+
+msgid "English"
+msgstr "Angielski"
+
+msgid "Deutsch"
+msgstr "Niemiecki"
+
+msgid "Back"
+msgstr "Wstecz"
+
+msgid "Back to start"
+msgstr "Wróć na początek"
+
+msgid "Close"
+msgstr "Zamknij"
+
+msgid "Average"
+msgstr "Średnia"
+
+msgid "Search"
+msgstr "Szukaj"
+
+msgid "Notify me about high pollen loads"
+msgstr "Powiadamiaj mnie o wysokim obciążeniu pyłkowym"
+
+msgid "Leave all unchecked to show every pollen type."
+msgstr "Pozostaw wszystko bez zaznaczenia, aby pokazać każdy rodzaj pyłku."
+
+msgid "Your pollen types"
+msgstr "Twoje rodzaje pyłku"
+
+msgid "Peak today"
+msgstr "Szczyt dziś"
+
+msgid "Trend"
+msgstr "Tendencja"
+
+msgid "Change"
+msgstr "Zmiana"
+
+msgid "Rainy days"
+msgstr "Dni deszczowe"
+
+msgid "Single year"
+msgstr "Pojedynczy rok"
+
+msgid "Search results"
+msgstr "Wyniki wyszukiwania"
+
+msgid "Search city (voice)"
+msgstr "Szukaj miasta (głosowo)"
+
+msgid "Hourly"
+msgstr "Godzinowo"
+
+msgid "Rain radar"
+msgstr "Radar deszczu"
+
+msgid "Data sources"
+msgstr "Źródła danych"
+
+msgid "Coverage"
+msgstr "Zasięg"
+
+msgid "UV forecast"
+msgstr "Prognoza UV"
+
+msgid "Warnings (short term)"
+msgstr "Ostrzeżenia (krótkoterminowe)"
+
+msgid "Warnings (medium term)"
+msgstr "Ostrzeżenia (średnioterminowe)"
+
+msgid "Could not determine location"
+msgstr "Nie udało się ustalić lokalizacji"
+
+msgid "Could not load past weather"
+msgstr "Nie udało się wczytać przeszłej pogody"
+
+msgid "Could not load the weather report"
+msgstr "Nie udało się wczytać raportu pogodowego"
+
+msgid "Rising"
+msgstr "Rosnące"
+
+msgid "Falling"
+msgstr "Malejące"
+
+msgid "Steady"
+msgstr "Stałe"
+
+msgid "Unknown"
+msgstr "Nieznane"
+
+msgid "Flood"
+msgstr "Powódź"
+
+msgid "Police"
+msgstr "Policja"
+
+msgid "UV index up to {uv}"
+msgstr "Indeks UV do {uv}"
+
+msgid "Pollen: {kind} ({level})"
+msgstr "Pyłek: {kind} ({level})"
+
+msgid "Civil protection warnings"
+msgstr "Ostrzeżenia obrony cywilnej"
+
+msgid "All-clear"
+msgstr "Odwołanie alarmu"
+
+msgid "PM2.5"
+msgstr "PM2.5"
+
+msgid "PM10"
+msgstr "PM10"
+
+msgid "Unpin"
+msgstr "Odepnij"
+
+msgid "Pinned"
+msgstr "Przypięte"
+
+msgid "Jump to now"
+msgstr "Przejdź do teraz"
+

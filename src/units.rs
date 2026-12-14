@@ -16,14 +16,19 @@ pub fn from_settings(s: &Settings) -> Units {
         &s.string("unit-pressure"),
         &s.string("unit-precipitation"),
         &s.string("unit-visibility"),
-        crate::i18n::is_german(s),
+        crate::i18n::resolved_lang(s).uses_decimal_comma(),
         system_clock_12h(),
     )
 }
 
-/// Is the UI German? Kept for callers that only need the decimal comma.
+/// Is the UI German? Kept for callers that only need the DWD alert language.
 pub fn is_german(s: &Settings) -> bool {
     crate::i18n::is_german(s)
+}
+
+/// Resolved UI language code ("de", "fr", …) for Nominatim/widget config.
+pub fn lang_code(s: &Settings) -> &'static str {
+    crate::i18n::lang_code(s)
 }
 
 /// Does the desktop use a 12-hour clock? A Flatpak's GSettings only ever sees

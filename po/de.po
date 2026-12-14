@@ -23,8 +23,11 @@ msgstr "+{m} min"
 msgid "Appearance"
 msgstr "Darstellung"
 
-msgid "Append the state to the city name"
-msgstr "Bundesland hinter dem Stadtnamen anzeigen"
+msgid "Append the state, province or region to the city name"
+msgstr "Bundesland, Staat oder Region hinter dem Ortsnamen anzeigen"
+
+msgid "Append the country to the city name"
+msgstr "Land hinter dem Ortsnamen anzeigen"
 
 msgid "Applies after restart"
 msgstr "Gilt nach Neustart"
@@ -251,8 +254,11 @@ msgstr "Stadt suchen"
 msgid "Settings"
 msgstr "Einstellungen"
 
-msgid "Show state"
-msgstr "Bundesland anzeigen"
+msgid "Show state or region"
+msgstr "Bundesland / Region anzeigen"
+
+msgid "Show country"
+msgstr "Land anzeigen"
 
 msgid "Sleet"
 msgstr "Schneeregen"

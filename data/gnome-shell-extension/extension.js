@@ -465,7 +465,8 @@ class RegenschirmSection extends St.Button {
             prev.lat !== next.lat ||
             prev.lon !== next.lon ||
             prev.place !== next.place ||
-            prev.show_state !== next.show_state;
+            prev.show_state !== next.show_state ||
+            prev.show_country !== next.show_country;
 
         if (locChanged)
             this._resolveLocation(true);
@@ -925,7 +926,8 @@ class RegenschirmSection extends St.Button {
                         const done = () => {
                             this._data.tAlerts = Date.now();
                             const apiPlace = r.location?.name;
-                            if (apiPlace && this._location && this._location.source !== 'city') {
+                            if (apiPlace && this._location &&
+                                this._location.source !== 'city' && !this._location.place) {
                                 const state = r.location?.state;
                                 this._location.place = this._config.show_state && state &&
                                     state.toLowerCase() !== apiPlace.toLowerCase()
@@ -1131,12 +1133,12 @@ class RegenschirmSection extends St.Button {
         if (this._destroyed)
             return;
 
-        const de = Logic.isGerman(this._config);
+        const lang = Logic.resolveLanguage(this._config);
         const tempUnit = this._config.unit_temperature ?? 'c';
         const windUnit = this._config.unit_wind ?? 'kmh';
         const nowMs = Date.now();
 
-        this._placeLabel.text = this._location?.place || Logic.t('myLocation', de);
+        this._placeLabel.text = this._location?.place || Logic.t('myLocation', lang);
 
         const stampMs = this._data.current?.weather?.timestamp
             ? Date.parse(this._data.current.weather.timestamp)
@@ -1144,14 +1146,14 @@ class RegenschirmSection extends St.Button {
         this._stampLabel.text = !Number.isNaN(stampMs) ? Logic.formatClock(stampMs) : '';
 
         if (!this._location) {
-            this._showStatus(Logic.t('noLocation', de));
+            this._showStatus(Logic.t('noLocation', lang));
             return;
         }
 
         if (!this._data.current && !this._data.weather) {
             this._showStatus(this._data.loading
-                ? Logic.t('loading', de)
-                : Logic.t('unavailable', de));
+                ? Logic.t('loading', lang)
+                : Logic.t('unavailable', lang));
             return;
         }
 
@@ -1163,8 +1165,8 @@ class RegenschirmSection extends St.Button {
         const cur = this._data.current?.weather;
         if (cur) {
             this._heroIcon.gicon = this._fileIcon(Logic.weatherIcon(cur.icon));
-            this._heroTemp.text = Logic.formatHeroTemp(cur.temperature, tempUnit, de);
-            this._heroCond.text = Logic.conditionText(cur.condition, de);
+            this._heroTemp.text = Logic.formatHeroTemp(cur.temperature, tempUnit, lang);
+            this._heroCond.text = Logic.conditionText(cur.condition, lang);
             this._heroCond.visible = this._heroCond.text.length > 0;
 
             if (hourly.tmin !== null && hourly.tmax !== null) {
@@ -1176,7 +1178,7 @@ class RegenschirmSection extends St.Button {
             }
 
             const wind = Logic.formatWindSummary(
-                cur.wind_speed_10, cur.wind_direction_10, cur.wind_gust_speed_10, windUnit, de
+                cur.wind_speed_10, cur.wind_direction_10, cur.wind_gust_speed_10, windUnit, lang
             );
             this._windLabel.text = wind;
             this._windBox.visible = wind.length > 0;
@@ -1191,7 +1193,7 @@ class RegenschirmSection extends St.Button {
         this._setWeatherBackground(bg);
 
         // DWD + civil alert pill (only when active)
-        const alert = Logic.pickTopAlert(this._data.alerts, nowMs, de);
+        const alert = Logic.pickTopAlert(this._data.alerts, nowMs, lang);
         if (alert) {
             if (alert.civil)
                 this.add_style_class_name('rs-civil-alert');
@@ -1220,7 +1222,7 @@ class RegenschirmSection extends St.Button {
         const stormText = stormsFresh
             ? Logic.formatStormNowcast(
                 Logic.decodeStormNowcast(this._data.storms, this._location.lat, this._location.lon, nowMs),
-                de
+                lang
             )
             : null;
         if (stormText) {
@@ -1233,7 +1235,7 @@ class RegenschirmSection extends St.Button {
         // Radar nowcast (hidden when stale or outside DE coverage)
         const radarFresh = this._data.radar && (nowMs - this._data.tRadar < NOWCAST_MAX_AGE_MS);
         const nowcast = radarFresh
-            ? Logic.formatNowcast(Logic.decodeRadarNowcast(this._data.radar, nowMs), de)
+            ? Logic.formatNowcast(Logic.decodeRadarNowcast(this._data.radar, nowMs), lang)
             : null;
         if (nowcast) {
             this._nowcastLabel.text = nowcast.text;
@@ -1294,7 +1296,7 @@ class RegenschirmSection extends St.Button {
         }
 
         // Contextual footer: sunrise/sunset + UV/AQI/Pollen only when elevated
-        const meta = Logic.buildMetaLine(this._data.sun, this._data.air, nowMs, de, {
+        const meta = Logic.buildMetaLine(this._data.sun, this._data.air, nowMs, lang, {
             dwdUvResp: this._data.dwdUv,
             pollenResp: this._data.pollen,
             config: this._config,

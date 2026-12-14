@@ -120,7 +120,7 @@ pub fn check_notifications(
     hour: u32,
 ) -> NotificationCheckResult {
     let now_ts = now.timestamp();
-    let de = units.comma;
+    let de = crate::i18n::lang().is_german();
     let mut result = NotificationCheckResult {
         events: Vec::new(),
         notified_alerts: settings.notified_alerts.clone(),

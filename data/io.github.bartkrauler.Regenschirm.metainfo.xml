@@ -7,6 +7,13 @@
   <name>Regenschirm</name>
   <summary>Weather forecast and rain radar</summary>
   <summary xml:lang="de">Wettervorhersage und Regenradar</summary>
+  <summary xml:lang="es">Pronóstico del tiempo y radar de lluvia</summary>
+  <summary xml:lang="fr">Prévisions météo et radar de pluie</summary>
+  <summary xml:lang="sv">Väderprognos och regnradar</summary>
+  <summary xml:lang="nb">Værvarsel og regnradar</summary>
+  <summary xml:lang="da">Vejrudsigt og regnradar</summary>
+  <summary xml:lang="fi">Sääennuste ja sadetutka</summary>
+  <summary xml:lang="pl">Prognoza pogody i radar opadów</summary>
 
   <developer id="io.github.bartkrauler">
     <name>Philip</name>
@@ -24,6 +31,27 @@
       nationaler Wetterdienste (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI,
       NOAA/NWS und ECCC) und Open-Meteo als Rückfall, Luftqualität von Open-Meteo (CAMS)
       sowie Sonnen- und Monddaten von sunrise-sunset.org.
+    </p>
+    <p xml:lang="es">
+      Regenschirm es una app meteorológica GTK4/libadwaita que usa servicios meteorológicos nacionales (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS y ECCC) con Open-Meteo como alternativa, calidad del aire de Open-Meteo (CAMS) y datos del sol y la luna de sunrise-sunset.org.
+    </p>
+    <p xml:lang="fr">
+      Regenschirm est une application météo GTK4/libadwaita utilisant des services météorologiques nationaux (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS et ECCC) avec Open-Meteo en secours, la qualité de l'air d'Open-Meteo (CAMS) et les données soleil/lune de sunrise-sunset.org.
+    </p>
+    <p xml:lang="sv">
+      Regenschirm är en GTK4/libadwaita-väderapp som använder nationella vädertjänster (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS och ECCC) med Open-Meteo som reserv, luftkvalitet från Open-Meteo (CAMS) och sol- och måndata från sunrise-sunset.org.
+    </p>
+    <p xml:lang="nb">
+      Regenschirm er en GTK4/libadwaita-værapp som bruker nasjonale værtjenester (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS og ECCC) med Open-Meteo som reserve, luftkvalitet fra Open-Meteo (CAMS) og sol- og måndata fra sunrise-sunset.org.
+    </p>
+    <p xml:lang="da">
+      Regenschirm er en GTK4/libadwaita-vejrapp, der bruger nationale vejrtjenester (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS og ECCC) med Open-Meteo som reserve, luftkvalitet fra Open-Meteo (CAMS) og sol- og måndata fra sunrise-sunset.org.
+    </p>
+    <p xml:lang="fi">
+      Regenschirm on GTK4/libadwaita-sääsovellus, joka käyttää kansallisia säpalveluita (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS ja ECCC), Open-Meteoa varajärjestelmänä, ilmanlaatua Open-Meteosta (CAMS) sekä auringon ja kuun tietoja sunrise-sunset.orgista.
+    </p>
+    <p xml:lang="pl">
+      Regenschirm to aplikacja pogodowa GTK4/libadwaita wykorzystująca krajowe serwisy pogodowe (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS i ECCC) z Open-Meteo jako zapasem, jakość powietrza z Open-Meteo (CAMS) oraz dane o słońcu i księżycu z sunrise-sunset.org.
     </p>
     <ul>
       <li>Current conditions, 48-hour chart (rain, sleet, snow, hail) and 10-day outlook</li>

@@ -37,6 +37,11 @@ struct State {
     lat: f64,
     lon: f64,
     place: String,
+    place_state: Option<String>,
+    place_country: Option<String>,
+    /// The place name was resolved (manual city or reverse geocode).
+    place_resolved: bool,
+    used_nominatim: bool,
     have_location: bool,
     /// The place came from the device, not from a city the user picked.
     automatic: bool,
@@ -358,7 +363,9 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
 
     let ctx = Ctx {
         state: Rc::new(RefCell::new(State {
-            lat: 0.0, lon: 0.0, place: tr("My location"), have_location: false,
+            lat: 0.0, lon: 0.0, place: tr("My location"),
+            place_state: None, place_country: None, place_resolved: false, used_nominatim: false,
+            have_location: false,
             automatic: false, ip_location: false, t_location: None,
             units, tz, current: None, weather: None, alerts: None,
             air: None, uv: None, sun: None, pressure: None, pollen: None,
@@ -528,22 +535,23 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
                 }
             } else if key == "language" || key == "location-mode" || key.starts_with("city-") {
                 c.sync_widget_config(None);
-            } else if key == "show-state" {
-                let (place, hint, automatic, have_location, lat, lon) = {
+            } else if key == "show-state" || key == "show-country" {
+                let (place, hint, country, automatic, have_location, lat, lon) = {
                     let s = c.state.borrow();
                     (
                         s.place.clone(),
-                        s.report_state.clone(),
+                        s.place_state.clone().or_else(|| s.report_state.clone()),
+                        s.place_country.clone(),
                         s.automatic,
                         s.have_location,
                         s.lat,
                         s.lon,
                     )
                 };
-                c.set_place(&place, hint.as_deref());
-                let display = c.display_place(&place, hint.as_deref());
+                c.set_place(&place, hint.as_deref(), country.as_deref());
+                let widget_raw = { widget_place(&c.state.borrow()) };
                 c.sync_widget_config(
-                    (automatic && have_location).then_some((lat, lon, display.as_str())),
+                    (automatic && have_location).then_some((lat, lon, widget_raw.as_str())),
                 );
             }
         })
@@ -683,8 +691,7 @@ fn location_popover(
 
     {
         let s = settings.clone();
-        // German marks the UI language, including via the system language.
-        let lang = if crate::units::is_german(settings) { "de" } else { "en" };
+        let lang = crate::units::lang_code(settings);
         let results = results.clone();
         let popover = popover.downgrade();
         let on_city = Rc::clone(&on_city);
@@ -835,6 +842,24 @@ fn location_popover(
 
 /// Rebuilds the saved-place rows from GSettings + cached mini-weather. Remove
 /// buttons re-enter this helper so the list always matches storage.
+/// Raw stored place for the GNOME Shell widget config so it applies the
+/// show-state/show-country preference itself. Empty while an automatic place
+/// is still unresolved, so the widget keeps its placeholder instead of
+/// freezing a "My location" label.
+fn widget_place(s: &State) -> String {
+    if s.automatic && (!s.place_resolved || s.place.is_empty() || s.place == tr("My location")) {
+        return String::new();
+    }
+    let hint = s.place_state.as_deref().or(s.report_state.as_deref());
+    let parts: Vec<&str> = [Some(s.place.as_str()), hint, s.place_country.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    parts.join(", ")
+}
+
 fn fill_saved(list: &gtk::ListBox, container: &gtk::Box, settings: &Settings, units: &Units) {
     while let Some(child) = list.first_child() {
         list.remove(&child);
@@ -868,7 +893,9 @@ fn fill_saved(list: &gtk::ListBox, container: &gtk::Box, settings: &Settings, un
         let label = gtk::Label::new(Some(&crate::location::format_place(
             &place.name,
             None,
+            None,
             settings.boolean("show-state"),
+            settings.boolean("show-country"),
         )));
         label.set_xalign(0.0);
         label.set_hexpand(true);
@@ -1092,12 +1119,17 @@ impl Ctx {
                         c.toast(&msg);
                     } else {
                         // Keep the place that matches the data still on screen.
-                        let (have_location, place, hint) = {
+                        let (have_location, place, hint, country) = {
                             let s = c.state.borrow();
-                            (s.have_location, s.place.clone(), s.report_state.clone())
+                            (
+                                s.have_location,
+                                s.place.clone(),
+                                s.place_state.clone().or_else(|| s.report_state.clone()),
+                                s.place_country.clone(),
+                            )
                         };
                         if have_location {
-                            c.set_place(&place, hint.as_deref());
+                            c.set_place(&place, hint.as_deref(), country.as_deref());
                         }
                         c.toast(&msg);
                         if !have_location {
@@ -1110,16 +1142,24 @@ impl Ctx {
         });
     }
 
-    fn set_place(&self, place: &str, state_hint: Option<&str>) {
-        self.city_label.set_text(&self.display_place(place, state_hint));
+    fn set_place(&self, place: &str, state_hint: Option<&str>, country_hint: Option<&str>) {
+        self.city_label
+            .set_text(&self.display_place(place, state_hint, country_hint));
     }
 
-    /// Stored place name with the user's state/country preference applied.
-    fn display_place(&self, place: &str, state_hint: Option<&str>) -> String {
+    /// Stored place name with the user's state/region/country preference applied.
+    fn display_place(&self, place: &str, state_hint: Option<&str>, country_hint: Option<&str>) -> String {
         // The automatic placeholder is not a city; appending a state would read
         // "My location, North Rhine-Westphalia".
         let hint = if place == tr("My location") { None } else { state_hint };
-        location::format_place(place, hint, self.settings.boolean("show-state"))
+        let country = if place == tr("My location") { None } else { country_hint };
+        location::format_place(
+            place,
+            hint,
+            country,
+            self.settings.boolean("show-state"),
+            self.settings.boolean("show-country"),
+        )
     }
 
     fn capabilities(&self) -> regenschirm_core::provider::Capabilities {
@@ -1159,7 +1199,7 @@ impl Ctx {
         if win.visible_dialog().is_some() {
             return;
         }
-        let (have_location, lat, lon, tz, place, hint, units) = {
+        let (have_location, lat, lon, tz, place, hint, country, units) = {
             let s = self.state.borrow();
             (
                 s.have_location,
@@ -1167,14 +1207,15 @@ impl Ctx {
                 s.lon,
                 s.tz.clone(),
                 s.place.clone(),
-                s.report_state.clone(),
+                s.place_state.clone().or_else(|| s.report_state.clone()),
+                s.place_country.clone(),
                 s.units,
             )
         };
         if !have_location {
             return;
         }
-        let place = self.display_place(&place, hint.as_deref());
+        let place = self.display_place(&place, hint.as_deref(), country.as_deref());
         super::history::show_dialog(&win, lat, lon, tz, place, units);
     }
 
@@ -1237,6 +1278,8 @@ impl Ctx {
             s.ip_location = false;
             s.t_location = None;
             s.place = tr("My location");
+            s.place_state = None; s.place_country = None;
+            s.place_resolved = false; s.used_nominatim = false;
             s.current = None; s.weather = None; s.alerts = None;
             s.air = None; s.uv = None; s.sun = None; s.pressure = None;
             s.pollen = None; s.biowetter = None; s.fire_danger = None;
@@ -1250,7 +1293,7 @@ impl Ctx {
             s.air_error_shown = false; s.sun_error_shown = false;
             s.offline_toast_shown = false;
         }
-        self.set_place(&tr("My location"), None);
+        self.set_place(&tr("My location"), None, None);
         self.history_btn.set_sensitive(false);
         self.current.set_provider(None);
         self.map.section.root.set_visible(true);
@@ -1273,26 +1316,103 @@ impl Ctx {
         self.clear_location();
         {
             let mut s = self.state.borrow_mut();
-            s.lat = lat; s.lon = lon; s.place = place.clone(); s.have_location = true;
+            s.lat = lat; s.lon = lon; s.place = place; s.have_location = true;
             s.automatic = automatic;
             s.ip_location = ip_location;
             s.t_location = Some(SystemTime::now());
+            s.place_resolved = !automatic;
+            s.used_nominatim = !automatic;
         }
-        self.set_place(&place, None);
         let caps = regenschirm_core::provider::capabilities_for(lat, lon);
         self.current.set_provider(Some(regenschirm_core::provider::resolve(lat, lon)));
         self.map.section.root.set_visible(caps.radar);
         self.map.set_storms_available(caps.storms);
         self.history_btn.set_sensitive(caps.history);
-        self.sync_widget_config(automatic.then_some((lat, lon, place.as_str())));
         self.map.set_location(lat, lon);
         self.load_cached(lat, lon);
+        // Automatic locations resolve their main place name independently of
+        // the weather providers (and Bright Sky alerts).
+        self.resolve_place();
+        let (raw_place, state_hint, country_hint) = {
+            let s = self.state.borrow();
+            (
+                s.place.clone(),
+                s.place_state.clone().or_else(|| s.report_state.clone()),
+                s.place_country.clone(),
+            )
+        };
+        self.set_place(&raw_place, state_hint.as_deref(), country_hint.as_deref());
+        let widget_raw = { widget_place(&self.state.borrow()) };
+        self.sync_widget_config(automatic.then_some((lat, lon, widget_raw.as_str())));
         self.refresh_all_sources();
+    }
+
+    /// Resolve the main place name, region and country via Nominatim when the
+    /// automatic location has no resolved place yet.
+    fn resolve_place(&self) {
+        let (lat, lon, automatic, have_location, resolved) = {
+            let s = self.state.borrow();
+            (s.lat, s.lon, s.automatic, s.have_location, s.place_resolved)
+        };
+        if !have_location || !automatic || resolved {
+            return;
+        }
+        let lang = crate::units::lang_code(&self.settings);
+        let generation = self.loc_gen.get();
+        let c = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let res = gio::spawn_blocking(move || {
+                location::reverse_geocode_cached(crate::cache::instance(), lat, lon, lang)
+            }).await;
+            if c.loc_gen.get() != generation { return; }
+            let Ok(Ok(place)) = res else { return; };
+            {
+                let mut s = c.state.borrow_mut();
+                if !s.have_location || !s.automatic || s.lat != lat || s.lon != lon { return; }
+                s.place = place.city;
+                s.place_state = place.state;
+                s.place_country = place.country;
+                s.place_resolved = true;
+                s.used_nominatim = true;
+            }
+            let (raw_place, state_hint, country_hint, widget_raw, visible, automatic, lat2, lon2) = {
+                let s = c.state.borrow();
+                (
+                    s.place.clone(),
+                    s.place_state.clone().or_else(|| s.report_state.clone()),
+                    s.place_country.clone(),
+                    widget_place(&s),
+                    s.have_location,
+                    s.automatic,
+                    s.lat,
+                    s.lon,
+                )
+            };
+            c.set_place(&raw_place, state_hint.as_deref(), country_hint.as_deref());
+            c.update_footer();
+            if visible && automatic {
+                c.sync_widget_config(Some((lat2, lon2, widget_raw.as_str())));
+            }
+        });
     }
 
     /// Shows the last good responses immediately, so a start in a tunnel or a
     /// failed refresh never replaces the dashboard with empty sections.
     fn load_cached(&self, lat: f64, lon: f64) {
+        // Cached reverse-geocoded place (automatic mode) takes precedence over
+        // the DWD warning-cell fallback below.
+        let is_automatic = { self.state.borrow().automatic };
+        if is_automatic {
+            let lang = crate::units::lang_code(&self.settings);
+            if let Some(cached) = location::load_cached_place(crate::cache::instance(), lat, lon, lang) {
+                let mut s = self.state.borrow_mut();
+                s.place = cached.city;
+                s.place_state = cached.state;
+                s.place_country = cached.country;
+                s.place_resolved = true;
+                s.used_nominatim = true;
+            }
+        }
         let ttl = crate::cache::MAX_AGE_SECS;
         macro_rules! cached {
             ($name:literal, $ty:ty, $apply:expr) => {
@@ -1311,9 +1431,12 @@ impl Ctx {
             s.t_weather = Some(t);
         });
         cached!("alerts", api::AlertsResponse, |s, v, t| {
-            // Automatic mode: the cached DWD area name is the place name.
-            if let Some(place) = place_from_alerts(s.automatic, &v) {
-                s.place = place;
+            // Offline fallback only: the cached DWD area name can stand in until
+            // reverse geocoding resolves the main place name.
+            if s.automatic && !s.place_resolved && (s.place.is_empty() || s.place == tr("My location")) {
+                if let Some(place) = place_from_alerts(true, &v) {
+                    s.place = location::clean_area_name(&place);
+                }
             }
             s.report_state = v.location.as_ref().and_then(|l| l.state.clone());
             s.alerts = Some(v);
@@ -1360,6 +1483,8 @@ impl Ctx {
 
     /// Refresh button / F5: in automatic mode follow the user before loading.
     fn refresh_all(&self) {
+        // A manual refresh also re-tries a provider that was backed off.
+        regenschirm_core::provider::reset_brightsky_backoff();
         if self.settings.string("location-mode") == "auto" {
             self.recheck_location(true);
         } else {
@@ -1390,6 +1515,9 @@ impl Ctx {
                 c.set_location(loc.lat, loc.lon, place, true, loc.ip);
             } else if refresh_if_same {
                 c.refresh_all_sources();
+                c.resolve_place();
+            } else {
+                c.resolve_place();
             }
         });
     }
@@ -1423,9 +1551,19 @@ impl Ctx {
         // so a laptop waking from sleep would keep stale data.
         let stale = is_stale;
         let s = self.state.borrow();
+        let current_ttl = if s.current.as_ref().is_some_and(|c| c.fallback) {
+            FALLBACK_TTL_SECS
+        } else {
+            CURRENT_TTL_SECS
+        };
+        let weather_ttl = if s.weather.as_ref().is_some_and(|w| w.fallback) {
+            FALLBACK_TTL_SECS
+        } else {
+            WEATHER_TTL_SECS
+        };
         let (c, w, a, r, st, wm) = (
-            stale(s.t_current, CURRENT_TTL_SECS),
-            stale(s.t_weather, WEATHER_TTL_SECS),
+            stale(s.t_current, current_ttl),
+            stale(s.t_weather, weather_ttl),
             stale(s.t_alerts, ALERTS_TTL_SECS),
             stale(s.t_radar, RADAR_TTL_SECS),
             stale(s.t_storms, STORMS_TTL_SECS),
@@ -1485,8 +1623,9 @@ impl Ctx {
                     .into_iter()
                     .find(|a| regenschirm_core::alerts::is_civil(a) && !a.is_cancel)
                     .map(|a| {
-                        let headline = a.headline(s.units.comma);
-                        if headline.is_empty() { a.event(s.units.comma) } else { headline }
+                        let de = regenschirm_core::i18n::lang().is_german();
+                        let headline = a.headline(de);
+                        if headline.is_empty() { a.event(de) } else { headline }
                     })
             });
             (icon, civil, civil_headline)
@@ -1523,6 +1662,7 @@ impl Ctx {
             // A manual city was found through Nominatim; SMHI's VMA filter
             // reverse-geocodes the county there as well.
             nominatim: !s.automatic
+                || s.used_nominatim
                 || (id == Some(regenschirm_core::provider::ProviderId::Smhi)
                     && s.alerts.is_some()),
             ip_location: s.ip_location,
@@ -1582,7 +1722,11 @@ impl Ctx {
             self.daily.update(&w.weather, &units);
         }
         if let Some(a) = &s.alerts { self.alerts.update(a, &units); }
-        self.set_place(&s.place, s.report_state.as_deref());
+        self.set_place(
+            &s.place,
+            s.place_state.as_deref().or(s.report_state.as_deref()),
+            s.place_country.as_deref(),
+        );
         drop(s);
         self.update_footer();
         self.apply_weather_bg();
@@ -1653,13 +1797,26 @@ impl Ctx {
             match res {
                 Ok(Ok(resp)) => {
                     crate::cache::save("current", lat, lon, &resp);
-                    {
+                    let recovered = {
                         let mut s = c.state.borrow_mut();
+                        let prev_fallback = s.current.as_ref().is_some_and(|prev| prev.fallback);
+                        let recovered = prev_fallback && !resp.fallback;
                         s.current = Some(resp);
                         s.t_current = Some(SystemTime::now());
                         s.offline_toast_shown = false;
-                    }
+                        recovered
+                    };
                     c.render_current();
+                    if recovered {
+                        // The national provider is back: refetch feeds that failed
+                        // or stayed on the fallback during the outage.
+                        c.fetch_weather();
+                        if c.capabilities().warnings { c.fetch_alerts(); }
+                        if c.capabilities().radar || c.capabilities().rain_nowcast {
+                            c.fetch_radar(false);
+                        }
+                        c.resolve_place();
+                    }
                 }
                 other => {
                     log_fetch("current weather", &other);
@@ -1775,9 +1932,17 @@ impl Ctx {
                 Ok(Ok(resp)) => {
                     crate::cache::save("alerts", lat, lon, &resp);
                     let new_state = resp.location.as_ref().and_then(|l| l.state.clone());
-                    let (units, place, hint, refetch_report) = {
+                    let (units, place, hint, country, refetch_report) = {
                         let mut s = c.state.borrow_mut();
-                        if let Some(p) = place_from_alerts(s.automatic, &resp) { s.place = p; }
+                        // Only an offline last resort; never overwrite the
+                        // resolved main place name with a DWD warning cell.
+                        if s.automatic && !s.place_resolved
+                            && (s.place.is_empty() || s.place == tr("My location"))
+                        {
+                            if let Some(p) = place_from_alerts(true, &resp) {
+                                s.place = location::clean_area_name(&p);
+                            }
+                        }
                         let prev_region = report::region_for(s.report_state.as_deref(), lat, lon);
                         let next_region = report::region_for(new_state.as_deref(), lat, lon);
                         let loaded_region = s.report.as_ref().map(|r| r.region.as_str());
@@ -1788,14 +1953,18 @@ impl Ctx {
                         s.alerts = Some(resp.clone());
                         s.t_alerts = Some(SystemTime::now());
                         s.offline_toast_shown = false;
-                        (s.units, s.place.clone(), s.report_state.clone(), state_changed)
+                        (
+                            s.units,
+                            s.place.clone(),
+                            s.place_state.clone().or_else(|| s.report_state.clone()),
+                            s.place_country.clone(),
+                            state_changed,
+                        )
                     };
-                    c.set_place(&place, hint.as_deref());
+                    c.set_place(&place, hint.as_deref(), country.as_deref());
                     if c.state.borrow().automatic {
-                        // The DWD area name is the automatic place; keep the
-                        // shell widget in step with it.
-                        let display = c.display_place(&place, hint.as_deref());
-                        c.sync_widget_config(Some((lat, lon, display.as_str())));
+                        let widget_raw = { widget_place(&c.state.borrow()) };
+                        c.sync_widget_config(Some((lat, lon, widget_raw.as_str())));
                     }
                     c.alerts.update(&resp, &units);
                     c.apply_weather_bg();

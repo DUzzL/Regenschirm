@@ -2,6 +2,7 @@ package io.github.bartkrauler.regenschirm.ui
 
 import android.app.Application
 import android.os.SystemClock
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.bartkrauler.regenschirm.core.AndroidLocationProvider
@@ -9,6 +10,8 @@ import io.github.bartkrauler.regenschirm.core.DeviceLocation
 import io.github.bartkrauler.regenschirm.core.NotificationScheduler
 import io.github.bartkrauler.regenschirm.core.SettingsRepository
 import io.github.bartkrauler.regenschirm.core.SystemLocale
+import io.github.bartkrauler.regenschirm.core.changedForDisplay
+import io.github.bartkrauler.regenschirm.core.hasLocationMoved
 import io.github.bartkrauler.regenschirm.widget.WidgetDataCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -19,6 +22,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.regenschirm_ffi.FfiAppSettings
 import uniffi.regenschirm_ffi.FfiDashboardSnapshot
@@ -27,7 +32,16 @@ import uniffi.regenschirm_ffi.FfiSavedPlacePreview
 import uniffi.regenschirm_ffi.RegenschirmClient
 import uniffi.regenschirm_ffi.addSavedPlace
 import uniffi.regenschirm_ffi.removeSavedPlace
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+
+private data class SnapshotBundle(
+    val snapshot: FfiDashboardSnapshot,
+    val overviewWeather: String,
+    val overviewWind: String,
+    val tangents: List<Double>,
+    val radarFrames: List<String>,
+)
 
 data class DashboardUiState(
     val loading: Boolean = true,
@@ -73,6 +87,10 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     private var initialResolved = false
     private var lastRadarCoverage: String? = null
     private var lastLocateAt = 0L
+    private val locateMutex = Mutex()
+    private var lastDisplayedIp = false
+    private var lastEffectiveLanguage: String? = null
+    private val trCache = ConcurrentHashMap<String, String>()
     private var searchJob: kotlinx.coroutines.Job? = null
     private val _searchLoading = MutableStateFlow(false)
     val searchLoading: StateFlow<Boolean> = _searchLoading
@@ -84,25 +102,41 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         const val LOCATE_INTERVAL_MS = 3 * 60 * 1000L
     }
 
-    fun tr(msgid: String): String = client.tr(msgid)
+    fun tr(msgid: String): String = trCache.getOrPut(msgid) { client.tr(msgid) }
 
     fun trFmt(msgid: String, vararg args: Pair<String, String>): String {
-        var text = client.tr(msgid)
+        var text = tr(msgid)
         for ((key, value) in args) {
             text = text.replace("{$key}", value)
         }
         return text
     }
 
+    private fun effectiveLanguage(settings: FfiAppSettings): String =
+        if (settings.language == "system" || settings.language.isEmpty()) {
+            SystemLocale.systemLanguage(getApplication())
+        } else {
+            settings.language
+        }
+
     init {
         viewModelScope.launch {
             repo.settings.collect { settings ->
+                val previous = _state.value.settings
+                val effectiveLang = effectiveLanguage(settings)
+                val languageChanged =
+                    lastEffectiveLanguage != null && lastEffectiveLanguage != effectiveLang
+                val firstLanguageLoad = lastEffectiveLanguage == null
+                lastEffectiveLanguage = effectiveLang
                 withContext(Dispatchers.IO) {
                     client.updateSettings(
                         settings,
-                        SystemLocale.systemIsGerman(getApplication()),
+                        SystemLocale.systemLanguage(getApplication()),
                         SystemLocale.isClock12h(getApplication()),
                     )
+                }
+                if (languageChanged || firstLanguageLoad) {
+                    trCache.clear()
                 }
                 _state.update { it.copy(settings = settings) }
                 NotificationScheduler.sync(getApplication(), settings)
@@ -110,7 +144,9 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                     initialResolved = true
                     lastRadarCoverage = settings.radarCoverage
                     resolveInitial(settings)
-                } else if (_state.value.snapshot != null) {
+                } else if (_state.value.snapshot != null &&
+                    (previous == null || previous.changedForDisplay(settings))
+                ) {
                     if (settings.radarCoverage != lastRadarCoverage) {
                         val coverage = settings.radarCoverage
                         lastRadarCoverage = coverage
@@ -125,7 +161,14 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                             }
                         }
                     } else {
-                        // Settings changed (units, tiles, pollen filter): re-render from core.
+                        // Settings changed (units, tiles, pollen filter, place
+                        // name options, language): re-render from core. A new
+                        // language also resolves the localized place again.
+                        if (languageChanged && settings.locationMode != "city" &&
+                            _state.value.snapshot?.automatic == true
+                        ) {
+                            withContext(Dispatchers.IO) { runCatching { client.resolvePlace() } }
+                        }
                         WidgetDataCache.invalidate()
                         publishSnapshot()
                     }
@@ -170,7 +213,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
      * still running. Returns true when the dashboard moved and a full refresh
      * already started.
      */
-    private suspend fun resolveDevice(): Boolean {
+    private suspend fun resolveDevice(): Boolean = locateMutex.withLock {
         lastLocateAt = SystemClock.elapsedRealtime()
         // The fix already on screen only counts when it is an automatic one;
         // after a manual city it must be replaced by the device location.
@@ -178,14 +221,16 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         val displayedAuto = if (current.snapshot?.automatic == true &&
             current.lat != null && current.lon != null
         ) {
-            DeviceLocation(current.lat, current.lon)
+            DeviceLocation(current.lat, current.lon, ip = lastDisplayedIp)
         } else {
             null
         }
-        val immediate = displayedAuto ?: provider.lastKnownFix() ?: provider.lastKnownStored()
+        val immediate = displayedAuto ?: withContext(Dispatchers.IO) {
+            provider.lastKnownFix() ?: provider.lastKnownStored()
+        }
         var rendered = false
         if (displayedAuto == null && immediate != null) {
-            setPlaceInternal(immediate.lat, immediate.lon, "", automatic = true)
+            setPlaceInternal(immediate.lat, immediate.lon, "", automatic = true, isIp = immediate.ip)
             rendered = true
         }
         // Any location change made while the fix was resolving (a picked city,
@@ -197,11 +242,11 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         if (generation.get() != gen || _state.value.settings?.locationMode == "city") {
-            return rendered
+            return@withLock rendered
         }
-        if (loc != null && locationMoved(immediate, loc.lat, loc.lon)) {
-            setPlaceInternal(loc.lat, loc.lon, loc.place ?: "", automatic = true)
-            return true
+        if (loc != null && hasLocationMoved(immediate, DeviceLocation(loc.lat, loc.lon, ip = loc.ip))) {
+            setPlaceInternal(loc.lat, loc.lon, loc.place ?: "", automatic = true, isIp = loc.ip)
+            return@withLock true
         }
         if (loc == null && immediate == null) {
             val settings = _state.value.settings
@@ -217,7 +262,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
         }
-        return rendered
+        rendered
     }
 
     fun onResume() {
@@ -234,6 +279,10 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                 stale.pressure || stale.pollen || stale.biowetter || stale.fireDanger || stale.report
             if (anyStale && _state.value.snapshot != null) {
                 refetchStale(stale)
+            } else if (automatic && _state.value.snapshot?.let { it.automatic && !it.placeResolved } == true) {
+                val gen = generation.get()
+                val ok = withContext(Dispatchers.IO) { runCatching { client.resolvePlace() }.isSuccess }
+                if (ok && gen == generation.get()) publishSnapshot()
             }
         }
     }
@@ -241,39 +290,83 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     private fun refetchStale(stale: uniffi.regenschirm_ffi.FfiStaleFlags) {
         val gen = generation.get()
         viewModelScope.launch {
-            val core = mutableListOf<kotlinx.coroutines.Deferred<Result<Unit>>>()
-            val optional = mutableListOf<kotlinx.coroutines.Deferred<Result<Unit>>>()
-            fun add(staleFlag: Boolean, coreSource: Boolean = false, block: () -> Unit) {
-                if (!staleFlag) return
-                val job = async(Dispatchers.IO) { runCatching(block) }
-                if (coreSource) core += job else optional += job
-            }
-            add(stale.current, coreSource = true) { client.fetchCurrent() }
-            add(stale.weather, coreSource = true) { client.fetchWeather() }
-            add(stale.alerts) {
-                if (client.fetchAlerts()) client.fetchReport()
-            }
-            add(stale.radar) { client.fetchRadar() }
-            add(stale.storms) { client.fetchStorms() }
-            add(stale.warningMap) { client.fetchWarningMap() }
-            add(stale.air) { client.fetchAir() }
-            add(stale.uv) { client.fetchUv() }
-            add(stale.sun) { client.fetchSun() }
-            add(stale.pressure) { client.fetchPressure() }
-            add(stale.pollen) { client.fetchPollen() }
-            add(stale.biowetter) { client.fetchBiowetter() }
-            add(stale.fireDanger) { client.fetchFireDanger() }
-            add(stale.report) { client.fetchReport() }
-            val coreResults = core.awaitAll()
-            optional.awaitAll()
-            if (gen == generation.get() && stale.radar) {
-                _state.update {
-                    it.copy(radarLoading = false, radarVersion = it.radarVersion + 1)
+            val snapshot = _state.value.snapshot
+            val needPlace = snapshot != null && snapshot.automatic && !snapshot.placeResolved
+            // Phase 1: core sources first; a stalled alert or radar request must
+            // not hold back the visible dashboard update.
+            val (coreResults, recovered) = coroutineScope {
+                val currentJob = if (stale.current) {
+                    async(Dispatchers.IO) { runCatching { client.fetchCurrent() } }
+                } else null
+                val weatherJob = if (stale.weather) {
+                    async(Dispatchers.IO) { runCatching { client.fetchWeather() } }
+                } else null
+                val placeJob = if (needPlace) {
+                    async(Dispatchers.IO) { runCatching { client.resolvePlace() } }
+                } else null
+                val current = currentJob?.await()
+                val weather = weatherJob?.await()
+                val rec = current?.getOrNull() == true
+                if (rec) {
+                    withContext(Dispatchers.IO) {
+                        val nowStale = runCatching { client.staleSources() }.getOrNull()
+                        if (nowStale?.weather == true) runCatching { client.fetchWeather() }
+                    }
                 }
+                placeJob?.await()
+                buildList {
+                    current?.let { add(it.isFailure) }
+                    weather?.let { add(it.isFailure) }
+                } to rec
             }
             // Only a failed core source is an offline/current-weather problem;
             // a failed optional DWD feed must not claim the weather is missing.
-            val coreFailed = coreResults.isNotEmpty() && coreResults.all { it.isFailure }
+            val coreFailed = coreResults.isNotEmpty() && coreResults.all { it }
+            if (gen == generation.get()) publishSnapshot(coreFailed)
+            val nowStale = if (recovered) {
+                withContext(Dispatchers.IO) { runCatching { client.staleSources() }.getOrNull() }
+            } else null
+            val needAlerts = stale.alerts || nowStale?.alerts == true
+            val needRadar = stale.radar || nowStale?.radar == true
+            coroutineScope {
+                val optional = mutableListOf<kotlinx.coroutines.Deferred<Result<*>>>()
+                fun add(flag: Boolean, block: () -> Unit) {
+                    if (flag) optional += async(Dispatchers.IO) { runCatching(block) }
+                }
+                add(needAlerts) {
+                    if (client.fetchAlerts()) client.fetchReport()
+                }
+                add(stale.storms) { client.fetchStorms() }
+                add(stale.warningMap) { client.fetchWarningMap() }
+                add(stale.air) { client.fetchAir() }
+                add(stale.uv) { client.fetchUv() }
+                add(stale.sun) { client.fetchSun() }
+                add(stale.pressure) { client.fetchPressure() }
+                add(stale.pollen) { client.fetchPollen() }
+                add(stale.biowetter) { client.fetchBiowetter() }
+                add(stale.fireDanger) { client.fetchFireDanger() }
+                add(stale.report) { client.fetchReport() }
+                val radarJob = if (needRadar) {
+                    async(Dispatchers.IO) { runCatching { client.fetchRadar() } }
+                } else null
+                optional.awaitAll()
+                if (gen == generation.get()) publishSnapshot(coreFailed)
+                if (radarJob != null) {
+                    val radarResult = radarJob.await()
+                    if (gen == generation.get()) {
+                        _state.update {
+                            it.copy(
+                                radarLoading = false,
+                                radarVersion = if (radarResult.isSuccess) {
+                                    it.radarVersion + 1
+                                } else {
+                                    it.radarVersion
+                                },
+                            )
+                        }
+                    }
+                }
+            }
             if (gen == generation.get()) publishSnapshot(coreFailed)
             if (gen == generation.get()) {
                 viewModelScope.launch(Dispatchers.IO) {
@@ -297,21 +390,39 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         _state.update { it.copy(refreshing = true) }
         if (settings != null && settings.locationMode != "city") {
             viewModelScope.launch {
+                // A manual refresh also re-tries a provider that was backed off.
+                withContext(Dispatchers.IO) { runCatching { client.resetProviderBackoff() } }
                 // Pull-to-refresh after a trip must follow the user, not just
                 // reload the weather at the old coordinates.
                 if (!resolveDevice() && gen == generation.get()) fetchAll(gen)
             }
         } else {
-            fetchAll(gen)
+            viewModelScope.launch {
+                withContext(Dispatchers.IO) { runCatching { client.resetProviderBackoff() } }
+                if (gen == generation.get()) fetchAll(gen)
+            }
         }
     }
 
-    private fun setPlaceInternal(lat: Double, lon: Double, place: String, automatic: Boolean) {
+    private fun setPlaceInternal(
+        lat: Double,
+        lon: Double,
+        place: String,
+        automatic: Boolean,
+        isIp: Boolean = false,
+    ) {
         WidgetDataCache.invalidate()
         val gen = generation.incrementAndGet()
+        lastDisplayedIp = automatic && isIp
         viewModelScope.launch {
             val snapshot = withContext(Dispatchers.IO) {
-                client.setLocation(lat, lon, place, automatic, SystemLocale.localTimezoneId())
+                var snap = client.setLocation(lat, lon, place, automatic, SystemLocale.localTimezoneId())
+                if (automatic && !snap.placeResolved) {
+                    // Resolve the main place name independently of weather providers.
+                    runCatching { client.resolvePlace() }
+                    snap = client.snapshot()
+                }
+                snap
             }
             if (gen == generation.get()) {
                 _state.update {
@@ -325,32 +436,53 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 fetchAll(gen)
-                if (automatic) {
-                    // The homescreen widgets read the stored fix; refresh them
-                    // instead of waiting for their next 30-minute slot.
-                    viewModelScope.launch {
-                        runCatching { updatePlacedWidgets(getApplication()) }
-                    }
-                }
             }
         }
     }
 
+    private fun <T> logged(what: String, block: () -> T): Result<T> =
+        runCatching(block).onFailure { Log.w("Regenschirm", "$what failed: ${it.message}", it) }
+
     private fun fetchAll(gen: Long) {
         viewModelScope.launch {
+            val snapshot = _state.value.snapshot
+            val needPlace = snapshot != null && snapshot.automatic && !snapshot.placeResolved
+            var recovered = false
+            // Alerts never blocks the first snapshot: launch it outside the Phase 1
+            // coroutineScope so a stalled Bright Sky alert request cannot delay
+            // weather data that already arrived via the fallback.
+            val alertsJob = async(Dispatchers.IO) { logged("fetchAlerts") { client.fetchAlerts() } }
             // Phase 1: core dashboard data first so the UI is usable quickly.
-            // The DWD report waits for phase 2; it is slow and not needed for
-            // the first snapshot.
-            val (firstFailures, needReport) = coroutineScope {
-                val currentJob = async(Dispatchers.IO) { runCatching { client.fetchCurrent() } }
-                val weatherJob = async(Dispatchers.IO) { runCatching { client.fetchWeather() } }
-                val alertsJob = async(Dispatchers.IO) { runCatching { client.fetchAlerts() } }
+            val firstFailures = coroutineScope {
+                val currentJob = async(Dispatchers.IO) { logged("fetchCurrent") { client.fetchCurrent() } }
+                val weatherJob = async(Dispatchers.IO) { logged("fetchWeather") { client.fetchWeather() } }
+                val current = currentJob.await()
+                val weather = weatherJob.await()
+                recovered = current.getOrNull() == true
+                var weatherFailed = weather.isFailure
+                if (recovered) {
+                    withContext(Dispatchers.IO) {
+                        val nowStale = runCatching { client.staleSources() }.getOrNull()
+                        if (nowStale?.weather == true && runCatching { client.fetchWeather() }.isFailure) {
+                            weatherFailed = true
+                        }
+                    }
+                }
+                if (needPlace) {
+                    withContext(Dispatchers.IO) { runCatching { client.resolvePlace() } }
+                }
                 // Alerts return Ok(false) where no provider has warnings, so
                 // only current weather and the forecast decide "offline".
-                val coreFailed = listOf(currentJob.await(), weatherJob.await()).count { it.isFailure }
-                coreFailed to (alertsJob.await().getOrNull() == true)
+                listOf(current.isFailure, weatherFailed).count { it }
             }
             if (gen == generation.get()) publishSnapshot(firstFailures >= 2)
+            var reportChanged = alertsJob.await().getOrNull() == true
+            if (recovered && gen == generation.get()) {
+                reportChanged = withContext(Dispatchers.IO) {
+                    runCatching { client.fetchAlerts() }.getOrNull() == true || reportChanged
+                }
+                publishSnapshot(firstFailures >= 2)
+            }
             // Phase 2: the slower/optional sources. Radar runs on its own so a
             // slow 500 km answer does not hide air, sun, pollen or report.
             coroutineScope {
@@ -367,7 +499,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                     async(Dispatchers.IO) { runCatching { client.fetchFireDanger() } },
                     async(Dispatchers.IO) {
                         runCatching {
-                            if (needReport || client.report() == null) client.fetchReport()
+                            if (reportChanged || client.report() == null) client.fetchReport()
                         }
                     },
                 )
@@ -397,24 +529,27 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun publishSnapshot(coreFailed: Boolean = false) {
-        val snapshot = withContext(Dispatchers.IO) { client.snapshot() }
-        val overviewWeather = withContext(Dispatchers.IO) { client.hourlyOverview(false) }
-        val overviewWind = withContext(Dispatchers.IO) { client.hourlyOverview(true) }
-        val tangents = withContext(Dispatchers.IO) { client.hourlyTangents() }
-        val hourSummaries = snapshot.hourly.map { it.summary }
-        val radarFrames = withContext(Dispatchers.IO) {
-            runCatching { client.radarFrames() }.getOrDefault(emptyList())
+        val bundle = withContext(Dispatchers.IO) {
+            SnapshotBundle(
+                snapshot = client.snapshot(),
+                overviewWeather = client.hourlyOverview(false),
+                overviewWind = client.hourlyOverview(true),
+                tangents = client.hourlyTangents(),
+                radarFrames = runCatching { client.radarFrames() }.getOrDefault(emptyList()),
+            )
         }
+        val snapshot = bundle.snapshot
+        val hourSummaries = snapshot.hourly.map { it.summary }
         _state.update {
             it.copy(
                 snapshot = snapshot,
                 loading = false,
                 refreshing = false,
-                overviewWeather = overviewWeather,
-                overviewWind = overviewWind,
-                tangents = tangents,
+                overviewWeather = bundle.overviewWeather,
+                overviewWind = bundle.overviewWind,
+                tangents = bundle.tangents,
                 hourSummaries = hourSummaries,
-                radarFrames = radarFrames,
+                radarFrames = bundle.radarFrames,
                 dataVersion = it.dataVersion + 1,
                 error = when {
                     coreFailed -> tr("Could not load current weather")
@@ -593,7 +728,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
             withContext(Dispatchers.IO) {
                 client.updateSettings(
                     settings,
-                    SystemLocale.systemIsGerman(getApplication()),
+                    SystemLocale.systemLanguage(getApplication()),
                     SystemLocale.isClock12h(getApplication()),
                 )
             }
@@ -613,10 +748,13 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
 }
 
 /**
- * A fix within the cache's ~1 km coordinate rounding is the same place, so a
- * startup fix must not trigger a second full fetch.
+ * Coarse fixes jitter by up to ~2 km; only a real move (>= 3 km) counts as a
+ * new place, so GPS drift must not trigger a full dashboard reset. An IP fix
+ * is replaced by a system fix as soon as the system fix moves > 0.5 km.
  */
-internal fun locationMoved(cached: DeviceLocation?, lat: Double, lon: Double): Boolean =
-    cached == null ||
-        kotlin.math.abs(lat - cached.lat) > 0.01 ||
-        kotlin.math.abs(lon - cached.lon) > 0.01
+internal fun locationMoved(
+    cached: DeviceLocation?,
+    lat: Double,
+    lon: Double,
+    isIp: Boolean = false,
+): Boolean = hasLocationMoved(cached, DeviceLocation(lat, lon, ip = isIp))

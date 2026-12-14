@@ -116,7 +116,7 @@ class WeatherCheckWorker(
     ) {
         val coords = resolveSnapshotCoords(appContext, settings) ?: return
 
-        val german = SystemLocale.systemIsGerman(appContext)
+        val systemLanguage = SystemLocale.systemLanguage(appContext)
         val clock12h = SystemLocale.isClock12h(appContext)
         val manager = appContext.getSystemService(NotificationManager::class.java)
         RegenschirmClient(
@@ -125,7 +125,7 @@ class WeatherCheckWorker(
             val result = withContext(Dispatchers.IO) {
                 client.checkNotifications(
                     coords.first, coords.second, SystemLocale.localTimezoneId(),
-                    settings, german, clock12h,
+                    settings, systemLanguage, clock12h,
                 )
             }
             repo.update { current ->

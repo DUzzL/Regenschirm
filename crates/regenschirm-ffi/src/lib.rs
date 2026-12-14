@@ -32,6 +32,7 @@ use regenschirm_core::warning_map::{self, WarningMap};
 use chrono::{DateTime, Datelike, FixedOffset, Timelike, Utc};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -58,6 +59,7 @@ pub struct FfiAppSettings {
     pub city_lon: f64,
     pub saved_locations: String,
     pub show_state: bool,
+    pub show_country: bool,
     pub language: String,
     pub unit_temperature: String,
     pub unit_wind: String,
@@ -88,7 +90,7 @@ impl From<FfiAppSettings> for AppSettings {
         AppSettings {
             location_mode: s.location_mode, city_name: s.city_name, city_lat: s.city_lat,
             city_lon: s.city_lon, saved_locations: s.saved_locations, language: s.language,
-            show_state: s.show_state,
+            show_state: s.show_state, show_country: s.show_country,
             unit_temperature: s.unit_temperature, unit_wind: s.unit_wind,
             unit_pressure: s.unit_pressure, unit_precipitation: s.unit_precipitation,
             unit_visibility: s.unit_visibility, color_scheme: s.color_scheme,
@@ -110,7 +112,7 @@ impl From<&AppSettings> for FfiAppSettings {
         FfiAppSettings {
             location_mode: s.location_mode.clone(), city_name: s.city_name.clone(),
             city_lat: s.city_lat, city_lon: s.city_lon, saved_locations: s.saved_locations.clone(),
-            show_state: s.show_state,
+            show_state: s.show_state, show_country: s.show_country,
             language: s.language.clone(), unit_temperature: s.unit_temperature.clone(),
             unit_wind: s.unit_wind.clone(), unit_pressure: s.unit_pressure.clone(),
             unit_precipitation: s.unit_precipitation.clone(),
@@ -314,6 +316,8 @@ pub struct FfiSource { pub name: String, pub url: String }
 pub struct FfiDashboardSnapshot {
     pub place: String,
     pub automatic: bool,
+    /// The place name is final (manual city or reverse-geocoded main place).
+    pub place_resolved: bool,
     pub decimal_comma: bool,
     pub station: Option<String>,
     /// "Station name · 3,2 km · 52 m" (Linux hero format).
@@ -523,6 +527,13 @@ struct ClientState {
     lat: Option<f64>,
     lon: Option<f64>,
     place: String,
+    place_state: Option<String>,
+    place_country: Option<String>,
+    /// The place name was resolved (manual city or reverse geocode), so alerts
+    /// must not overwrite it.
+    place_resolved: bool,
+    /// Reverse geocoding (Nominatim) contributed to the place name.
+    used_nominatim: bool,
     automatic: bool,
     tz: String,
     current: Option<CurrentResponse>,
@@ -556,22 +567,67 @@ fn epoch_of(time: SystemTime) -> i64 {
     time.duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
-fn effective_units(s: &AppSettings, system_is_german: bool, clock_12h: bool) -> Units {
-    let german = match s.language.as_str() {
-        "de" => true,
-        "en" => false,
-        _ => system_is_german,
-    };
-    Units::from_keys(&s.unit_temperature, &s.unit_wind, &s.unit_pressure,
-        &s.unit_precipitation, &s.unit_visibility, german, clock_12h)
+/// Disk-cache contents for one place, loaded outside the state mutex so slow
+/// storage never blocks other clients or the UI thread.
+#[derive(Default)]
+struct CachedBundle {
+    current: Option<(CurrentResponse, i64)>,
+    weather: Option<(WeatherResponse, i64)>,
+    alerts: Option<(AlertsResponse, i64)>,
+    air: Option<(AirResponse, i64)>,
+    sun: Option<(SunResponse, i64)>,
+    pressure: Option<(Analysis, i64)>,
+    uv: Option<(Option<DwdUvReport>, i64)>,
+    pollen: Option<(Option<PollenReport>, i64)>,
+    place: Option<location::ResolvedPlace>,
 }
 
-fn apply_lang(s: &AppSettings, system_is_german: bool) {
-    set_lang(match s.language.as_str() {
-        "de" => Lang::De,
-        "en" => Lang::En,
-        _ => if system_is_german { Lang::De } else { Lang::En },
-    });
+fn load_bundle(cache: &Cache, lat: f64, lon: f64, lang: &str, automatic: bool) -> CachedBundle {
+    let max_age = MAX_AGE_SECS;
+    let stamp = |saved: SystemTime| epoch_of(saved);
+    CachedBundle {
+        current: cache.load::<CurrentResponse>("current", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        weather: cache.load::<WeatherResponse>("weather", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        alerts: cache.load::<AlertsResponse>("alerts", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        air: cache.load::<AirResponse>("air", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        sun: cache.load::<SunResponse>("sun", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        pressure: cache.load::<Analysis>("pressure", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        uv: cache.load::<Option<DwdUvReport>>("uv", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        pollen: cache.load::<Option<PollenReport>>("pollen", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        place: if automatic {
+            location::load_cached_place(cache, lat, lon, lang)
+        } else {
+            None
+        },
+    }
+}
+
+fn resolved_lang(s: &AppSettings, system_language: &str) -> Lang {
+    if s.language == "system" || s.language.is_empty() {
+        Lang::from_code(system_language)
+    } else {
+        Lang::from_code(&s.language)
+    }
+}
+
+fn effective_units(s: &AppSettings, system_language: &str, clock_12h: bool) -> Units {
+    let comma = resolved_lang(s, system_language).uses_decimal_comma();
+    Units::from_keys(&s.unit_temperature, &s.unit_wind, &s.unit_pressure,
+        &s.unit_precipitation, &s.unit_visibility, comma, clock_12h)
+}
+
+fn apply_lang(s: &AppSettings, system_language: &str) -> Lang {
+    let lang = resolved_lang(s, system_language);
+    set_lang(lang);
+    lang
 }
 
 fn floor5(dt: DateTime<chrono::Local>) -> DateTime<chrono::Local> {
@@ -640,50 +696,65 @@ impl ClientState {
         self.mark_at(key, now_epoch());
     }
 
-    fn load_cached(&mut self) {
-        let (Some(lat), Some(lon)) = (self.lat, self.lon) else { return };
-        // Offline starts show the last good dashboard, like the Linux app; a
-        // stale answer is replaced by the fetch that follows `set_location`.
-        // The saved timestamp is kept so widget freshness checks stay correct.
-        let max_age = MAX_AGE_SECS;
-        macro_rules! cached {
-            ($name:literal, $ty:ty, $field:ident) => {
+    /// Push a failed fetch just inside its TTL so it retries after the short
+    /// backoff instead of hammering an unavailable provider on every resume.
+    fn mark_retry(&mut self, key: &'static str, ttl_secs: u64) {
+        let epoch = ttl::retry_after(ttl_secs).map(epoch_of).unwrap_or_else(now_epoch);
+        self.fetched.insert(key, epoch);
+    }
+
+    fn lang_code(&self) -> &'static str {
+        regenschirm_core::i18n::lang().code()
+    }
+
+    fn apply_cached(&mut self, bundle: CachedBundle) {
+        macro_rules! apply {
+            ($name:literal, $field:ident, $value:expr, $saved:expr) => {
                 if self.$field.is_none() {
-                    if let Some((value, saved)) = self.cache.load::<$ty>($name, lat, lon, max_age) {
-                        self.$field = Some(value);
-                        self.mark_at($name, epoch_of(saved));
-                    }
+                    self.$field = Some($value);
+                    self.mark_at($name, $saved);
                 }
             };
         }
-        cached!("current", CurrentResponse, current);
-        cached!("weather", WeatherResponse, weather);
-        if self.alerts.is_none() {
-            if let Some((value, saved)) = self.cache.load::<AlertsResponse>("alerts", lat, lon, max_age) {
-                // Automatic mode: the cached DWD area name is the place name.
-                if self.place.is_empty() {
-                    if let Some(place) = ttl::place_from_alerts(self.automatic, &value) {
-                        self.place = place;
-                    }
+        if let Some((value, saved)) = bundle.current {
+            apply!("current", current, value, saved);
+        }
+        if let Some((value, saved)) = bundle.weather {
+            apply!("weather", weather, value, saved);
+        }
+        if let Some((value, saved)) = bundle.alerts {
+            // Offline fallback: the cached DWD area name can stand in until the
+            // reverse geocoder resolves the main place name.
+            if self.automatic && self.place.is_empty() {
+                if let Some(place) = ttl::place_from_alerts(true, &value) {
+                    self.place = location::clean_area_name(&place);
                 }
-                self.report_state = value.location.as_ref().and_then(|l| l.state.clone());
-                self.alerts = Some(value);
-                self.mark_at("alerts", epoch_of(saved));
             }
+            self.report_state = value.location.as_ref().and_then(|l| l.state.clone());
+            apply!("alerts", alerts, value, saved);
         }
-        cached!("air", AirResponse, air);
-        cached!("sun", SunResponse, sun);
-        cached!("pressure", Analysis, pressure);
-        if self.uv.is_none() {
-            if let Some((value, saved)) = self.cache.load::<Option<DwdUvReport>>("uv", lat, lon, max_age) {
-                self.uv = Some(value);
-                self.mark_at("uv", epoch_of(saved));
-            }
+        if let Some((value, saved)) = bundle.air {
+            apply!("air", air, value, saved);
         }
-        if self.pollen.is_none() {
-            if let Some((value, saved)) = self.cache.load::<Option<PollenReport>>("pollen", lat, lon, max_age) {
-                self.pollen = Some(value);
-                self.mark_at("pollen", epoch_of(saved));
+        if let Some((value, saved)) = bundle.sun {
+            apply!("sun", sun, value, saved);
+        }
+        if let Some((value, saved)) = bundle.pressure {
+            apply!("pressure", pressure, value, saved);
+        }
+        if let Some((value, saved)) = bundle.uv {
+            apply!("uv", uv, value, saved);
+        }
+        if let Some((value, saved)) = bundle.pollen {
+            apply!("pollen", pollen, value, saved);
+        }
+        if let Some(place) = bundle.place {
+            if self.automatic {
+                self.place = place.city;
+                self.place_state = place.state;
+                self.place_country = place.country;
+                self.place_resolved = true;
+                self.used_nominatim = true;
             }
         }
     }
@@ -934,7 +1005,7 @@ impl ClientState {
         let (tmin, tmax) = self.today_range();
         let rain = self.rain_nowcast();
         let storm = self.storm_nowcast();
-        let de = u.comma;
+        let de = regenschirm_core::i18n::lang().is_german();
         let now_utc = Utc::now();
         let has_active_civil_alert = self
             .alerts
@@ -1040,14 +1111,18 @@ impl ClientState {
             units: u,
         }).map(FfiBriefing::from);
         let (pollen_label, _, _) = self.tile_value(MetricKind::Pollen);
+        let state_hint = self.place_state.as_deref().or(self.report_state.as_deref());
         let place = location::format_place(
             &self.place,
-            self.report_state.as_deref(),
+            state_hint,
+            self.place_country.as_deref(),
             self.settings.show_state,
+            self.settings.show_country,
         );
         FfiDashboardSnapshot {
             place,
             automatic: self.automatic,
+            place_resolved: self.place_resolved,
             decimal_comma: u.comma,
             station: cur.and_then(|c| c.primary_source()).and_then(|s| s.station_name.clone()),
             station_text: cur.and_then(|c| {
@@ -1122,6 +1197,7 @@ impl ClientState {
                     // A manually picked city comes from Nominatim; SMHI's VMA
                     // filter reverse-geocodes the county through it too.
                     nominatim: !self.automatic
+                        || self.used_nominatim
                         || (id == Some(regenschirm_core::provider::ProviderId::Smhi)
                             && self.alerts.is_some()),
                     ip_location: self.used_ip,
@@ -1142,6 +1218,7 @@ impl ClientState {
 #[derive(uniffi::Object)]
 pub struct RegenschirmClient {
     state: Mutex<ClientState>,
+    clock_12h: AtomicBool,
 }
 
 impl RegenschirmClient {
@@ -1150,6 +1227,47 @@ impl RegenschirmClient {
     }
     fn loc(&self) -> Result<(f64, f64, String), FfiError> {
         self.with_state(|s| s.loc())
+    }
+
+    fn mark_failed(&self, lat: f64, lon: f64, key: &'static str, ttl_secs: u64) {
+        self.with_state(|s| {
+            if s.still_at(lat, lon) {
+                s.mark_retry(key, ttl_secs);
+            }
+        });
+    }
+
+    /// Store a fetched value under the lock and save it to disk outside it.
+    fn finish_cached<T>(
+        &self,
+        lat: f64,
+        lon: f64,
+        key: &'static str,
+        ttl_secs: u64,
+        result: Result<T, String>,
+        apply: impl FnOnce(&mut ClientState, &T),
+        save: impl FnOnce(&T),
+    ) -> Result<(), FfiError> {
+        let value = match result {
+            Ok(value) => value,
+            Err(e) => {
+                self.mark_failed(lat, lon, key, ttl_secs);
+                return Err(err(e));
+            }
+        };
+        let keep = self.with_state(|s| {
+            if s.still_at(lat, lon) {
+                apply(s, &value);
+                s.mark(key);
+                true
+            } else {
+                false
+            }
+        });
+        if keep {
+            save(&value);
+        }
+        Ok(())
     }
 }
 
@@ -1170,8 +1288,11 @@ impl RegenschirmClient {
             state: Mutex::new(ClientState {
                 cache,
                 settings: AppSettings::default(),
-                units: effective_units(&AppSettings::default(), false, false),
-                lat: None, lon: None, place: String::new(), automatic: true, tz: String::new(),
+                units: effective_units(&AppSettings::default(), "en", false),
+                lat: None, lon: None, place: String::new(),
+                place_state: None, place_country: None,
+                place_resolved: true, used_nominatim: false,
+                automatic: true, tz: String::new(),
                 current: None, weather: None, alerts: None, radar: None, storms: None,
                 warning_map: None, air: None, uv: None, sun: None, pressure: None,
                 pollen: None, biowetter: None, fire_danger: None, report: None,
@@ -1180,21 +1301,39 @@ impl RegenschirmClient {
                 last_ip: None, used_ip: false,
                 fetched: HashMap::new(),
             }),
+            clock_12h: AtomicBool::new(false),
         })
     }
 
-    pub fn update_settings(&self, settings: FfiAppSettings, system_is_german: bool, clock_12h: bool) {
+    pub fn update_settings(&self, settings: FfiAppSettings, system_language: String, clock_12h: bool) {
         let settings: AppSettings = settings.into();
-        apply_lang(&settings, system_is_german);
+        let previous_lang = regenschirm_core::i18n::lang();
+        let lang_changed = apply_lang(&settings, &system_language) != previous_lang;
+        self.clock_12h.store(clock_12h, Ordering::Relaxed);
+        let new_units = effective_units(&settings, &system_language, clock_12h);
         self.with_state(|s| {
-            s.units = effective_units(&settings, system_is_german, clock_12h);
+            // A language switch changes the localized place name (e.g. München/Munich).
+            if s.automatic && (lang_changed || s.units.comma != new_units.comma) {
+                s.place_resolved = false;
+                s.fetched.remove("place");
+            }
+            s.units = new_units;
             s.settings = settings;
         });
     }
 
     pub fn set_location(&self, lat: f64, lon: f64, place: String, automatic: bool, tz: String) -> FfiDashboardSnapshot {
+        // Load disk cache outside the mutex so slow storage never blocks other clients.
+        let (cache, lang) = self.with_state(|s| (s.cache.clone(), s.lang_code()));
+        let bundle = load_bundle(&cache, lat, lon, lang, automatic);
         self.with_state(|s| {
             s.lat = Some(lat); s.lon = Some(lon); s.place = place; s.automatic = automatic; s.tz = tz;
+            s.place_state = None;
+            s.place_country = None;
+            // A manual city already carries its own name; automatic places are
+            // resolved by reverse geocoding without touching weather providers.
+            s.place_resolved = !automatic;
+            s.used_nominatim = !automatic;
             // ipwho.is is only a source of the coordinate when this exact fix
             // came from the IP fallback, not from a later GPS update.
             s.used_ip = automatic && s.last_ip.is_some_and(|(la, lo)| {
@@ -1209,55 +1348,143 @@ impl RegenschirmClient {
             s.rain_samples = None;
             s.radar_frames_state = None; s.rain_nowcast_value = None;
             s.fetched.clear();
-            s.load_cached();
+            s.apply_cached(bundle);
             s.snapshot_inner()
         })
     }
 
-    pub fn fetch_current(&self) -> Result<(), FfiError> {
-        let (lat, lon, tz) = self.loc()?;
-        let resp = api::current_weather(lat, lon, &tz).map_err(err)?;
+    /// Resolve the main place name (and region/country) for the current
+    /// automatic location via Nominatim, independent of Bright Sky.
+    pub fn resolve_place(&self) -> Result<(), FfiError> {
+        let (lat, lon, automatic, resolved, backoff, cache, lang) = self.with_state(|s| {
+            let fetched = s.fetched.get("place").and_then(|e| {
+                UNIX_EPOCH.checked_add(std::time::Duration::from_secs(*e as u64))
+            });
+            let backoff = !ttl::is_stale(fetched, ttl::ALERTS_TTL_SECS);
+            (
+                s.lat, s.lon, s.automatic, s.place_resolved, backoff,
+                s.cache.clone(), s.lang_code(),
+            )
+        });
+        let (Some(lat), Some(lon)) = (lat, lon) else { return Ok(()) };
+        if !automatic || resolved || backoff {
+            return Ok(());
+        }
+        let place = match location::reverse_geocode_cached(&cache, lat, lon, lang) {
+            Ok(place) => place,
+            Err(e) => {
+                self.with_state(|s| {
+                    if s.still_at(lat, lon) {
+                        s.mark_retry("place", ttl::ALERTS_TTL_SECS);
+                    }
+                });
+                return Err(err(e));
+            }
+        };
         self.with_state(|s| {
-            if s.still_at(lat, lon) {
-                s.cache.save("current", lat, lon, &resp);
-                s.current = Some(resp); s.mark("current");
+            if s.still_at(lat, lon) && s.automatic {
+                s.place = place.city;
+                s.place_state = place.state;
+                s.place_country = place.country;
+                s.place_resolved = true;
+                s.used_nominatim = true;
+                s.fetched.remove("place");
             }
         });
         Ok(())
+    }
+
+    /// Clear the Bright Sky outage cooldown (manual refresh).
+    pub fn reset_provider_backoff(&self) {
+        regenschirm_core::provider::reset_brightsky_backoff();
+    }
+
+    /// Returns true when the national provider recovered from the Open-Meteo
+    /// fallback, so dependent feeds should be refreshed immediately.
+    pub fn fetch_current(&self) -> Result<bool, FfiError> {
+        let (lat, lon, tz) = self.loc()?;
+        let cache = self.with_state(|s| s.cache.clone());
+        let resp = match api::current_weather(lat, lon, &tz) {
+            Ok(resp) => resp,
+            Err(e) => {
+                self.mark_failed(lat, lon, "current", ttl::CURRENT_TTL_SECS);
+                return Err(err(e));
+            }
+        };
+        let recovered = self.with_state(|s| {
+            if !s.still_at(lat, lon) { return false; }
+            let recovered = s.current.as_ref().is_some_and(|prev| prev.fallback) && !resp.fallback;
+            if recovered {
+                // The national service is back: invalidate feeds that failed or
+                // ran on fallback so they refetch from it right away.
+                s.fetched.remove("alerts");
+                s.fetched.remove("radar");
+                if s.weather.as_ref().is_some_and(|w| w.fallback) {
+                    s.fetched.remove("weather");
+                }
+            }
+            s.current = Some(resp.clone());
+            s.mark("current");
+            recovered
+        });
+        if self.with_state(|s| s.still_at(lat, lon)) {
+            cache.save("current", lat, lon, &resp);
+        }
+        Ok(recovered)
     }
 
     pub fn fetch_weather(&self) -> Result<(), FfiError> {
         let (lat, lon, tz) = self.loc()?;
         let start = ttl::day_start(chrono::Local::now());
-        let resp = api::weather(lat, lon, &start.to_rfc3339(), &(start + chrono::Duration::days(10)).to_rfc3339(), &tz).map_err(err)?;
-        self.with_state(|s| {
-            if s.still_at(lat, lon) {
-                s.cache.save("weather", lat, lon, &resp);
-                s.weather = Some(resp); s.mark("weather");
-            }
-        });
-        Ok(())
+        let result = api::weather(
+            lat,
+            lon,
+            &start.to_rfc3339(),
+            &(start + chrono::Duration::days(10)).to_rfc3339(),
+            &tz,
+        );
+        let cache = self.with_state(|s| s.cache.clone());
+        self.finish_cached(
+            lat, lon, "weather", ttl::WEATHER_TTL_SECS, result,
+            |s, resp| s.weather = Some(resp.clone()),
+            |resp| cache.save("weather", lat, lon, resp),
+        )
     }
 
     /// Returns true when the DWD report region changed and `fetch_report` should rerun.
     pub fn fetch_alerts(&self) -> Result<bool, FfiError> {
         let (lat, lon, tz) = self.loc()?;
         if !regenschirm_core::provider::capabilities_for(lat, lon).warnings { return Ok(false); }
-        let resp = regenschirm_core::provider::alerts(lat, lon, &tz).map_err(err)?;
-        Ok(self.with_state(|s| {
-            if !s.still_at(lat, lon) { return false; }
-            s.cache.save("alerts", lat, lon, &resp);
+        let cache = self.with_state(|s| s.cache.clone());
+        let resp = match regenschirm_core::provider::alerts(lat, lon, &tz) {
+            Ok(resp) => resp,
+            Err(e) => {
+                self.mark_failed(lat, lon, "alerts", ttl::ALERTS_TTL_SECS);
+                return Err(err(e));
+            }
+        };
+        let (keep, refetch) = self.with_state(|s| {
+            if !s.still_at(lat, lon) { return (false, false); }
             let new_state = resp.location.as_ref().and_then(|l| l.state.clone());
-            if let Some(p) = ttl::place_from_alerts(s.automatic, &resp) { s.place = p; }
+            // Only an offline last resort when no resolved main place name exists;
+            // never overwrite a reverse-geocoded city with a DWD warning cell.
+            if s.automatic && !s.place_resolved && s.place.is_empty() {
+                if let Some(p) = ttl::place_from_alerts(true, &resp) {
+                    s.place = location::clean_area_name(&p);
+                }
+            }
             let prev_region = report::region_for(s.report_state.as_deref(), lat, lon);
             let next_region = report::region_for(new_state.as_deref(), lat, lon);
             let loaded_region = s.report.as_ref().and_then(|o| o.as_ref()).map(|r| r.region.as_str());
             let refetch = next_region.is_some()
                 && (next_region != prev_region || loaded_region.is_some_and(|r| Some(r) != next_region));
             if new_state.is_some() { s.report_state = new_state; }
-            s.alerts = Some(resp); s.mark("alerts");
-            refetch
-        }))
+            s.alerts = Some(resp.clone());
+            s.mark("alerts");
+            (true, refetch)
+        });
+        if keep { cache.save("alerts", lat, lon, &resp); }
+        Ok(refetch)
     }
 
     pub fn fetch_radar(&self) -> Result<(), FfiError> {
@@ -1267,7 +1494,13 @@ impl RegenschirmClient {
         let coverage = self.with_state(|s| s.settings.radar_coverage.clone());
         if regenschirm_core::provider::resolve(lat, lon) != regenschirm_core::provider::ProviderId::Dwd {
             let frames = if caps.radar {
-                regenschirm_core::provider::radar_frames(lat, lon, &coverage).map_err(err)?
+                match regenschirm_core::provider::radar_frames(lat, lon, &coverage) {
+                    Ok(frames) => frames,
+                    Err(e) => {
+                        self.mark_failed(lat, lon, "radar", ttl::RADAR_TTL_SECS);
+                        return Err(err(e));
+                    }
+                }
             } else {
                 RadarFrames::default()
             };
@@ -1290,7 +1523,13 @@ impl RegenschirmClient {
         let now = chrono::Local::now();
         let date = floor5(now - chrono::Duration::hours(2)).to_rfc3339();
         let last = floor5(now + chrono::Duration::hours(2)).to_rfc3339();
-        let resp = api::radar(req_lat, req_lon, distance, &date, &last, &tz).map_err(err)?;
+        let resp = match api::radar(req_lat, req_lon, distance, &date, &last, &tz) {
+            Ok(resp) => resp,
+            Err(e) => {
+                self.mark_failed(lat, lon, "radar", ttl::RADAR_TTL_SECS);
+                return Err(err(e));
+            }
+        };
         // Extract only the point samples (a few dozen values) outside the lock;
         // snapshot() then re-evaluates them against the current time. Frames
         // stay compressed here and are decoded one at a time in
@@ -1312,8 +1551,15 @@ impl RegenschirmClient {
     pub fn fetch_storms(&self) -> Result<(), FfiError> {
         let (lat, lon, _) = self.loc()?;
         if !regenschirm_core::provider::capabilities_for(lat, lon).storms { return Ok(()); }
-        let resp = regenschirm_core::provider::storms(lat, lon, Utc::now()).map_err(err)?;
-        self.with_state(|s| if s.still_at(lat, lon) { s.storms = Some(resp); s.mark("storms"); });
+        let result = regenschirm_core::provider::storms(lat, lon, Utc::now());
+        let value = match result {
+            Ok(v) => v,
+            Err(e) => {
+                self.mark_failed(lat, lon, "storms", ttl::STORMS_TTL_SECS);
+                return Err(err(e));
+            }
+        };
+        self.with_state(|s| if s.still_at(lat, lon) { s.storms = Some(value); s.mark("storms"); });
         Ok(())
     }
 
@@ -1321,8 +1567,14 @@ impl RegenschirmClient {
     pub fn fetch_storms_local(&self) -> Result<(), FfiError> {
         let (lat, lon, _) = self.loc()?;
         if !regenschirm_core::provider::capabilities_for(lat, lon).storms { return Ok(()); }
-        let resp = regenschirm_core::provider::storms_local(lat, lon, Utc::now()).map_err(err)?;
-        self.with_state(|s| if s.still_at(lat, lon) { s.storms = Some(resp); s.mark("storms"); });
+        let value = match regenschirm_core::provider::storms_local(lat, lon, Utc::now()) {
+            Ok(v) => v,
+            Err(e) => {
+                self.mark_failed(lat, lon, "storms", ttl::STORMS_TTL_SECS);
+                return Err(err(e));
+            }
+        };
+        self.with_state(|s| if s.still_at(lat, lon) { s.storms = Some(value); s.mark("storms"); });
         Ok(())
     }
 
@@ -1332,66 +1584,110 @@ impl RegenschirmClient {
         // The warning polygons only exist for the radar map; skip the fetch
         // entirely on providers without radar.
         if !caps.radar || !caps.warning_map { return Ok(()); }
-        let resp = regenschirm_core::provider::warning_map(lat, lon, Utc::now()).map_err(err)?;
-        self.with_state(|s| if s.still_at(lat, lon) { s.warning_map = Some(resp); s.mark("warning_map"); });
+        let value = match regenschirm_core::provider::warning_map(lat, lon, Utc::now()) {
+            Ok(v) => v,
+            Err(e) => {
+                self.mark_failed(lat, lon, "warning_map", ttl::WARNING_MAP_TTL_SECS);
+                return Err(err(e));
+            }
+        };
+        self.with_state(|s| if s.still_at(lat, lon) { s.warning_map = Some(value); s.mark("warning_map"); });
         Ok(())
     }
 
     pub fn fetch_air(&self) -> Result<(), FfiError> {
         let (lat, lon, _) = self.loc()?;
-        let resp = regenschirm_core::air::fetch(lat, lon).map_err(err)?;
-        self.with_state(|s| if s.still_at(lat, lon) { s.cache.save("air", lat, lon, &resp); s.air = Some(resp); s.mark("air"); });
-        Ok(())
+        let result = regenschirm_core::air::fetch(lat, lon);
+        let cache = self.with_state(|s| s.cache.clone());
+        self.finish_cached(
+            lat, lon, "air", ttl::AIR_TTL_SECS, result,
+            |s, resp| s.air = Some(resp.clone()),
+            |resp| cache.save("air", lat, lon, resp),
+        )
     }
 
     pub fn fetch_uv(&self) -> Result<(), FfiError> {
         let (lat, lon, _) = self.loc()?;
-        let resp = regenschirm_core::provider::official_uv(lat, lon).map_err(err)?;
-        self.with_state(|s| if s.still_at(lat, lon) { s.cache.save("uv", lat, lon, &resp); s.uv = Some(resp); s.mark("uv"); });
-        Ok(())
+        let result = regenschirm_core::provider::official_uv(lat, lon);
+        let cache = self.with_state(|s| s.cache.clone());
+        self.finish_cached(
+            lat, lon, "uv", ttl::UV_TTL_SECS, result,
+            |s, resp| s.uv = Some(resp.clone()),
+            |resp| cache.save("uv", lat, lon, resp),
+        )
     }
 
     pub fn fetch_sun(&self) -> Result<(), FfiError> {
         let (lat, lon, _) = self.loc()?;
-        let resp = sun::fetch(lat, lon).map_err(err)?;
-        self.with_state(|s| if s.still_at(lat, lon) { s.cache.save("sun", lat, lon, &resp); s.sun = Some(resp); s.mark("sun"); });
-        Ok(())
+        let result = sun::fetch(lat, lon);
+        let cache = self.with_state(|s| s.cache.clone());
+        self.finish_cached(
+            lat, lon, "sun", ttl::SUN_TTL_SECS, result,
+            |s, resp| s.sun = Some(resp.clone()),
+            |resp| cache.save("sun", lat, lon, resp),
+        )
     }
 
     pub fn fetch_pressure(&self) -> Result<(), FfiError> {
         let (lat, lon, _) = self.loc()?;
-        let resp = pressure::fetch(lat, lon).map_err(err)?;
-        self.with_state(|s| if s.still_at(lat, lon) { s.cache.save("pressure", lat, lon, &resp); s.pressure = Some(resp); s.mark("pressure"); });
-        Ok(())
+        let result = pressure::fetch(lat, lon);
+        let cache = self.with_state(|s| s.cache.clone());
+        self.finish_cached(
+            lat, lon, "pressure", ttl::PRESSURE_TTL_SECS, result,
+            |s, resp| s.pressure = Some(resp.clone()),
+            |resp| cache.save("pressure", lat, lon, resp),
+        )
     }
 
     pub fn fetch_pollen(&self) -> Result<(), FfiError> {
         let (lat, lon, _) = self.loc()?;
-        let resp = regenschirm_core::provider::pollen(lat, lon).map_err(err)?;
-        self.with_state(|s| if s.still_at(lat, lon) { s.cache.save("pollen", lat, lon, &resp); s.pollen = Some(resp); s.mark("pollen"); });
-        Ok(())
+        let result = regenschirm_core::provider::pollen(lat, lon);
+        let cache = self.with_state(|s| s.cache.clone());
+        self.finish_cached(
+            lat, lon, "pollen", ttl::POLLEN_TTL_SECS, result,
+            |s, resp| s.pollen = Some(resp.clone()),
+            |resp| cache.save("pollen", lat, lon, resp),
+        )
     }
 
     pub fn fetch_biowetter(&self) -> Result<(), FfiError> {
         let (lat, lon, _) = self.loc()?;
-        let resp = regenschirm_core::provider::biowetter(lat, lon).map_err(err)?;
-        self.with_state(|s| if s.still_at(lat, lon) { s.biowetter = Some(resp); s.mark("biowetter"); });
+        let value = match regenschirm_core::provider::biowetter(lat, lon) {
+            Ok(v) => v,
+            Err(e) => {
+                self.mark_failed(lat, lon, "biowetter", ttl::BIOWETTER_TTL_SECS);
+                return Err(err(e));
+            }
+        };
+        self.with_state(|s| if s.still_at(lat, lon) { s.biowetter = Some(value); s.mark("biowetter"); });
         Ok(())
     }
 
     pub fn fetch_fire_danger(&self) -> Result<(), FfiError> {
         let (lat, lon, _) = self.loc()?;
         let cache = self.with_state(|s| s.cache.clone());
-        let resp = regenschirm_core::provider::fire_danger(&cache, lat, lon).map_err(err)?;
-        self.with_state(|s| if s.still_at(lat, lon) { s.fire_danger = Some(resp); s.mark("fire_danger"); });
+        let value = match regenschirm_core::provider::fire_danger(&cache, lat, lon) {
+            Ok(v) => v,
+            Err(e) => {
+                self.mark_failed(lat, lon, "fire_danger", ttl::FIRE_DANGER_TTL_SECS);
+                return Err(err(e));
+            }
+        };
+        self.with_state(|s| if s.still_at(lat, lon) { s.fire_danger = Some(value); s.mark("fire_danger"); });
         Ok(())
     }
 
     pub fn fetch_report(&self) -> Result<(), FfiError> {
         let (lat, lon, _) = self.loc()?;
         let state_name = self.with_state(|s| s.report_state.clone());
-        let resp = regenschirm_core::provider::report(lat, lon, state_name.as_deref()).map_err(err)?;
-        self.with_state(|s| if s.still_at(lat, lon) { s.report = Some(resp); s.mark("report"); });
+        let value = match regenschirm_core::provider::report(lat, lon, state_name.as_deref()) {
+            Ok(v) => v,
+            Err(e) => {
+                self.mark_failed(lat, lon, "report", ttl::REPORT_TTL_SECS);
+                return Err(err(e));
+            }
+        };
+        self.with_state(|s| if s.still_at(lat, lon) { s.report = Some(value); s.mark("report"); });
         Ok(())
     }
 
@@ -1403,12 +1699,22 @@ impl RegenschirmClient {
                 });
                 ttl::is_stale(fetched, ttl_secs)
             };
+            let current_ttl = if s.current.as_ref().is_some_and(|c| c.fallback) {
+                ttl::FALLBACK_TTL_SECS
+            } else {
+                ttl::CURRENT_TTL_SECS
+            };
+            let weather_ttl = if s.weather.as_ref().is_some_and(|w| w.fallback) {
+                ttl::FALLBACK_TTL_SECS
+            } else {
+                ttl::WEATHER_TTL_SECS
+            };
             let sun_fetched = s.fetched.get("sun").and_then(|e| {
                 UNIX_EPOCH.checked_add(std::time::Duration::from_secs(*e as u64))
             });
             FfiStaleFlags {
-                current: stale("current", ttl::CURRENT_TTL_SECS),
-                weather: stale("weather", ttl::WEATHER_TTL_SECS),
+                current: stale("current", current_ttl),
+                weather: stale("weather", weather_ttl),
                 alerts: stale("alerts", ttl::ALERTS_TTL_SECS),
                 radar: stale("radar", ttl::RADAR_TTL_SECS),
                 storms: stale("storms", ttl::STORMS_TTL_SECS),
@@ -1610,7 +1916,7 @@ impl RegenschirmClient {
     }
 
     pub fn search_city(&self, query: String) -> Result<Vec<FfiPlace>, FfiError> {
-        let lang = self.with_state(|s| if s.units.comma { "de" } else { "en" });
+        let lang = regenschirm_core::i18n::lang().code();
         location::search_city_rate_limited(&query, lang).map(|places| {
             places.into_iter().map(|p: Place| FfiPlace { name: p.name, lat: p.lat, lon: p.lon }).collect()
         }).map_err(err)
@@ -1706,10 +2012,10 @@ impl RegenschirmClient {
         })
     }
 
-    pub fn check_notifications(&self, lat: f64, lon: f64, tz: String, settings: FfiAppSettings, system_is_german: bool, clock_12h: bool) -> FfiNotificationCheckResult {
+    pub fn check_notifications(&self, lat: f64, lon: f64, tz: String, settings: FfiAppSettings, system_language: String, clock_12h: bool) -> FfiNotificationCheckResult {
         let settings: AppSettings = settings.into();
-        apply_lang(&settings, system_is_german);
-        let units = effective_units(&settings, system_is_german, clock_12h);
+        apply_lang(&settings, &system_language);
+        let units = effective_units(&settings, &system_language, clock_12h);
         let now = chrono::Local::now();
         let today = now.date_naive().to_string();
         let caps = regenschirm_core::provider::capabilities_for(lat, lon);
@@ -1761,8 +2067,8 @@ impl RegenschirmClient {
         })
     }
 
-    pub fn widget_snapshot(&self, lat: f64, lon: f64, place: String, tz: String, settings: FfiAppSettings, system_is_german: bool, clock_12h: bool, include_radar_image: bool) -> FfiWidgetSnapshot {
-        self.update_settings(settings, system_is_german, clock_12h);
+    pub fn widget_snapshot(&self, lat: f64, lon: f64, place: String, tz: String, settings: FfiAppSettings, system_language: String, clock_12h: bool, include_radar_image: bool) -> FfiWidgetSnapshot {
+        self.update_settings(settings, system_language, clock_12h);
         let automatic = place.is_empty();
         self.set_location(lat, lon, place.clone(), automatic, tz.clone());
         // Widgets and watch faces refresh far more often than the sources
@@ -1771,8 +2077,12 @@ impl RegenschirmClient {
         // radar crop instead of the full configured coverage.
         let stale = self.stale_sources();
         let units = self.with_state(|s| s.units);
+        let need_place = automatic && !self.with_state(|s| s.place_resolved);
         let radar_frames_slot = Mutex::new(Vec::new());
         std::thread::scope(|scope| {
+            if need_place {
+                scope.spawn(|| { let _ = self.resolve_place(); });
+            }
             if stale.current { scope.spawn(|| { let _ = self.fetch_current(); }); }
             if stale.weather { scope.spawn(|| { let _ = self.fetch_weather(); }); }
             if stale.alerts { scope.spawn(|| { let _ = self.fetch_alerts(); }); }
@@ -1960,10 +2270,13 @@ impl RegenschirmClient {
         tr(&msgid)
     }
 
-    /// Format an RFC3339 timestamp in the selected 12/24-hour clock.
+    /// Format an RFC3339 timestamp in the selected 12/24-hour clock. Reads the
+    /// flag without taking the state mutex so render-time calls never block.
     pub fn format_clock(&self, timestamp: String) -> String {
-        let units = self.with_state(|s| s.units);
-        api::parse_ts(&timestamp).map(|ts| units.clock(&ts)).unwrap_or(timestamp)
+        let clock_12h = self.clock_12h.load(Ordering::Relaxed);
+        api::parse_ts(&timestamp)
+            .map(|ts| crate::units::format_hhmm(&ts.format("%H:%M").to_string(), clock_12h))
+            .unwrap_or(timestamp)
     }
 }
 
@@ -2005,10 +2318,10 @@ pub fn default_settings() -> FfiAppSettings {
 }
 
 /// Format a stored place for display (used by the Android settings/search UI
-/// for old saved entries that still carry ", Deutschland").
+/// and saved places).
 #[uniffi::export]
-pub fn format_place_name(raw: String, show_state: bool) -> String {
-    location::format_place(&raw, None, show_state)
+pub fn format_place_name(raw: String, show_state: bool, show_country: bool) -> String {
+    location::format_place(&raw, None, None, show_state, show_country)
 }
 
 #[uniffi::export]
@@ -2070,7 +2383,7 @@ mod tests {
     fn cached_snapshot_round_trips_location() {
         let _guard = lock();
         let client = test_client();
-        client.update_settings(FfiAppSettings::from(&AppSettings::default()), true, false);
+        client.update_settings(FfiAppSettings::from(&AppSettings::default()), "de".to_string(), false);
         assert_eq!(client.tr("About Regenschirm".into()), "Über Regenschirm");
         let empty = client.snapshot();
         assert!(empty.alerts.is_empty() && empty.hourly.is_empty() && empty.daily.is_empty());
@@ -2117,18 +2430,37 @@ mod tests {
         });
         let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
         let snap = client.set_location(52.52, 13.405, String::new(), true, "Europe/Berlin".into());
-        assert_eq!(snap.place, "Berl. - Mitte");
+        assert_eq!(snap.place, "Berl.");
         assert!(!client.stale_sources().alerts, "cached alerts are inside their TTL");
         let mut settings = FfiAppSettings::from(&AppSettings::default());
         settings.show_state = true;
-        client.update_settings(settings, true, false);
-        assert_eq!(client.snapshot().place, "Berl. - Mitte, Berlin", "state is opt-in");
-        // A manual name with a state and country is cleaned up for display.
-        let snap = client.set_location(52.0, 8.5, "Bielefeld, Nordrhein-Westfalen, Deutschland".into(), false, "Europe/Berlin".into());
-        assert_eq!(snap.place, "Bielefeld, Nordrhein-Westfalen");
+        client.update_settings(settings, "de".to_string(), false);
+        assert_eq!(client.snapshot().place, "Berl., Berlin", "state is opt-in");
+        // A resolved main place name is formatted with the region/country options.
+        {
+            let mut state = client.state.lock().unwrap();
+            state.place = "Bielefeld".into();
+            state.place_state = Some("Nordrhein-Westfalen".into());
+            state.place_country = Some("Deutschland".into());
+            state.place_resolved = true;
+        }
         let mut settings = FfiAppSettings::from(&AppSettings::default());
         settings.show_state = false;
-        client.update_settings(settings, true, false);
+        settings.show_country = false;
+        client.update_settings(settings, "de".to_string(), false);
+        assert_eq!(client.snapshot().place, "Bielefeld");
+        let mut settings = FfiAppSettings::from(&AppSettings::default());
+        settings.show_state = true;
+        settings.show_country = true;
+        client.update_settings(settings, "de".to_string(), false);
+        assert_eq!(client.snapshot().place, "Bielefeld, Nordrhein-Westfalen, Deutschland");
+        // A manual name with a state and country is cleaned up for display.
+        let snap = client.set_location(52.0, 8.5, "Bielefeld, Nordrhein-Westfalen, Deutschland".into(), false, "Europe/Berlin".into());
+        assert_eq!(snap.place, "Bielefeld, Nordrhein-Westfalen, Deutschland");
+        let mut settings = FfiAppSettings::from(&AppSettings::default());
+        settings.show_state = false;
+        settings.show_country = false;
+        client.update_settings(settings, "de".to_string(), false);
         assert_eq!(client.snapshot().place, "Bielefeld");
         // Moving away clears the cached place and dashboard.
         let moved = client.set_location(48.14, 11.58, String::new(), true, "Europe/Berlin".into());
@@ -2140,12 +2472,100 @@ mod tests {
     #[test]
     fn format_place_name_matches_the_snapshot_rule() {
         let _guard = lock();
-        assert_eq!(format_place_name("Bielefeld, Nordrhein-Westfalen, Deutschland".into(), false), "Bielefeld");
         assert_eq!(
-            format_place_name("Bielefeld, Nordrhein-Westfalen, Deutschland".into(), true),
+            format_place_name("Bielefeld, Nordrhein-Westfalen, Deutschland".into(), false, false),
+            "Bielefeld"
+        );
+        assert_eq!(
+            format_place_name("Bielefeld, Nordrhein-Westfalen, Deutschland".into(), true, false),
             "Bielefeld, Nordrhein-Westfalen"
         );
-        assert_eq!(format_place_name("Wien, Österreich".into(), false), "Wien, Österreich");
+        assert_eq!(
+            format_place_name("Bielefeld, Nordrhein-Westfalen, Deutschland".into(), false, true),
+            "Bielefeld, Deutschland"
+        );
+        assert_eq!(
+            format_place_name("Bielefeld, Nordrhein-Westfalen, Deutschland".into(), true, true),
+            "Bielefeld, Nordrhein-Westfalen, Deutschland"
+        );
+        assert_eq!(format_place_name("Wien, Österreich".into(), false, false), "Wien");
+        assert_eq!(format_place_name("Wien, Österreich".into(), false, true), "Wien, Österreich");
+        assert_eq!(format_place_name("Austin, Texas, United States".into(), true, false), "Austin, Texas");
+    }
+
+    #[test]
+    fn stale_sources_shorten_fallback_ttl_and_respect_failure_backoff() {
+        let _guard = lock();
+        let client = test_client();
+        client.update_settings(FfiAppSettings::from(&AppSettings::default()), "de".to_string(), false);
+        client.set_location(52.52, 13.405, "Berlin".into(), false, "Europe/Berlin".into());
+        {
+            let mut state = client.state.lock().unwrap();
+            let mut weather = api::WeatherResponse { weather: Vec::new(), fallback: true };
+            weather.fallback = true;
+            state.current = Some(CurrentResponse {
+                weather: api::CurrentWeather {
+                    timestamp: "2026-12-14T10:00:00+01:00".into(),
+                    source_id: None, icon: None, condition: None, temperature: None,
+                    dew_point: None, relative_humidity: None, pressure_msl: None,
+                    visibility: None, cloud_cover: None, precipitation_60: None,
+                    sunshine_60: None, solar_60: None, wind_speed_10: None,
+                    wind_direction_10: None, wind_gust_speed_10: None,
+                },
+                sources: Vec::new(),
+                fallback: true,
+            });
+            state.weather = Some(weather);
+            state.mark("current");
+            state.mark("weather");
+        }
+        // Inside the shorter fallback window (180 s) neither is stale yet.
+        {
+            let mut state = client.state.lock().unwrap();
+            let recent = now_epoch() - 200;
+            state.fetched.insert("current", recent);
+            state.fetched.insert("weather", recent);
+        }
+        let stale = client.stale_sources();
+        assert!(stale.current, "200 s > 180 s fallback TTL");
+        assert!(stale.weather, "200 s > 180 s fallback TTL");
+        {
+            let mut state = client.state.lock().unwrap();
+            let recent = now_epoch() - 30;
+            state.fetched.insert("current", recent);
+            state.fetched.insert("weather", recent);
+        }
+        let stale = client.stale_sources();
+        assert!(!stale.current && !stale.weather);
+        // A failed alerts fetch is backed off instead of staying stale forever.
+        {
+            let mut state = client.state.lock().unwrap();
+            state.mark_retry("alerts", ttl::ALERTS_TTL_SECS);
+        }
+        assert!(!client.stale_sources().alerts);
+    }
+
+    #[test]
+    fn resolve_place_skips_manual_and_backed_off_locations() {
+        let _guard = lock();
+        let client = test_client();
+        client.update_settings(FfiAppSettings::from(&AppSettings::default()), "en".into(), false);
+        client.set_location(52.52, 13.405, "Berlin".into(), false, "Europe/Berlin".into());
+        // Manual cities carry their own name: no reverse geocoding request.
+        let started = std::time::Instant::now();
+        client.resolve_place().expect("manual place is already resolved");
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+
+        // An automatic place waiting on a failed lookup is skipped during backoff.
+        {
+            let mut state = client.state.lock().unwrap();
+            state.automatic = true;
+            state.place_resolved = false;
+            state.mark_retry("place", ttl::ALERTS_TTL_SECS);
+        }
+        let started = std::time::Instant::now();
+        client.resolve_place().expect("backoff skips the request");
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }
 
     #[test]
@@ -2154,9 +2574,9 @@ mod tests {
         let client = test_client();
         let mut settings = default_settings();
         settings.language = "en".into();
-        client.update_settings(settings.clone(), false, false);
+        client.update_settings(settings.clone(), "en".to_string(), false);
         assert_eq!(client.format_clock("2026-12-02T14:05:00+01:00".into()), "14:05");
-        client.update_settings(settings, false, true);
+        client.update_settings(settings, "en".to_string(), true);
         assert_eq!(client.format_clock("2026-12-02T14:05:00+01:00".into()), "2:05 PM");
         assert_eq!(client.format_clock("not a date".into()), "not a date");
     }
@@ -2178,7 +2598,7 @@ mod tests {
     fn sun_and_cloud_tiles_carry_tone_and_alpha() {
         let _guard = lock();
         let client = test_client();
-        client.update_settings(FfiAppSettings::from(&AppSettings::default()), false, false);
+        client.update_settings(FfiAppSettings::from(&AppSettings::default()), "en".to_string(), false);
         client.set_location(52.52, 13.405, "Berlin".into(), false, "Europe/Berlin".into());
         {
             let mut state = client.state.lock().unwrap();
@@ -2227,7 +2647,7 @@ mod tests {
     fn sunshine_detail_converts_solar_energy_to_watts() {
         let _guard = lock();
         let client = test_client();
-        client.update_settings(FfiAppSettings::from(&AppSettings::default()), false, false);
+        client.update_settings(FfiAppSettings::from(&AppSettings::default()), "en".to_string(), false);
         client.set_location(52.52, 13.405, "Berlin".into(), false, "Europe/Berlin".into());
         {
             let mut state = client.state.lock().unwrap();

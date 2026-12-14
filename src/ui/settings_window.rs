@@ -55,32 +55,63 @@ pub fn build(
     city.set_text(&crate::location::format_place(
         &settings.string("city-name"),
         None,
+        None,
         settings.boolean("show-state"),
+        settings.boolean("show-country"),
     ));
     city.set_show_apply_button(true);
     loc.add(&city);
 
-    let show_state = adw::SwitchRow::new();
-    show_state.set_title(&tr("Show state"));
-    show_state.set_subtitle(&tr("Append the state to the city name"));
-    show_state.set_active(settings.boolean("show-state"));
-    {
+    let refresh_city_entry: Rc<dyn Fn(&str)> = Rc::new({
         let s = settings.clone();
         let city_row = city.clone();
-        show_state.connect_active_notify(move |r| {
-            let on = r.is_active();
-            let raw = s.string("city-name");
+        move |raw: &str| {
             // Only rewrite the entry when it still shows the stored city, so a
             // half-typed search is never replaced.
             let shown = city_row.text().to_string();
+            let shown_same = |state: bool, country: bool| {
+                shown == crate::location::format_place(raw, None, None, state, country)
+            };
             let matches = !raw.is_empty()
                 && (shown == raw
-                    || shown == crate::location::format_place(&raw, None, true)
-                    || shown == crate::location::format_place(&raw, None, false));
-            s.set_boolean("show-state", on);
+                    || shown_same(true, true)
+                    || shown_same(true, false)
+                    || shown_same(false, true)
+                    || shown_same(false, false));
             if matches {
-                city_row.set_text(&crate::location::format_place(&raw, None, on));
+                city_row.set_text(&crate::location::format_place(
+                    raw,
+                    None,
+                    None,
+                    s.boolean("show-state"),
+                    s.boolean("show-country"),
+                ));
             }
+        }
+    });
+
+    let show_state = adw::SwitchRow::new();
+    show_state.set_title(&tr("Show state or region"));
+    show_state.set_subtitle(&tr("Append the state, province or region to the city name"));
+    show_state.set_active(settings.boolean("show-state"));
+    {
+        let s = settings.clone();
+        let refresh_city_entry = refresh_city_entry.clone();
+        show_state.connect_active_notify(move |r| {
+            s.set_boolean("show-state", r.is_active());
+            refresh_city_entry(&s.string("city-name"));
+        });
+    }
+    let show_country = adw::SwitchRow::new();
+    show_country.set_title(&tr("Show country"));
+    show_country.set_subtitle(&tr("Append the country to the city name"));
+    show_country.set_active(settings.boolean("show-country"));
+    {
+        let s = settings.clone();
+        let refresh_city_entry = refresh_city_entry.clone();
+        show_country.connect_active_notify(move |r| {
+            s.set_boolean("show-country", r.is_active());
+            refresh_city_entry(&s.string("city-name"));
         });
     }
     let results = gtk::ListBox::new();
@@ -90,11 +121,11 @@ pub fn build(
     loc.add(&results);
 
     loc.add(&show_state);
+    loc.add(&show_country);
 
     {
         let s = settings.clone();
-        // German marks the UI language, including via the system language.
-        let lang = if crate::units::is_german(settings) { "de" } else { "en" };
+        let lang = crate::units::lang_code(settings);
         let city_row = city.clone();
         city.connect_apply(move |entry| {
             let query = entry.text().to_string();
@@ -117,7 +148,9 @@ pub fn build(
                 city.set_text(&crate::location::format_place(
                     &p.name,
                     None,
+                    None,
                     s.boolean("show-state"),
+                    s.boolean("show-country"),
                 ));
                 on_location();
             });
@@ -130,7 +163,7 @@ pub fn build(
     lang_group.set_title(&tr("Language"));
     lang_group.set_description(Some(tr("Applies after restart").as_str()));
     lang_group.add(&combo(settings, "language", &tr("Language"),
-        &[("System", "system"), ("Deutsch", "de"), ("English", "en")]));
+        &[("System", "system"), ("Deutsch", "de"), ("English", "en"), ("Español", "es"), ("Français", "fr"), ("Svenska", "sv"), ("Norsk", "nb"), ("Dansk", "da"), ("Suomi", "fi"), ("Polski", "pl")]));
     general.add(&lang_group);
 
     // ---- Units ----

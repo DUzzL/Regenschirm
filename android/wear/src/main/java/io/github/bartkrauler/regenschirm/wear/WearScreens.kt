@@ -718,9 +718,16 @@ private fun SettingsPage(viewModel: WearViewModel, onBackToStart: () -> Unit) {
                 }
                 item {
                     SwitchRow(
-                        title = viewModel.tr("Show state"),
+                        title = viewModel.tr("Show state or region"),
                         checked = settings.showState,
                         onChecked = { on -> viewModel.applySettings { it.copy(showState = on) } },
+                    )
+                }
+                item {
+                    SwitchRow(
+                        title = viewModel.tr("Show country"),
+                        checked = settings.showCountry,
+                        onChecked = { on -> viewModel.applySettings { it.copy(showCountry = on) } },
                     )
                 }
                 item {
@@ -729,14 +736,19 @@ private fun SettingsPage(viewModel: WearViewModel, onBackToStart: () -> Unit) {
                         valueLabel = when (settings.language) {
                             "de" -> viewModel.tr("Deutsch")
                             "en" -> viewModel.tr("English")
+                            "es" -> viewModel.tr("Español")
+                            "fr" -> viewModel.tr("Français")
+                            "sv" -> viewModel.tr("Svenska")
+                            "nb" -> viewModel.tr("Norsk")
+                            "da" -> viewModel.tr("Dansk")
+                            "fi" -> viewModel.tr("Suomi")
+                            "pl" -> viewModel.tr("Polski")
                             else -> viewModel.tr("System")
                         },
                         onClick = {
-                            val next = when (settings.language) {
-                                "system" -> "de"
-                                "de" -> "en"
-                                else -> "system"
-                            }
+                            val languages = listOf("system", "de", "en", "es", "fr", "sv", "nb", "da", "fi", "pl")
+                            val current = languages.indexOf(settings.language).let { if (it < 0) 0 else it }
+                            val next = languages[(current + 1) % languages.size]
                             viewModel.applySettings { it.copy(language = next) }
                         },
                     )

@@ -58,6 +58,7 @@ impl Settings {    pub fn new() -> Self {
             city_lon: self.double("city-lon"),
             saved_locations: self.string("saved-locations"),
             show_state: self.boolean("show-state"),
+            show_country: self.boolean("show-country"),
             language: self.string("language"),
             unit_temperature: self.string("unit-temperature"),
             unit_wind: self.string("unit-wind"),

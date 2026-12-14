@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Regenschirm</string>
+    <string name="widget_description">Vejr, advarsler og radar</string>
+    <string name="widget_current_label">Vejr nu</string>
+    <string name="widget_forecast24_label">Vejr 24 t</string>
+    <string name="widget_forecast_week_label">Vejr uge</string>
+    <string name="widget_forecast_full_label">Komplet prognose</string>
+    <string name="widget_air_quality_label">Luftkvalitet</string>
+    <string name="widget_radar_label">Regnradar</string>
+    <string name="widget_dry_two_hours">Tørt i mindst 2 timer</string>
+    <string name="widget_dry_short">Tørt</string>
+    <string name="widget_air_quality_title">Luftkvalitet</string>
+    <string name="widget_preview_condition">Delvist overskyet</string>
+    <string name="widget_preview_now_line">14° · Delvist overskyet</string>
+    <string name="widget_preview_aqi_label">Acceptabel</string>
+    <string name="widget_preview_day_1">man.</string>
+    <string name="widget_preview_day_2">tir.</string>
+    <string name="widget_preview_day_3">ons.</string>
+    <string name="widget_preview_day_4">tor.</string>
+    <string name="widget_preview_day_5">fre.</string>
+</resources>

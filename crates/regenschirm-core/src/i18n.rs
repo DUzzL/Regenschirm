@@ -1,5 +1,6 @@
-//! Embedded translations generated from `po/de.po` by `build.rs`.
-//! English is the source language (the msgid); German is the lookup table.
+//! Embedded translations generated from `po/*.po` by `build.rs`.
+//! English is the source language (the msgid); each other language is a
+//! lookup table. Missing entries fall back to English.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -7,6 +8,61 @@ use std::sync::atomic::{AtomicU8, Ordering};
 pub enum Lang {
     En,
     De,
+    Es,
+    Fr,
+    Sv,
+    Nb,
+    Da,
+    Fi,
+    Pl,
+}
+
+impl Lang {
+    /// Resolve a language/setting/locale string ("de", "fr_FR.UTF-8",
+    /// "no_NO", "system", …) to a supported language. Unknown, "C" and
+    /// "POSIX" fall back to English.
+    pub fn from_code(s: &str) -> Lang {
+        let first = s
+            .trim()
+            .split(['_', '-', '.', ':', '@'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        match first.as_str() {
+            "de" => Lang::De,
+            "es" => Lang::Es,
+            "fr" => Lang::Fr,
+            "sv" => Lang::Sv,
+            "nb" | "nn" | "no" => Lang::Nb,
+            "da" => Lang::Da,
+            "fi" => Lang::Fi,
+            "pl" => Lang::Pl,
+            _ => Lang::En,
+        }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::En => "en",
+            Lang::De => "de",
+            Lang::Es => "es",
+            Lang::Fr => "fr",
+            Lang::Sv => "sv",
+            Lang::Nb => "nb",
+            Lang::Da => "da",
+            Lang::Fi => "fi",
+            Lang::Pl => "pl",
+        }
+    }
+
+    /// Decimal separator convention: comma everywhere except English.
+    pub fn uses_decimal_comma(self) -> bool {
+        self != Lang::En
+    }
+
+    pub fn is_german(self) -> bool {
+        self == Lang::De
+    }
 }
 
 static LANG: AtomicU8 = AtomicU8::new(0);
@@ -16,16 +72,41 @@ pub fn set_lang(lang: Lang) {
 }
 
 pub fn lang() -> Lang {
-    if LANG.load(Ordering::Relaxed) == 1 { Lang::De } else { Lang::En }
+    match LANG.load(Ordering::Relaxed) {
+        1 => Lang::De,
+        2 => Lang::Es,
+        3 => Lang::Fr,
+        4 => Lang::Sv,
+        5 => Lang::Nb,
+        6 => Lang::Da,
+        7 => Lang::Fi,
+        8 => Lang::Pl,
+        _ => Lang::En,
+    }
 }
 
 include!(concat!(env!("OUT_DIR"), "/translations_de.rs"));
+include!(concat!(env!("OUT_DIR"), "/translations_es.rs"));
+include!(concat!(env!("OUT_DIR"), "/translations_fr.rs"));
+include!(concat!(env!("OUT_DIR"), "/translations_sv.rs"));
+include!(concat!(env!("OUT_DIR"), "/translations_nb.rs"));
+include!(concat!(env!("OUT_DIR"), "/translations_da.rs"));
+include!(concat!(env!("OUT_DIR"), "/translations_fi.rs"));
+include!(concat!(env!("OUT_DIR"), "/translations_pl.rs"));
 
 pub fn tr_lang(lang: Lang, msgid: &str) -> String {
-    match lang {
-        Lang::De => lookup_de(msgid).unwrap_or(msgid).to_string(),
-        Lang::En => msgid.to_string(),
-    }
+    let hit = match lang {
+        Lang::En => None,
+        Lang::De => lookup_de(msgid),
+        Lang::Es => lookup_es(msgid),
+        Lang::Fr => lookup_fr(msgid),
+        Lang::Sv => lookup_sv(msgid),
+        Lang::Nb => lookup_nb(msgid),
+        Lang::Da => lookup_da(msgid),
+        Lang::Fi => lookup_fi(msgid),
+        Lang::Pl => lookup_pl(msgid),
+    };
+    hit.unwrap_or(msgid).to_string()
 }
 
 pub fn tr(msgid: &str) -> String {
@@ -52,16 +133,52 @@ mod tests {
     fn german_strings_from_po() {
         assert_eq!(tr_lang(Lang::De, "About Regenschirm"), "Über Regenschirm");
         assert_eq!(tr_lang(Lang::De, "Cloud cover"), "Bewölkung");
-        // Long single-line msgid used by the details view.
         let wind = "Wind is the average movement of air near the ground over the past ten minutes. The direction names where the wind comes from: a westerly wind blows from west to east.";
         assert!(tr_lang(Lang::De, wind).starts_with("Wind ist die durchschnittliche"));
+    }
+
+    #[test]
+    fn other_languages_from_po() {
+        assert!(!tr_lang(Lang::Es, "Cloud cover").is_empty());
+        assert_ne!(tr_lang(Lang::Es, "Cloud cover"), "Cloud cover");
+        assert_ne!(tr_lang(Lang::Fr, "Cloud cover"), "Cloud cover");
+        assert_ne!(tr_lang(Lang::Sv, "Cloud cover"), "Cloud cover");
+        assert_ne!(tr_lang(Lang::Nb, "Cloud cover"), "Cloud cover");
+        assert_ne!(tr_lang(Lang::Da, "Cloud cover"), "Cloud cover");
+        assert_ne!(tr_lang(Lang::Fi, "Cloud cover"), "Cloud cover");
+        assert_ne!(tr_lang(Lang::Pl, "Cloud cover"), "Cloud cover");
+    }
+
+    #[test]
+    fn language_code_resolution() {
+        assert_eq!(Lang::from_code("de"), Lang::De);
+        assert_eq!(Lang::from_code("de_DE.UTF-8"), Lang::De);
+        assert_eq!(Lang::from_code("FR_fr"), Lang::Fr);
+        assert_eq!(Lang::from_code("no_NO.UTF-8"), Lang::Nb);
+        assert_eq!(Lang::from_code("nn"), Lang::Nb);
+        assert_eq!(Lang::from_code("sv_SE"), Lang::Sv);
+        assert_eq!(Lang::from_code("pl_PL"), Lang::Pl);
+        assert_eq!(Lang::from_code("es_ES"), Lang::Es);
+        assert_eq!(Lang::from_code("da_DK"), Lang::Da);
+        assert_eq!(Lang::from_code("fi_FI"), Lang::Fi);
+        assert_eq!(Lang::from_code("en_US"), Lang::En);
+        assert_eq!(Lang::from_code("C"), Lang::En);
+        assert_eq!(Lang::from_code("system"), Lang::En);
+        assert_eq!(Lang::from_code(""), Lang::En);
+        assert!(Lang::Pl.uses_decimal_comma());
+        assert!(!Lang::En.uses_decimal_comma());
+        assert_eq!(Lang::Nb.code(), "nb");
     }
 
     #[test]
     fn placeholder_substitution() {
         assert_eq!(tr_fmt_lang(Lang::De, "+{m} min", &[("m", "5")]), "+5 min");
         assert_eq!(
-            tr_fmt_lang(Lang::De, "Thunderstorm in about {minutes} minutes", &[("minutes", "20")]),
+            tr_fmt_lang(
+                Lang::De,
+                "Thunderstorm in about {minutes} minutes",
+                &[("minutes", "20")]
+            ),
             "Gewitter in etwa 20 Minuten"
         );
     }
@@ -70,5 +187,6 @@ mod tests {
     fn english_fallback_for_unknown_and_english() {
         assert_eq!(tr_lang(Lang::De, "No such string"), "No such string");
         assert_eq!(tr_lang(Lang::En, "About Regenschirm"), "About Regenschirm");
+        assert_eq!(tr_lang(Lang::Pl, "No such string"), "No such string");
     }
 }

@@ -20,6 +20,7 @@ class SettingsMappingTest {
             cityLat = 52.52,
             cityLon = 13.405,
             showState = true,
+            showCountry = true,
             pinnedTiles = listOf("wind", "uv-index", "moon", "pollen"),
             pollenFilter = listOf("Hasel", "Birke"),
             notifiedAlerts = listOf("1:minor", "2:severe"),
