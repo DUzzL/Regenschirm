@@ -55,7 +55,7 @@ val rustFfiDir = rootProject.file("../crates/regenschirm-ffi")
 val rustCoreSrcDir = rootProject.file("../crates/regenschirm-core/src")
 val rustPoDir = rootProject.file("../po")
 val generatedUniffiDir = layout.buildDirectory.dir("generated/uniffi").get().asFile
-val jniLibsDir = layout.projectDirectory.dir("src/main/jniLibs").asFile
+val generatedJniLibsDir = layout.buildDirectory.dir("rustJniLibs").get().asFile
 
 val sdkDir: File? = System.getenv("ANDROID_HOME")?.let { file(it) }
     ?: System.getenv("ANDROID_SDK_ROOT")?.let { file(it) }
@@ -101,6 +101,7 @@ val generateUniFfiBindings = tasks.register<Exec>("generateUniFfiBindings") {
 
 android.sourceSets.named("main").configure {
     java.srcDir(generatedUniffiDir)
+    jniLibs.setSrcDirs(listOf(generatedJniLibsDir))
 }
 
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
@@ -125,10 +126,16 @@ val buildRustJni = tasks.register<Exec>("buildRustJni") {
     val args = mutableListOf(cargoBin, "ndk")
     rustAbis.forEach { args += listOf("-t", it) }
     args += listOf(
-        "-o", jniLibsDir.absolutePath,
+        "-o", generatedJniLibsDir.absolutePath,
         "build", "--release",
         "--manifest-path", rustFfiDir.resolve("Cargo.toml").absolutePath,
     )
+    doFirst {
+        // cargo-ndk only adds the requested ABIs; clear old ones so a
+        // single-ABI build never packages a stale library from another ABI.
+        generatedJniLibsDir.deleteRecursively()
+        generatedJniLibsDir.mkdirs()
+    }
     commandLine(args)
     environment("ANDROID_HOME", sdkDir?.absolutePath ?: "")
     ndkHome()?.let { environment("ANDROID_NDK_HOME", it.absolutePath) }
@@ -138,7 +145,7 @@ val buildRustJni = tasks.register<Exec>("buildRustJni") {
     inputs.file(rustFfiDir.resolve("Cargo.lock"))
     inputs.dir(rustPoDir)
     inputs.property("rustAbis", rustAbis)
-    outputs.dir(jniLibsDir)
+    outputs.dir(generatedJniLibsDir)
 }
 
 // Package the Rust libraries whenever JNI libs are merged into an APK/AAB.

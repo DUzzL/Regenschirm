@@ -1,20 +1,23 @@
 package io.github.bartkrauler.regenschirm.wear
 
+import android.content.ComponentName
 import androidx.wear.protolayout.material3.MaterialScope
 import androidx.wear.protolayout.material3.primaryLayout
 import androidx.wear.protolayout.material3.text
 import androidx.wear.tiles.Material3TileService
 import androidx.wear.tiles.RequestBuilders
 import androidx.wear.tiles.TileBuilders
+import androidx.wear.tiles.TileService
 import androidx.wear.watchface.complications.data.ComplicationData
 import androidx.wear.watchface.complications.data.ComplicationType
 import androidx.wear.watchface.complications.data.NoDataComplicationData
 import androidx.wear.watchface.complications.data.PlainComplicationText
 import androidx.wear.watchface.complications.data.RangedValueComplicationData
 import androidx.wear.watchface.complications.data.ShortTextComplicationData
+import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
 import androidx.wear.watchface.complications.datasource.ComplicationRequest
 import androidx.wear.watchface.complications.datasource.SuspendingComplicationDataSourceService
-import io.github.bartkrauler.regenschirm.core.fetchWidgetSnapshot
+import io.github.bartkrauler.regenschirm.core.awaitWidgetSnapshot
 
 /** Wear Tile: current weather, 4-hour preview, rain nowcast, warning badge. */
 class RegenschirmTileService : Material3TileService() {
@@ -22,7 +25,12 @@ class RegenschirmTileService : Material3TileService() {
         requestParams: RequestBuilders.TileRequest,
     ): TileBuilders.Tile {
         val scopeRef = this
-        val snapshot = fetchWidgetSnapshot(applicationContext)
+        val snapshot = awaitWidgetSnapshot(applicationContext) {
+            runCatching {
+                TileService.getUpdater(applicationContext)
+                    .requestUpdate(RegenschirmTileService::class.java)
+            }
+        }
         val temp = snapshot?.tempText?.ifBlank { "–" } ?: "–"
         val preview = snapshot?.nextHours?.take(4)?.joinToString("  ") { hour ->
             "${hour.timeText} ${hour.tempText ?: "–"}"
@@ -59,7 +67,9 @@ class TemperatureComplicationService : SuspendingComplicationDataSourceService()
     override suspend fun onComplicationRequest(
         request: ComplicationRequest,
     ): ComplicationData {
-        val snapshot = fetchWidgetSnapshot(applicationContext)
+        val snapshot = awaitWidgetSnapshot(applicationContext) {
+            requestComplicationUpdate(TemperatureComplicationService::class.java)
+        }
         val temp = snapshot?.tempC
         val tempText = snapshot?.tempText?.ifBlank { "–" } ?: "–"
         val tapIntent = complicationTapIntent()
@@ -102,11 +112,15 @@ class RainComplicationService : SuspendingComplicationDataSourceService() {
     override suspend fun onComplicationRequest(
         request: ComplicationRequest,
     ): ComplicationData {
-        val snapshot = fetchWidgetSnapshot(applicationContext)
-        val text = snapshot?.rainNowcast ?: snapshot?.stormNowcast ?: "–"
+        val snapshot = awaitWidgetSnapshot(applicationContext) {
+            requestComplicationUpdate(RainComplicationService::class.java)
+        }
+        val text = snapshot?.rainNowcastShort ?: snapshot?.stormNowcastShort ?: "–"
         return ShortTextComplicationData.Builder(
             PlainComplicationText.Builder(text).build(),
-            PlainComplicationText.Builder("Rain").build(),
+            PlainComplicationText.Builder(
+                snapshot?.rainNowcast ?: snapshot?.stormNowcast ?: "Rain",
+            ).build(),
         )
             .setTapAction(complicationTapIntent())
             .build()
@@ -124,7 +138,9 @@ class UvAqiPollenComplicationService : SuspendingComplicationDataSourceService()
     override suspend fun onComplicationRequest(
         request: ComplicationRequest,
     ): ComplicationData {
-        val snapshot = fetchWidgetSnapshot(applicationContext)
+        val snapshot = awaitWidgetSnapshot(applicationContext) {
+            requestComplicationUpdate(UvAqiPollenComplicationService::class.java)
+        }
         val uv = snapshot?.uvIndex
         val aqi = snapshot?.aqi
         val tapIntent = complicationTapIntent()
@@ -150,7 +166,7 @@ class UvAqiPollenComplicationService : SuspendingComplicationDataSourceService()
             }
             request.complicationType == ComplicationType.SHORT_TEXT ->
                 ShortTextComplicationData.Builder(
-                    PlainComplicationText.Builder(short.first).build(),
+                    PlainComplicationText.Builder(compactShortText(short.first)).build(),
                     PlainComplicationText.Builder(short.second).build(),
                 )
                     .setTapAction(tapIntent)
@@ -180,6 +196,21 @@ private fun SuspendingComplicationDataSourceService.complicationTapIntent() =
         android.content.Intent(this, MainActivity::class.java),
         android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
     )
+
+private fun SuspendingComplicationDataSourceService.requestComplicationUpdate(
+    service: Class<out SuspendingComplicationDataSourceService>,
+) {
+    runCatching {
+        ComplicationDataSourceUpdateRequester.create(
+            applicationContext,
+            ComponentName(applicationContext, service),
+        ).requestUpdateAll()
+    }
+}
+
+/** Shorten long pollen labels for the small short-text slot. */
+internal fun compactShortText(label: String): String =
+    if (label.length <= 7) label else label.substringBefore(' ').trimEnd(':').take(7)
 
 /** (text, title) for the UV/AQI/pollen short-text complication. */
 internal fun uvAqiPollenLabel(

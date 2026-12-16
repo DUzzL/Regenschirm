@@ -628,6 +628,36 @@ mod tests {
         };
         assert!(matches!(decode_all(&too_large), Err(error) if error.contains("too large")));
     }
+
+    #[test]
+    fn samples_from_response_applies_the_same_caps() {
+        let fixture: crate::api::RadarResponse =
+            serde_json::from_str(include_str!("../../../tests/fixtures/radar_small.json")).unwrap();
+        let frame = fixture.radar[0].clone();
+        let now = crate::api::parse_ts("2026-11-23T13:00:00+01:00").unwrap().with_timezone(&Utc);
+        let too_many = crate::api::RadarResponse {
+            radar: (0..=MAX_FRAMES).map(|i| crate::api::RadarFrame {
+                timestamp: format!("2026-11-23T13:{i:02}:00+01:00"),
+                ..frame.clone()
+            }).collect(),
+            bbox: fixture.bbox.clone(),
+        };
+        assert!(samples_from_response(&too_many, 52.52, 13.405, now).is_none());
+
+        let bbox = [0, 0, 1999, 1999];
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut enc, &vec![0u8; 2000 * 2000 * 2]).unwrap();
+        let payload = base64::engine::general_purpose::STANDARD.encode(enc.finish().unwrap());
+        let big = crate::api::RadarFrame {
+            timestamp: "2026-11-23T13:00:00+01:00".into(),
+            precipitation_5: payload,
+        };
+        let too_large = crate::api::RadarResponse {
+            radar: vec![big; 17],
+            bbox: Some(bbox.to_vec()),
+        };
+        assert!(samples_from_response(&too_large, 52.52, 13.405, now).is_none());
+    }
 }
 
 /// Mercator-projected radar image for mobile map overlays.
@@ -785,7 +815,7 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
         let kind = &bytes[pos + 4..pos + 8];
         let start = pos + 8;
         let end = start.checked_add(len).ok_or("PNG chunk overflow")?;
-        if end + 4 > bytes.len() {
+        if end.checked_add(4).is_none_or(|e| e > bytes.len()) {
             return Err("truncated PNG".into());
         }
         let data = &bytes[start..end];
@@ -1014,10 +1044,10 @@ const TM_K0: f64 = 0.9996;
 const TM_LON0: f64 = 15.0;
 const TM_FE: f64 = 500_000.0;
 
-fn tm_params() -> (f64, f64, f64) {
-    // (e2, ep2, ecc)
+fn tm_params() -> (f64, f64) {
+    // (e2, ep2)
     let e2 = TM_F * (2.0 - TM_F);
-    (e2, e2 / (1.0 - e2), e2.sqrt())
+    (e2, e2 / (1.0 - e2))
 }
 
 fn tm_meridian_arc(phi: f64, e2: f64) -> f64 {
@@ -1031,7 +1061,7 @@ fn tm_meridian_arc(phi: f64, e2: f64) -> f64 {
 
 /// Forward TM: (lat, lon) degrees -> (easting, northing) metres.
 pub fn tm_forward(lat_deg: f64, lon_deg: f64) -> (f64, f64) {
-    let (e2, ep2, _) = tm_params();
+    let (e2, ep2) = tm_params();
     let phi = lat_deg.to_radians();
     let dlon = (lon_deg - TM_LON0).to_radians();
     let (s, c) = (phi.sin(), phi.cos());
@@ -1053,7 +1083,7 @@ pub fn tm_forward(lat_deg: f64, lon_deg: f64) -> (f64, f64) {
 
 /// Inverse TM: (easting, northing) metres -> (lat, lon) degrees.
 pub fn tm_inverse(x: f64, y: f64) -> (f64, f64) {
-    let (e2, ep2, e) = tm_params();
+    let (e2, ep2) = tm_params();
     let e4 = e2 * e2;
     let e6 = e4 * e2;
     let m = y / TM_K0;
@@ -1078,7 +1108,6 @@ pub fn tm_inverse(x: f64, y: f64) -> (f64, f64) {
         - (1.0 + 2.0 * t1 * t1 + ep2 * c1sq) * d.powi(3) / 6.0
         + (5.0 - 2.0 * ep2 * c1sq + 28.0 * t1 * t1 - 8.0 * ep2 * ep2 * c1sq * c1sq
             + 8.0 * ep2 + 24.0 * t1.powi(4)) * d.powi(5) / 120.0) / c1;
-    let _ = e;
     (lat.to_degrees(), lon.to_degrees())
 }
 
@@ -1172,18 +1201,54 @@ pub fn mercator_m_bbox_to_latlon(min_x_m: f64, min_y_m: f64, max_x_m: f64, max_y
 /// Decode a Web-Mercator PNG frame into an overlay (bounds already known).
 /// Provider PNGs are fully opaque where it rains; cap them to the same 75 %
 /// as the DWD grid so the base map stays visible.
+/// Decode an RGBA PNG into a georeferenced overlay. `dim` scales the alpha to
+/// 75 % for radar images; opaque map layers (satellite) pass `false`.
 pub fn overlay_from_png(
     bytes: &[u8],
     north: f64,
     south: f64,
     west: f64,
     east: f64,
+    dim: bool,
 ) -> Option<RadarOverlayImage> {
     let (width, height, mut rgba) = decode_png_rgba(bytes).ok()?;
-    for pixel in rgba.chunks_exact_mut(4) {
-        pixel[3] = (pixel[3] as u16 * 191 / 255) as u8;
+    if dim {
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel[3] = (pixel[3] as u16 * 191 / 255) as u8;
+        }
     }
     Some(RadarOverlayImage { width, height, north, south, west, east, rgba })
+}
+
+/// Web-Mercator bbox of an overlay from its lat/lon bounds. Normalized
+/// Mercator y grows southward, so the north latitude is `min_y`.
+fn overlay_mercator_bounds(img: &RadarOverlayImage) -> (f64, f64, f64, f64) {
+    let (xw, yn) = mercator_xy(img.north, img.west);
+    let (xe, ys) = mercator_xy(img.south, img.east);
+    (xw, yn, xe, ys)
+}
+
+/// True when the overlay paints radar data at `(lat, lon)`.
+///
+/// Provider PNGs (GeoMet) are transparent where it is dry; semi-transparent
+/// edge pixels count as dry below half opacity. Pixel rows are Web-Mercator
+/// spaced, so latitude is mapped through Mercator instead of linearly.
+pub fn overlay_is_wet(img: &RadarOverlayImage, lat: f64, lon: f64) -> Option<bool> {
+    if img.width == 0 || img.height == 0 {
+        return None;
+    }
+    let (mx, my) = mercator_xy(lat, lon);
+    let (xmin, ymin, xmax, ymax) = overlay_mercator_bounds(img);
+    if mx < xmin || mx > xmax || my < ymin || my > ymax {
+        return None;
+    }
+    let width = img.width as usize;
+    let px = (((mx - xmin) / (xmax - xmin)) * img.width as f64) as usize;
+    let py = (((ymax - my) / (ymax - ymin)) * img.height as f64) as usize;
+    let px = px.min(width - 1);
+    let py = py.min(img.height as usize - 1);
+    let alpha = img.rgba.get((py * width + px) * 4 + 3).copied().unwrap_or(0);
+    Some(alpha >= 128)
 }
 
 /// Sample a radar response at one coordinate without cloning it, decoding only
@@ -1195,12 +1260,22 @@ pub fn samples_from_response(
     now: DateTime<Utc>,
 ) -> Option<Vec<(DateTime<FixedOffset>, i16)>> {
     let bbox = resp.bbox.as_deref()?;
+    // Same guards as decode_all: a hostile answer with many frames must not
+    // inflate unbounded grids here.
+    if resp.radar.len() > MAX_FRAMES {
+        return None;
+    }
     let cutoff = now - Duration::minutes(15);
+    let mut total_cells = 0u64;
     let mut samples = Vec::new();
     for frame in &resp.radar {
         let Some(ts) = crate::api::parse_ts(&frame.timestamp) else { continue };
         if ts.with_timezone(&Utc) < cutoff { continue; }
         let Ok(grid) = decode(&frame.precipitation_5, bbox) else { continue };
+        total_cells = total_cells.checked_add(grid.values.len() as u64)?;
+        if total_cells > MAX_TOTAL_CELLS {
+            return None;
+        }
         if let Some(value) = grid.sample(lat, lon) {
             samples.push((ts, value));
         }
@@ -1256,6 +1331,19 @@ mod mobile_tests {
     }
 
     #[test]
+    fn png_overlay_samples_are_mercator_aware() {
+        // Live GeoMet frame (radar over Toronto) frozen as a fixture.
+        let bytes = include_bytes!("../../../tests/fixtures/eccc_radar_frame.png");
+        let (north, south, west, east) = mercator_m_bbox_to_latlon(
+            -9_113_296.287742589, 5_135_478.077861387, -8_560_453.987542279, 5_688_320.378061695,
+        );
+        let img = overlay_from_png(bytes, north, south, west, east, true).expect("decoded PNG");
+        assert_eq!(overlay_is_wet(&img, 43.64949, -79.37815), Some(true), "rain pixel");
+        assert_eq!(overlay_is_wet(&img, 43.40334, -80.08623), Some(false), "transparent pixel");
+        assert_eq!(overlay_is_wet(&img, 40.0, -79.0), None, "outside the crop");
+    }
+
+    #[test]
     fn response_samples_skip_frames_older_than_fifteen_minutes() {
         let resp: crate::api::RadarResponse =
             serde_json::from_str(include_str!("../../../tests/fixtures/radar_small.json")).unwrap();
@@ -1293,6 +1381,64 @@ mod overlay_tests {
         huge[16..20].copy_from_slice(&100_000u32.to_be_bytes());
         huge[20..24].copy_from_slice(&100_000u32.to_be_bytes());
         assert!(decode_png_rgba(&huge).is_err());
+    }
+
+    #[test]
+    fn decodes_up_average_and_paeth_png_filters() {
+        use std::io::Write;
+        fn encode_png(rows: &[Vec<u8>], channels: usize, filters: &[u8]) -> Vec<u8> {
+            let stride = rows[0].len();
+            let mut raw = Vec::new();
+            for (y, row) in rows.iter().enumerate() {
+                let filter = filters[y];
+                raw.push(filter);
+                for x in 0..stride {
+                    let a: i32 = if x >= channels { row[x - channels] as i32 } else { 0 };
+                    let b: i32 = if y > 0 { rows[y - 1][x] as i32 } else { 0 };
+                    let c: i32 = if x >= channels && y > 0 { rows[y - 1][x - channels] as i32 } else { 0 };
+                    let pred: i32 = match filter {
+                        0 => 0,
+                        1 => a,
+                        2 => b,
+                        3 => (a + b) / 2,
+                        4 => {
+                            let p = a + b - c;
+                            let (pa, pb, pc) = ((p - a).abs(), (p - b).abs(), (p - c).abs());
+                            if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+                        }
+                        _ => 0,
+                    };
+                    raw.push(row[x].wrapping_sub(pred as u8));
+                }
+            }
+            let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+            z.write_all(&raw).unwrap();
+            let idat = z.finish().unwrap();
+            let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+            let mut chunk = |kind: &[u8; 4], data: &[u8]| {
+                png.extend_from_slice(&(data.len() as u32).to_be_bytes());
+                png.extend_from_slice(kind);
+                png.extend_from_slice(data);
+                png.extend_from_slice(&[0, 0, 0, 0]); // decoder ignores CRC
+            };
+            let mut ihdr = Vec::new();
+            ihdr.extend_from_slice(&(rows[0].len() as u32 / channels as u32).to_be_bytes());
+            ihdr.extend_from_slice(&(rows.len() as u32).to_be_bytes());
+            ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
+            chunk(b"IHDR", &ihdr);
+            chunk(b"IDAT", &idat);
+            chunk(b"IEND", &[]);
+            png
+        }
+        let row = |seed: u8| -> Vec<u8> {
+            (0..16).map(|i| seed.wrapping_mul(17).wrapping_add(i as u8 * 13)).collect()
+        };
+        let rows = vec![row(1), row(2), row(3), row(4)];
+        let png = encode_png(&rows, 4, &[0, 2, 3, 4]);
+        let (w, h, rgba) = decode_png_rgba(&png).expect("filters 2/3/4 decode");
+        assert_eq!((w, h), (4, 4));
+        let expected: Vec<u8> = rows.concat();
+        assert_eq!(rgba, expected);
     }
 
     #[test]
@@ -1349,7 +1495,7 @@ mod overlay_tests {
     fn provider_png_alpha_is_capped_like_dwd() {
         let img = overlay_from_png(
             include_bytes!("../../../tests/fixtures/png_rgba.png"),
-            60.0, 40.0, 5.0, 15.0,
+            60.0, 40.0, 5.0, 15.0, true,
         ).expect("overlay");
         assert_eq!(img.rgba[3], 191, "fully opaque rain becomes 75 %");
         assert_eq!(img.rgba[7], 0, "transparent stays transparent");

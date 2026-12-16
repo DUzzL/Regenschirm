@@ -143,6 +143,13 @@ fun HeroCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                snapshot.climateLine?.takeIf { it.isNotBlank() }?.let { line ->
+                    Text(
+                        text = line,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 

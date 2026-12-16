@@ -1,6 +1,7 @@
 pub mod about;
 pub mod alerts;
 pub mod current;
+pub mod compare;
 pub mod daily;
 pub mod details;
 pub mod gauges;
@@ -16,6 +17,7 @@ pub mod window;
 
 pub use regenschirm_core::daily::PrecipKind;
 use gtk::prelude::*;
+use std::cell::RefCell;
 use std::sync::Once;
 
 const TINTS: &str = "
@@ -129,6 +131,7 @@ thread_local! {
         }
         provider
     };
+    static MOON_CSS: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 fn moon_css(illumination: f64, waxing: bool, dark: bool) -> String {
@@ -150,7 +153,14 @@ fn moon_css(illumination: f64, waxing: bool, dark: bool) -> String {
 /// and a shadow fraction on the other, with a crisp terminator.
 pub fn set_moon_gradient(card: &gtk::Button, illumination: f64, waxing: bool, dark: bool) {
     card.add_css_class("moon-phase");
-    MOON_PROVIDER.with(|p| p.load_from_string(&moon_css(illumination, waxing, dark)));
+    let css = moon_css(illumination, waxing, dark);
+    // Loading an unchanged stylesheet still restyles every widget on the display.
+    MOON_CSS.with(|last| {
+        if *last.borrow() != css {
+            MOON_PROVIDER.with(|p| p.load_from_string(&css));
+            *last.borrow_mut() = css;
+        }
+    });
 }
 
 /// Tile tint classes plus the 101 generated cloud-cover classes.

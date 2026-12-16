@@ -1,6 +1,6 @@
 /* Run with: gjs -m tests/weather_logic_test.js
- * Covers the shell widget's copied weather logic; the Rust twin is tested in
- * src/radar.rs and src/ui/daily.rs.
+ * Covers the shell widget's copied weather logic; the Rust twin lives in
+ * crates/regenschirm-core/src/radar.rs and .../daily.rs (with its own tests).
  */
 
 import Gio from 'gi://Gio';
@@ -36,6 +36,7 @@ import {
     pickPollenBadge,
     pickTopAlert,
     pickUvPeak,
+    pointInRing,
     usesDwd,
     weatherBgClass,
     weatherIcon,
@@ -48,7 +49,10 @@ function assert(cond, msg) {
 }
 
 function fixture(name) {
-    const path = GLib.build_filenamev([GLib.get_current_dir(), 'tests', 'fixtures', name]);
+    // Resolve relative to this script so the test runs from any directory.
+    const here = GLib.filename_from_uri(import.meta.url)[0];
+    const dir = GLib.path_get_dirname(GLib.path_get_dirname(here));
+    const path = GLib.build_filenamev([dir, 'tests', 'fixtures', name]);
     const [ok, bytes] = Gio.File.new_for_path(path).load_contents(null);
     assert(ok, `cannot read ${path}`);
     return JSON.parse(new TextDecoder().decode(bytes));
@@ -124,7 +128,7 @@ assert(formatClock(sixPm, true) === '6:05 PM', '12-hour clock');
 assert(formatClock(new Date(2026, 10, 23, 0, 5).getTime(), true) === '12:05 AM', 'midnight is 12 AM');
 assert(formatClock(new Date(2026, 10, 23, 12, 0).getTime(), true) === '12:00 PM', 'noon is 12 PM');
 
-assert(RAIN_THRESHOLD === 2, 'threshold must match src/radar.rs');
+assert(RAIN_THRESHOLD === 2, 'threshold must match crates/regenschirm-core/src/radar.rs');
 assert(isGerman({language: 'de'}) && !isGerman({language: 'en'}), 'language switch');
 assert(resolveLanguage({language: 'fr'}) === 'fr' && resolveLanguage({language: 'es'}) === 'es', 'new languages resolve');
 assert(resolveLanguage({language: 'no_NO'}) === 'nb' && normLang('pl_PL') === 'pl' && normLang(true) === 'de' && normLang(false) === 'en', 'locale normalization');
@@ -298,7 +302,8 @@ assert(decodeStormNowcast(holeFc, 52.1, 13.1, stormBucket * 300000)?.state === '
     'a point in the outer ring is in the storm');
 
 // Duplicated Rust tables must stay in sync with the shared fixtures
-// (src/uv.rs STATIONS, src/pollen.rs REGIONS, src/units.rs beaufort limits).
+// (crates/regenschirm-core/src/uv.rs STATIONS, .../pollen.rs REGIONS,
+// .../units.rs beaufort limits).
 assert(UV_STATIONS.length === 38, `UV station count drifted: ${UV_STATIONS.length}`);
 const fixtureCities = uvi.content.map(c => c.city).sort().join(',');
 assert(UV_STATIONS.map(([name]) => name).sort().join(',') === fixtureCities,
@@ -308,8 +313,17 @@ for (const c of pollen.content)
     assert(pollenPairs.has(`${c.region_id}:${c.partregion_id}`),
         `pollen region ${c.region_id}:${c.partregion_id} missing from JS table`);
 assert(beaufort(0) === 0 && beaufort(1) === 1 && beaufort(12) === 3 && beaufort(118) === 12,
-    'Beaufort limits must match src/units.rs');
-assert(beaufort(3.6 * 0.2) === 0 && beaufort(3.6 * 32.6) === 11, 'Beaufort edges must match src/units.rs');
+    'Beaufort limits must match crates/regenschirm-core/src/units.rs');
+assert(beaufort(3.6 * 0.2) === 0 && beaufort(3.6 * 32.6) === 11, 'Beaufort edges must match crates/regenschirm-core/src/units.rs');
+// Every WMO code the core can emit maps to a known icon and condition.
+const knownConditions = new Set(['dry', 'fog', 'rain', 'sleet', 'snow', 'hail', 'thunderstorm']);
+for (let code = 0; code <= 99; code++) {
+    for (const day of [true, false]) {
+        const mapped = wmoIcon(code, day);
+        assert(typeof mapped.icon === 'string' && mapped.icon.length > 0, `WMO ${code} has an icon`);
+        assert(knownConditions.has(mapped.condition), `WMO ${code} maps to a known condition (${mapped.condition})`);
+    }
+}
 
 assert(arsFromWarnCell(711000101) === '110000000000', 'Berlin ARS');
 assert(arsFromWarnCell(709162001) === '091620000000', 'München ARS');
@@ -329,6 +343,16 @@ const topCivil = pickTopAlert({alerts: [
     {...civil[0], event_en: 'Civil'},
 ]}, Date.now(), false);
 assert(topCivil.civil && topCivil.title === 'Civil', 'civil warnings outrank DWD in the shell');
+
+// Malformed provider answers must not throw inside GNOME Shell.
+assert(pickTopAlert({alerts: [null, {severity: 'minor', event_en: 'ok'}]}, Date.now(), false)?.title === 'ok',
+    'null alert entry is skipped, not thrown on');
+assert(pickUvPeak({content: {not: 'an array'}}, {hourly: {uv_index: [1, 7.2]}}, 52.52, 13.405, berlinUviDay) === 7,
+    'object UV content falls back to Open-Meteo without throwing');
+assert(pickPollenBadge({content: {not: 'an array'}}, 52.52, 13.405, ['Birke'], true) === null,
+    'non-array pollen content is ignored without throwing');
+assert(pointInRing(52.52, 13.405, [[13.3, 52.4], null, [13.5, 52.6]]) === false,
+    'broken ring point is rejected without throwing');
 
 assert(isInGermanyBbox(52.52, 13.405), 'Berlin is DWD bbox');
 assert(!isInGermanyBbox(48.85, 2.35), 'Paris is not DWD bbox');

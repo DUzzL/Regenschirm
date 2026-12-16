@@ -59,6 +59,8 @@ pub enum PollenKind {
     Roggen,
     Beifuss,
     Ambrosia,
+    Buche,
+    Eiche,
 }
 
 impl PollenKind {
@@ -72,6 +74,8 @@ impl PollenKind {
             Self::Roggen => tr("Rye"),
             Self::Beifuss => tr("Mugwort"),
             Self::Ambrosia => tr("Ragweed"),
+            Self::Buche => tr("Beech"),
+            Self::Eiche => tr("Oak"),
         }
     }
 
@@ -85,6 +89,8 @@ impl PollenKind {
             Self::Roggen => "Roggen",
             Self::Beifuss => "Beifuss",
             Self::Ambrosia => "Ambrosia",
+            Self::Buche => "Buche",
+            Self::Eiche => "Eiche",
         }
     }
 
@@ -102,6 +108,8 @@ impl PollenKind {
             "Roggen" => Some(Self::Roggen),
             "Beifuss" => Some(Self::Beifuss),
             "Ambrosia" => Some(Self::Ambrosia),
+            "Buche" => Some(Self::Buche),
+            "Eiche" => Some(Self::Eiche),
             _ => None,
         }
     }

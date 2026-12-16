@@ -13,18 +13,22 @@ android {
         minSdk = 26
         targetSdk = 35
         // Mobile code range: 10000 + n (Wear OS uses 20000 + n), shared applicationId.
-        versionCode = 10006
-        versionName = "1.6.0"
+        versionCode = 10007
+        versionName = "1.7.0"
     }
 
-    // Release signing comes from the release workflow's secrets. Local and CI
-    // builds without them stay installable by falling back to the debug key.
+    // Release signing comes from the release workflow's secrets. A release
+    // build without them fails unless the debug-key fallback is explicitly
+    // requested (-PallowDebugReleaseSigning or REGENSCHIRM_ALLOW_DEBUG_SIGNING=1).
     val releaseSigningReady = listOf(
         System.getenv("REGENSCHIRM_KEYSTORE_PATH"),
         System.getenv("REGENSCHIRM_KEYSTORE_PASSWORD"),
         System.getenv("REGENSCHIRM_KEY_ALIAS"),
         System.getenv("REGENSCHIRM_KEY_PASSWORD"),
     ).all { !it.isNullOrBlank() }
+    val allowDebugReleaseSigning =
+        providers.gradleProperty("allowDebugReleaseSigning").isPresent ||
+            System.getenv("REGENSCHIRM_ALLOW_DEBUG_SIGNING") == "1"
 
     signingConfigs {
         if (releaseSigningReady) {
@@ -47,6 +51,20 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+    if (!releaseSigningReady && !allowDebugReleaseSigning) {
+        tasks.configureEach {
+            if (name == "packageRelease" || name == "assembleRelease" || name == "bundleRelease") {
+                doFirst {
+                    throw GradleException(
+                        "Release signing secrets are missing. Set REGENSCHIRM_KEYSTORE_PATH, " +
+                            "REGENSCHIRM_KEYSTORE_PASSWORD, REGENSCHIRM_KEY_ALIAS and " +
+                            "REGENSCHIRM_KEY_PASSWORD, or pass -PallowDebugReleaseSigning to sign " +
+                            "a test build with the debug key.",
+                    )
+                }
+            }
         }
     }
     compileOptions {
@@ -88,7 +106,6 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.glance.appwidget)
     implementation(libs.androidx.glance.material3)
-    debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
     testImplementation(libs.androidx.work.testing)
     testImplementation(libs.robolectric)

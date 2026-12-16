@@ -29,6 +29,17 @@ class WidgetRenderingTest {
     }
 
     @Test
+    fun radarScopeRadiusFollowsTheOverlayBbox() {
+        val fifty = FfiRadarOverlayImage(
+            width = 1u, height = 1u, north = 0.45, south = -0.45,
+            west = -0.7, east = 0.7, rgba = ByteArray(4),
+        )
+        assertEquals(50, WidgetRadarRenderer.scopeRadiusKm(fifty))
+        assertEquals(100, WidgetRadarRenderer.scopeRadiusKm(fifty.copy(north = 0.9, south = -0.9)))
+        assertEquals(50, WidgetRadarRenderer.scopeRadiusKm(null))
+    }
+
+    @Test
     fun radarScopeDrawsAMockOverlay() {
         val overlay = FfiRadarOverlayImage(
             width = 8u,

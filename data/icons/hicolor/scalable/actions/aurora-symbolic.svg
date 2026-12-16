@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <path class="transparent-fill foreground-stroke" fill="none" stroke="#2e3436" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 10.5c2.2 0 2.2-3 4.4-3s2.2 3 4.4 3 2.2-3 3.2-3"/>
+  <path class="transparent-fill foreground-stroke" fill="none" stroke="#2e3436" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" d="M3 6.5c1.6 0 1.6-2 3.2-2s1.6 2 3.2 2 1.6-2 3.2-2"/>
+  <path class="transparent-fill foreground-stroke" fill="none" stroke="#2e3436" stroke-width="1.6" stroke-linecap="round" d="M2.5 13.5h11"/>
+</svg>

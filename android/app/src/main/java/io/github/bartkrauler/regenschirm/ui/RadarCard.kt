@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -99,8 +100,6 @@ import uniffi.regenschirm_ffi.FfiWarningPopup
 import java.io.File
 import java.time.OffsetDateTime
 import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -108,6 +107,8 @@ private const val RADAR_SOURCE = "regenschirm-radar"
 private const val RADAR_LAYER = "regenschirm-radar-layer"
 private const val WARNINGS_SOURCE = "regenschirm-warnings"
 private const val WARNINGS_FILL = "regenschirm-warnings-fill"
+private const val SATELLITE_SOURCE = "regenschirm-satellite"
+private const val SATELLITE_LAYER = "regenschirm-satellite-layer"
 private const val WARNINGS_LINE = "regenschirm-warnings-line"
 private const val STORMS_SOURCE = "regenschirm-storms"
 private const val STORMS_POINTS_SOURCE = "regenschirm-storms-points"
@@ -135,14 +136,16 @@ private fun initMapLibre(context: Context) {
     synchronized(mapLibreLock) {
         if (mapLibreInitialized) return
         MapLibre.getInstance(context.applicationContext)
+        val appContext = context.applicationContext
+        val version = runCatching {
+            appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+        }.getOrNull() ?: "1.7.0"
+        val userAgent = "Regenschirm/$version (+https://github.com/bartkrauler/Regenschirm)"
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 chain.proceed(
                     chain.request().newBuilder()
-                        .header(
-                            "User-Agent",
-                            "Regenschirm/1.5.0 (+https://github.com/bartkrauler/Regenschirm)",
-                        )
+                        .header("User-Agent", userAgent)
                         .build(),
                 )
             }
@@ -190,7 +193,10 @@ fun RadarCard(
     dark: Boolean,
     autoplay: Boolean,
     mapShowWarnings: Boolean,
+    hasRadar: Boolean,
     hasStorms: Boolean,
+    hasWarnings: Boolean,
+    hasSatellite: Boolean,
     radarVersion: Int,
     focusToken: Int,
     dataVersion: Int,
@@ -204,13 +210,30 @@ fun RadarCard(
         mutableIntStateOf(nowFrameIndex(radarFrames))
     }
     var playing by remember { mutableStateOf(autoplay) }
-    var showRain by remember { mutableStateOf(true) }
-    var showStorms by remember { mutableStateOf(hasStorms) }
-    var showWarnings by remember(mapShowWarnings) { mutableStateOf(mapShowWarnings) }
+    var showRain by remember(hasRadar) { mutableStateOf(hasRadar) }
+    var showStorms by remember(hasStorms) { mutableStateOf(hasStorms) }
+    var showWarnings by remember(mapShowWarnings, hasWarnings) {
+        mutableStateOf(mapShowWarnings && hasWarnings)
+    }
+    var showSatellite by remember(hasSatellite) { mutableStateOf(false) }
+    var satelliteImage by remember(lat, lon) { mutableStateOf<RadarFrameImage?>(null) }
+    LaunchedEffect(showSatellite, lat, lon) {
+        if (!showSatellite) { satelliteImage = null; return@LaunchedEffect }
+        val image = withContext(Dispatchers.IO) {
+            val loaded = viewModel.loadMapLayer("satellite") ?: return@withContext null
+            val bitmap = android.graphics.BitmapFactory.decodeByteArray(
+                loaded.png, 0, loaded.png.size,
+            ) ?: return@withContext null
+            RadarFrameImage(bitmap, loaded.north, loaded.east, loaded.south, loaded.west)
+        }
+        satelliteImage = image
+        if (image == null) showSatellite = false
+    }
     var popup by remember { mutableStateOf<FfiWarningPopup?>(null) }
     var warningsGeoJson by remember { mutableStateOf("") }
     var stormsPolygons by remember { mutableStateOf("") }
     var stormsPoints by remember { mutableStateOf("") }
+    var hasStormAreas by remember { mutableStateOf(false) }
 
     val frameCount = radarFrames.size
     if (frameCount > 0 && frameIndex !in 0 until frameCount) {
@@ -239,9 +262,11 @@ fun RadarCard(
         if (autoplayState.value) playing = true
     }
 
-    LaunchedEffect(autoplay, hasStorms) {
+    LaunchedEffect(autoplay, hasStorms, hasRadar) {
         if (autoplay) playing = true
         if (!hasStorms) showStorms = false
+        if (!hasRadar) showRain = false
+        if (!hasSatellite) showSatellite = false
     }
 
     LaunchedEffect(playing, frameCount) {
@@ -261,8 +286,12 @@ fun RadarCard(
         frameIndex = nowFrameIndex(radarFrames)
     }
 
-    LaunchedEffect(mapShowWarnings, lat, lon, dataVersion) {
-        warningsGeoJson = withContext(Dispatchers.IO) { viewModel.warningMapGeojson() }
+    LaunchedEffect(mapShowWarnings, lat, lon, dataVersion, hasWarnings) {
+        warningsGeoJson = if (hasWarnings) {
+            withContext(Dispatchers.IO) { viewModel.warningMapGeojson() }
+        } else {
+            ""
+        }
     }
     LaunchedEffect(frameIndex, frameCount, dataVersion, hasStorms) {
         // Also runs without radar frames: storms must clear when the location
@@ -270,15 +299,17 @@ fun RadarCard(
         if (!hasStorms) {
             stormsPolygons = ""
             stormsPoints = ""
+            hasStormAreas = false
             return@LaunchedEffect
         }
         val geo = withContext(Dispatchers.IO) { viewModel.stormsGeojson(frameIndex) }
         stormsPolygons = geo.polygons
         stormsPoints = geo.points
+        hasStormAreas = geo.hasAreas
     }
 
     val bitmapCache = remember(lat, lon, radarVersion) { object : LinkedHashMap<Int, RadarFrameImage>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, RadarFrameImage>) = size > 8
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, RadarFrameImage>) = size > 16
     } }
 
     Card(
@@ -296,13 +327,19 @@ fun RadarCard(
                 showRain = showRain,
                 showStorms = showStorms,
                 showWarnings = showWarnings,
+                hasRadar = hasRadar,
                 hasStorms = hasStorms,
+                hasWarnings = hasWarnings,
+                hasSatellite = hasSatellite,
+                showSatellite = showSatellite,
+                satellite = satelliteImage,
                 onToggleRain = { showRain = !showRain },
                 onToggleStorms = { showStorms = !showStorms },
                 onToggleWarnings = {
                     showWarnings = !showWarnings
                     viewModel.setMapShowWarnings(showWarnings)
                 },
+                onToggleSatellite = { showSatellite = !showSatellite },
                 warningsGeoJson = warningsGeoJson,
                 stormsPolygons = stormsPolygons,
                 stormsPoints = stormsPoints,
@@ -335,105 +372,117 @@ fun RadarCard(
                     .fillMaxWidth()
                     .height(360.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .semantics { contentDescription = tr("Rain radar") },
+                    .semantics { contentDescription = tr(if (hasRadar) "Rain radar" else "Weather map") },
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = { playing = !playing },
-                    enabled = frameCount > 1,
-                ) {
-                    Icon(
-                        if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (playing) tr("Pause") else tr("Play"),
-                    )
-                }
-                if (frameCount > 0) {
-                    Slider(
-                        value = frameIndex.toFloat(),
-                        onValueChange = { value ->
-                            frameIndex = value.roundToInt().coerceIn(0, frameCount - 1)
-                            playing = false
-                        },
-                        valueRange = 0f..(frameCount - 1).coerceAtLeast(0).toFloat(),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    AssistChip(
-                        onClick = jumpToNow,
-                        modifier = Modifier.semantics {
-                            onClick(label = tr("Jump to now")) {
-                                jumpToNow()
-                                true
+            if (hasRadar) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { playing = !playing },
+                        enabled = frameCount > 1,
+                    ) {
+                        Icon(
+                            if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (playing) tr("Pause") else tr("Play"),
+                        )
+                    }
+                    if (frameCount > 0) {
+                        Slider(
+                            value = frameIndex.toFloat(),
+                            onValueChange = { value ->
+                                frameIndex = value.roundToInt().coerceIn(0, frameCount - 1)
+                                playing = false
+                            },
+                            valueRange = 0f..(frameCount - 1).coerceAtLeast(0).toFloat(),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        AssistChip(
+                            onClick = jumpToNow,
+                            modifier = Modifier.semantics {
+                                onClick(label = tr("Jump to now")) {
+                                    jumpToNow()
+                                    true
+                                }
+                            },
+                            label = {
+                                // Read the style inside the chip slot: Material3 applies
+                                // labelLarge only around the label content.
+                                val labelStyle = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                                val textMeasurer = rememberTextMeasurer()
+                                val density = LocalDensity.current
+                                // Fixed width for every frame: a shrinking "now" label would
+                                // resize the weight(1f) slider mid-drag and make the thumb
+                                // jump back and forth around the middle.
+                                val labelWidth = remember(
+                                    radarFrames, dataVersion, labelStyle, density, textMeasurer,
+                                ) {
+                                    val maxPx = frameLabelWidthCandidates(
+                                        radarFrames, viewModel::formatClock, tr,
+                                    ).maxOfOrNull { candidate ->
+                                        textMeasurer.measure(
+                                            text = candidate,
+                                            style = labelStyle,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        ).size.width
+                                    } ?: 0
+                                    if (maxPx > 0) with(density) { maxPx.toDp() } + 1.dp else 0.dp
+                                }
+                                Text(
+                                    text = frameLabel(
+                                        radarFrames.getOrNull(frameIndex),
+                                        viewModel::formatClock,
+                                        tr,
+                                    ),
+                                    style = labelStyle,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.width(labelWidth),
+                                )
+                            },
+                        )
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (radarLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = tr("Loading…"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else {
+                                Text(
+                                    text = tr("No radar data"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
-                        },
-                        label = {
-                            // Read the style inside the chip slot: Material3 applies
-                            // labelLarge only around the label content.
-                            val labelStyle = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
-                            val textMeasurer = rememberTextMeasurer()
-                            val density = LocalDensity.current
-                            // Fixed width for every frame: a shrinking "now" label would
-                            // resize the weight(1f) slider mid-drag and make the thumb
-                            // jump back and forth around the middle.
-                            val labelWidth = remember(
-                                radarFrames, dataVersion, labelStyle, density, textMeasurer,
-                            ) {
-                                val maxPx = frameLabelWidthCandidates(
-                                    radarFrames, viewModel::formatClock, tr,
-                                ).maxOfOrNull { candidate ->
-                                    textMeasurer.measure(
-                                        text = candidate,
-                                        style = labelStyle,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    ).size.width
-                                } ?: 0
-                                if (maxPx > 0) with(density) { maxPx.toDp() } + 1.dp else 0.dp
-                            }
-                            Text(
-                                text = frameLabel(
-                                    radarFrames.getOrNull(frameIndex),
-                                    viewModel::formatClock,
-                                    tr,
-                                ),
-                                style = labelStyle,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.width(labelWidth),
-                            )
-                        },
-                    )
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (radarLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = tr("Loading…"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            Text(
-                                text = tr("No radar data"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                     }
                 }
             }
 
+            if (showSatellite) {
+                Text(
+                    text = "${tr("Satellite")} · DWD GeoServer",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
             RadarLegend(
+                showRadar = hasRadar,
                 showStorms = showStorms && hasStorms,
-                showWarnings = showWarnings,
+                showAreas = hasStormAreas,
+                showWarnings = showWarnings && hasWarnings,
                 decimalComma = decimalComma,
                 tr = tr,
             )
@@ -479,7 +528,9 @@ fun RadarCard(
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun RadarLegend(
+    showRadar: Boolean,
     showStorms: Boolean,
+    showAreas: Boolean,
     showWarnings: Boolean,
     decimalComma: Boolean,
     tr: (String) -> String,
@@ -493,42 +544,44 @@ private fun RadarLegend(
         "#FF7800" to "10–20",
         "#E01B24" to ">20",
     )
-    Spacer(modifier = Modifier.height(10.dp))
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(text = tr("Radar intensity"), style = MaterialTheme.typography.labelLarge)
-        Text(
-            text = "mm/h",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-    Spacer(modifier = Modifier.height(4.dp))
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        bands.forEach { (hex, label) ->
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(Color(android.graphics.Color.parseColor(hex))),
-                )
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
+    if (showRadar) {
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text = tr("Radar intensity"), style = MaterialTheme.typography.labelLarge)
+            Text(
+                text = "mm/h",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            bands.forEach { (hex, label) ->
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color(android.graphics.Color.parseColor(hex))),
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -546,9 +599,11 @@ private fun RadarLegend(
                     modifier = Modifier.size(14.dp),
                 )
                 Spacer(modifier = Modifier.width(3.dp))
-                Text(text = tr("Thunderstorm cell"), style = MaterialTheme.typography.labelSmall)
+                Text(text = tr("Lightning"), style = MaterialTheme.typography.labelSmall)
             }
-            LegendEntry(color = Color(0xFF8B5CF6), label = tr("Lightning area"), outline = true)
+            if (showAreas) {
+                LegendEntry(color = Color(0xFF8B5CF6), label = tr("Lightning area"), outline = true)
+            }
         }
         if (showWarnings) {
             LegendEntry(
@@ -558,12 +613,14 @@ private fun RadarLegend(
             )
         }
     }
-    Text(
-        text = tr("Radar coverage depends on the national weather service"),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 4.dp),
-    )
+    if (showRadar) {
+        Text(
+            text = tr("Radar coverage depends on the national weather service"),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
 }
 
 @Composable
@@ -654,10 +711,16 @@ private fun RadarMap(
     showRain: Boolean,
     showStorms: Boolean,
     showWarnings: Boolean,
+    hasRadar: Boolean,
     hasStorms: Boolean,
+    hasWarnings: Boolean,
+    hasSatellite: Boolean,
+    showSatellite: Boolean,
+    satellite: RadarFrameImage?,
     onToggleRain: () -> Unit,
     onToggleStorms: () -> Unit,
     onToggleWarnings: () -> Unit,
+    onToggleSatellite: () -> Unit,
     warningsGeoJson: String,
     stormsPolygons: String,
     stormsPoints: String,
@@ -788,12 +851,14 @@ private fun RadarMap(
                 .padding(8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            MapLayerPill(
-                selected = showRain,
-                icon = Icons.Filled.WaterDrop,
-                label = tr("Rain"),
-                onClick = onToggleRain,
-            )
+            if (hasRadar) {
+                MapLayerPill(
+                    selected = showRain,
+                    icon = Icons.Filled.WaterDrop,
+                    label = tr("Rain"),
+                    onClick = onToggleRain,
+                )
+            }
             if (hasStorms) {
                 MapLayerPill(
                     selected = showStorms,
@@ -802,12 +867,22 @@ private fun RadarMap(
                     onClick = onToggleStorms,
                 )
             }
-            MapLayerPill(
-                selected = showWarnings,
-                icon = Icons.Filled.Warning,
-                label = tr("Warnings"),
-                onClick = onToggleWarnings,
-            )
+            if (hasWarnings) {
+                MapLayerPill(
+                    selected = showWarnings,
+                    icon = Icons.Filled.Warning,
+                    label = tr("Warnings"),
+                    onClick = onToggleWarnings,
+                )
+            }
+            if (hasSatellite) {
+                MapLayerPill(
+                    selected = showSatellite,
+                    icon = Icons.Filled.Cloud,
+                    label = tr("Satellite"),
+                    onClick = onToggleSatellite,
+                )
+            }
         }
 
         // Permanent compass (top-right): always visible, rotates with the map,
@@ -974,6 +1049,49 @@ private fun RadarMap(
         current.getLayer(RADAR_LAYER)?.setProperties(
             PropertyFactory.visibility(
                 if (showRain && loaded != null) {
+                    org.maplibre.android.style.layers.Property.VISIBLE
+                } else {
+                    org.maplibre.android.style.layers.Property.NONE
+                },
+            ),
+        )
+    }
+
+    LaunchedEffect(style, satellite, showSatellite) {
+        val current = style ?: return@LaunchedEffect
+        val loaded = if (showSatellite) satellite else null
+        if (loaded != null) {
+            val quad = LatLngQuad(
+                LatLng(loaded.north, loaded.west),
+                LatLng(loaded.north, loaded.east),
+                LatLng(loaded.south, loaded.east),
+                LatLng(loaded.south, loaded.west),
+            )
+            @Suppress("UNCHECKED_CAST")
+            var source = current.getSourceAs<ImageSource>(SATELLITE_SOURCE)
+            if (source == null) {
+                source = ImageSource(SATELLITE_SOURCE, quad, loaded.bitmap)
+                current.addSource(source)
+                val raster = RasterLayer(SATELLITE_LAYER, SATELLITE_SOURCE).apply {
+                    setProperties(PropertyFactory.rasterOpacity(0.85f))
+                }
+                val belowId = when {
+                    current.getLayer(RADAR_LAYER) != null -> RADAR_LAYER
+                    else -> current.layers.firstOrNull { it is SymbolLayer }?.id ?: WARNINGS_FILL
+                }
+                if (current.getLayer(belowId) != null) {
+                    current.addLayerBelow(raster, belowId)
+                } else {
+                    current.addLayer(raster)
+                }
+            } else {
+                source.setCoordinates(quad)
+                source.setImage(loaded.bitmap)
+            }
+        }
+        current.getLayer(SATELLITE_LAYER)?.setProperties(
+            PropertyFactory.visibility(
+                if (loaded != null) {
                     org.maplibre.android.style.layers.Property.VISIBLE
                 } else {
                     org.maplibre.android.style.layers.Property.NONE

@@ -35,10 +35,12 @@ pub enum MetricKind {
     Pollen,
     Biowetter,
     FireDanger,
+    Flood,
+    Aurora,
 }
 
 impl MetricKind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::Wind,
         Self::Humidity,
         Self::Pressure,
@@ -52,6 +54,8 @@ impl MetricKind {
         Self::Pollen,
         Self::Biowetter,
         Self::FireDanger,
+        Self::Flood,
+        Self::Aurora,
         Self::Moon,
     ];
 
@@ -72,6 +76,8 @@ impl MetricKind {
             Self::Pollen => "pollen",
             Self::Biowetter => "biowetter",
             Self::FireDanger => "fire-danger",
+            Self::Flood => "flood",
+            Self::Aurora => "aurora",
         }
     }
 
@@ -95,6 +101,8 @@ impl MetricKind {
             Self::Pollen => "pollen-symbolic",
             Self::Biowetter => "bioweather-symbolic",
             Self::FireDanger => "fire-danger-symbolic",
+            Self::Flood => "warning-symbolic",
+            Self::Aurora => "aurora-symbolic",
         }
     }
 
@@ -120,6 +128,8 @@ fn kind_title_key(kind: MetricKind) -> &'static str {
         MetricKind::Pollen => "Pollen",
         MetricKind::Biowetter => "Bioweather",
         MetricKind::FireDanger => "Forest fire danger",
+        MetricKind::Flood => "River level",
+        MetricKind::Aurora => "Aurora",
     }
 }
 
@@ -167,7 +177,33 @@ pub fn description(kind: MetricKind) -> String {
         MetricKind::FireDanger => {
             "The DWD Forest Fire Danger Index (WBI) estimates the meteorological fire risk in forests on a five-level scale from 1 (very low) to 5 (very high)."
         }
+        MetricKind::Flood => {
+            "The nearest PEGELONLINE river gauge, shown only while the water level is above the mean high-water mark. The value is the water level at the gauge, not a forecast."
+        }
+        MetricKind::Aurora => {
+            "The aurora score combines NOAA's OVATION probability (or the Kp index) with darkness at your location and the expected cloud cover. It is an orientation for spotting aurora, not a guarantee."
+        }
     })
+}
+
+/// Provider-aware description: the pollen tile shows DWD's forecast index in
+/// Germany and measured MeteoSwiss concentrations in Switzerland.
+pub fn description_for(kind: MetricKind, provider: Option<crate::provider::ProviderId>) -> String {
+    if kind == MetricKind::Pollen && provider == Some(crate::provider::ProviderId::MeteoSwiss) {
+        return tr("The MeteoSwiss pollen stations measure airborne pollen concentrations for seven species. The tile maps the latest daily average to a load class; it is an orientation, not a medical diagnosis.");
+    }
+    if kind == MetricKind::Flood && provider == Some(crate::provider::ProviderId::Imgw) {
+        return tr("The nearest IMGW-PIB river gauge, shown only while the water level reaches the official warning threshold. The value is the water level at the gauge, not a forecast.");
+    }
+    description(kind)
+}
+
+/// Provider-aware "good to know" text (see `description_for`).
+pub fn good_to_know_for(kind: MetricKind, provider: Option<crate::provider::ProviderId>) -> String {
+    if kind == MetricKind::Flood && provider == Some(crate::provider::ProviderId::Imgw) {
+        return tr("IMGW-PIB warning and alarm thresholds are official hydrological thresholds. Follow regional flood warnings and instructions in an emergency.");
+    }
+    good_to_know(kind)
 }
 
 pub fn good_to_know(kind: MetricKind) -> String {
@@ -214,6 +250,12 @@ pub fn good_to_know(kind: MetricKind) -> String {
         MetricKind::FireDanger => {
             "Local forestry authorities issue official bans and warnings; always follow local signs and rules in forests."
         }
+        MetricKind::Flood => {
+            "Above the mean high-water mark is not an official flood report level. State flood centres publish warnings and report levels; follow them in an emergency."
+        }
+        MetricKind::Aurora => {
+            "Aurora needs a dark sky and a clear view towards the pole. City lights and a bright moon can still hide a display even when the score is high."
+        }
     })
 }
 
@@ -226,7 +268,7 @@ impl MetricKind {
             | Self::CloudCover | Self::Precipitation | Self::Sunshine => 0,
             Self::Sun | Self::Moon => 1,
             Self::AirQuality | Self::UvIndex => 2,
-            Self::Pollen | Self::Biowetter | Self::FireDanger => 3,
+            Self::Pollen | Self::Biowetter | Self::FireDanger | Self::Flood | Self::Aurora => 3,
         }
     }
 
@@ -242,8 +284,10 @@ impl MetricKind {
     pub fn note(self) -> Option<String> {
         match self {
             Self::FireDanger => Some(tr("Only appears at danger level 3 and above.")),
+            Self::Flood => Some(tr("Only appears when the nearest gauge reports high water.")),
             Self::Biowetter => Some(tr("Only appears when a hazard is forecast.")),
             Self::Pollen => Some(tr("Uses your personal pollen filter.")),
+            Self::Aurora => Some(tr("Only appears when aurora may be visible.")),
             _ => None,
         }
     }
@@ -304,6 +348,9 @@ pub struct MetricDetailModel {
     pub pollutants: Vec<(String, String)>,
     pub dwd_uv_days: Vec<(String, String)>,
     pub pollen_rows: Vec<(String, String)>,
+    /// Storage keys of the pollen kinds the active report publishes (so the
+    /// Android filter only offers kinds that can actually be selected).
+    pub pollen_kinds: Vec<String>,
     pub biowetter_today: String,
     pub biowetter_recomms: Vec<String>,
     pub biowetter_outlook: Vec<String>,
@@ -326,13 +373,16 @@ pub struct DailyRowModel {
     pub tmin: Option<f64>,
     pub tmax: Option<f64>,
     pub precip_sum: f64,
+    /// False when the provider publishes no precipitation amounts.
+    pub precip_known: bool,
     pub prob_max: f64,
     pub icon: Option<String>,
     pub wind_max: Option<f64>,
     pub gust_max: Option<f64>,
     pub sunshine_min: Option<f64>,
-    /// (temp_max, precip_sum, precip_kind label, icon) per morning/afternoon/evening.
-    pub periods: Vec<(Option<f64>, f64, Option<String>, Option<String>)>,
+    /// (temp_max, precip_sum, precip_known, precip_kind label, icon) per
+    /// morning/afternoon/evening.
+    pub periods: Vec<(Option<f64>, f64, bool, Option<String>, Option<String>)>,
 }
 
 impl DailyRowModel {
@@ -343,14 +393,15 @@ impl DailyRowModel {
             tmin: day.tmin,
             tmax: day.tmax,
             precip_sum: day.precip_sum,
+            precip_known: day.precip_known,
             prob_max: day.prob_max,
             icon: day.icon.clone(),
             wind_max: day.wind_max,
             gust_max: day.gust_max,
             sunshine_min: day.sunshine_min,
             periods: day.periods.iter().map(|p| match p {
-                Some(p) => (p.temp_max, p.precip_sum, p.precip_kind.map(|k| k.label()), p.icon.clone()),
-                None => (None, 0.0, None, None),
+                Some(p) => (p.temp_max, p.precip_sum, p.precip_known, p.precip_kind.map(|k| k.label()), p.icon.clone()),
+                None => (None, 0.0, false, None, None),
             }).collect(),
         }
     }
@@ -364,7 +415,7 @@ pub struct HistoryModel {
     pub min_temp: Option<f64>,
     pub max_temp: Option<f64>,
     pub rainy_days: usize,
-    pub avg_precip_mm: f64,
+    pub avg_precip_mm: Option<f64>,
     pub avg_sunshine_h: Option<f64>,
 }
 
@@ -379,7 +430,7 @@ impl HistoryModel {
             min_temp: s.as_ref().and_then(|s| s.min_temp),
             max_temp: s.as_ref().and_then(|s| s.max_temp),
             rainy_days: s.as_ref().map(|s| s.rainy_days).unwrap_or(0),
-            avg_precip_mm: s.as_ref().map(|s| s.avg_precip).unwrap_or(0.0),
+            avg_precip_mm: s.as_ref().and_then(|s| s.avg_precip),
             avg_sunshine_h: s.as_ref().and_then(|s| s.avg_sunshine_h),
         }
     }
@@ -388,6 +439,7 @@ impl HistoryModel {
 /// Inputs for `metric_detail_model` (mirrors the Linux tile popup data).
 pub struct MetricInputs<'a> {
     pub value: String,
+    pub aurora: Option<&'a crate::aurora::AuroraReport>,
     pub gusts: Option<f64>,
     pub dew_point: Option<f64>,
     pub sun: Option<&'a SunResponse>,
@@ -399,6 +451,7 @@ pub struct MetricInputs<'a> {
     pub uv_peak_time: Option<&'a str>,
     pub biowetter: Option<&'a BiowetterReport>,
     pub fire_danger: Option<&'a FireDangerReport>,
+    pub flood: Option<&'a crate::flood::FloodReport>,
     /// Active weather provider (None = legacy DWD behaviour).
     pub provider: Option<crate::provider::ProviderId>,
 }
@@ -420,6 +473,14 @@ pub fn source_text_for(kind: MetricKind, has_official_uv: bool, provider: Option
             ),
             MetricKind::UvIndex | MetricKind::AirQuality => "Open-Meteo (CAMS)".to_string(),
             MetricKind::Sun | MetricKind::Moon => "sunrise-sunset.org".to_string(),
+            MetricKind::Flood => {
+                if id == ProviderId::Imgw {
+                    "IMGW-PIB".to_string()
+                } else {
+                    "PEGELONLINE (WSV)".to_string()
+                }
+            }
+            MetricKind::Aurora => "NOAA SWPC".to_string(),
             _ => id.display_name().to_string(),
         };
     }
@@ -435,6 +496,8 @@ pub fn source_text_for(kind: MetricKind, has_official_uv: bool, provider: Option
         MetricKind::AirQuality => "Open-Meteo (CAMS)".to_string(),
         MetricKind::Sun | MetricKind::Moon => "sunrise-sunset.org".to_string(),
         MetricKind::Pollen | MetricKind::Biowetter | MetricKind::FireDanger => tr("Deutscher Wetterdienst (DWD)"),
+        MetricKind::Flood => "PEGELONLINE (WSV)".to_string(),
+        MetricKind::Aurora => "NOAA SWPC".to_string(),
         _ => tr("Deutscher Wetterdienst (DWD) via Bright Sky"),
     }
 }
@@ -462,19 +525,22 @@ pub fn scale_bands(kind: MetricKind, units: &Units) -> Vec<ScaleBand> {
             band(format!("> {} – {} %", units.number(HUMIDITY_COMFORT[1], 0), units.number(HUMIDITY_BOUNDS[1], 0)), "rather humid", Some(Tone::Yellow)),
             band(format!("> {} %", units.number(HUMIDITY_BOUNDS[1], 0)), "very humid", Some(Tone::Orange)),
         ],
+        // Bands use the same bounds as UvLevel::from_index (v < bound).
         MetricKind::UvIndex => vec![
             band(format!("< {}", units.number(UV_BOUNDS[0], 0)), "Low", Some(Tone::Green)),
-            band(format!("{}-{}", units.number(UV_BOUNDS[0], 0), units.number(UV_BOUNDS[1], 0)), "Moderate", Some(Tone::Yellow)),
-            band(format!("{}-{}", units.number(UV_BOUNDS[1], 0), units.number(UV_BOUNDS[2], 0)), "High", Some(Tone::Orange)),
-            band(format!("{}-{}", units.number(UV_BOUNDS[2], 0), units.number(UV_BOUNDS[3], 0)), "Very high", Some(Tone::Red)),
-            band(format!("> {}", units.number(UV_BOUNDS[3], 0)), "Extreme", Some(Tone::Violet)),
+            band(format!("{} – < {}", units.number(UV_BOUNDS[0], 0), units.number(UV_BOUNDS[1], 0)), "Moderate", Some(Tone::Yellow)),
+            band(format!("{} – < {}", units.number(UV_BOUNDS[1], 0), units.number(UV_BOUNDS[2], 0)), "High", Some(Tone::Orange)),
+            band(format!("{} – < {}", units.number(UV_BOUNDS[2], 0), units.number(UV_BOUNDS[3], 0)), "Very high", Some(Tone::Red)),
+            band(format!("≥ {}", units.number(UV_BOUNDS[3], 0)), "Extreme", Some(Tone::Violet)),
         ],
+        // Bands use the same bounds as AqiLevel::from_aqi (v <= bound).
         MetricKind::AirQuality => vec![
-            band(format!("< {}", units.number(AQI_BOUNDS[0], 0)), "Good", Some(Tone::Green)),
-            band(format!("{}-{}", units.number(AQI_BOUNDS[0], 0), units.number(AQI_BOUNDS[1], 0)), "Fair", Some(Tone::Yellow)),
-            band(format!("{}-{}", units.number(AQI_BOUNDS[1], 0), units.number(AQI_BOUNDS[2], 0)), "Moderate", Some(Tone::Orange)),
-            band(format!("{}-{}", units.number(AQI_BOUNDS[2], 0), units.number(AQI_BOUNDS[3], 0)), "Poor", Some(Tone::Red)),
-            band(format!("> {}", units.number(AQI_BOUNDS[3], 0)), "Very poor", Some(Tone::Violet)),
+            band(format!("≤ {}", units.number(AQI_BOUNDS[0], 0)), "Good", Some(Tone::Green)),
+            band(format!("> {} – ≤ {}", units.number(AQI_BOUNDS[0], 0), units.number(AQI_BOUNDS[1], 0)), "Fair", Some(Tone::Yellow)),
+            band(format!("> {} – ≤ {}", units.number(AQI_BOUNDS[1], 0), units.number(AQI_BOUNDS[2], 0)), "Moderate", Some(Tone::Orange)),
+            band(format!("> {} – ≤ {}", units.number(AQI_BOUNDS[2], 0), units.number(AQI_BOUNDS[3], 0)), "Poor", Some(Tone::Red)),
+            band(format!("> {} – ≤ {}", units.number(AQI_BOUNDS[3], 0), units.number(AQI_BOUNDS[4], 0)), "Very poor", Some(Tone::Violet)),
+            band(format!("> {}", units.number(AQI_BOUNDS[4], 0)), "Extremely poor", Some(Tone::Violet)),
         ],
         MetricKind::Pressure => vec![
             band(tr("Blue"), "High-pressure influence", Some(Tone::Blue(2))),
@@ -534,8 +600,8 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
         kind,
         title: kind.title(),
         value: input.value.clone(),
-        description: description(kind),
-        good_to_know: good_to_know(kind),
+        description: description_for(kind, input.provider),
+        good_to_know: good_to_know_for(kind, input.provider),
         source: source_text_for(kind, input.dwd_uv.is_some(), input.provider),
         scale_bands: scale_bands(kind, units),
         ..Default::default()
@@ -599,6 +665,7 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
     }
     if kind == MetricKind::Pollen {
         if let Some(report) = input.pollen {
+            m.pollen_kinds = report.series.iter().map(|(k, _)| k.as_key().to_string()).collect();
             let selected = PollenKind::from_keys(&settings.pollen_filter);
             for (kind, series) in &report.series {
                 if !selected.is_empty() && !selected.contains(kind) { continue; }
@@ -629,6 +696,48 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
         if let Some(report) = input.fire_danger {
             m.fire_danger_days = report.days.iter().filter(|d| d.level >= 3)
                 .map(|d| (d.date.clone(), crate::fire_danger::level_label(d.level))).collect();
+        }
+    }
+    if kind == MetricKind::Flood {
+        if let Some(report) = input.flood {
+            m.current_rows = vec![
+                (tr("Station"), format!("{} · {}", report.station, report.water)),
+                (tr("Level"), format!("{:.0} {}", report.level, report.unit)),
+                (tr("Updated"), report.updated.clone()),
+            ];
+        }
+    }
+    if kind == MetricKind::Aurora {
+        if let Some(report) = input.aurora {
+            let dash = || "–".to_string();
+            m.current_rows = vec![
+                (tr("Aurora score"), units.percent(report.score as f64)),
+                (
+                    tr("OVATION probability"),
+                    report.probability.map(|p| units.percent(p)).unwrap_or_else(dash),
+                ),
+                (
+                    tr("Kp index"),
+                    report.kp_now.map(|k| format!("{:.1}", k)).unwrap_or_else(dash),
+                ),
+                (
+                    tr("Cloud cover"),
+                    report.cloud_cover.map(|c| units.percent(c)).unwrap_or_else(dash),
+                ),
+            ];
+            if !report.kp_days.is_empty() {
+                let parts: Vec<String> = report
+                    .kp_days
+                    .iter()
+                    .map(|d| {
+                        let day = NaiveDate::parse_from_str(&d.date, "%Y-%m-%d")
+                            .map(|date| weekday_short(date.weekday()))
+                            .unwrap_or_else(|_| d.date.clone());
+                        format!("{day} {:.1}", d.max_kp)
+                    })
+                    .collect();
+                m.current_rows.push((tr("Kp forecast"), parts.join(" · ")));
+            }
         }
     }
     m
@@ -820,6 +929,35 @@ pub fn nowcast_text(nc: Option<&Nowcast>, units: &Units) -> Option<String> {
     }
 }
 
+/// Short watchface label for a rain nowcast ("now" or "20 min").
+pub fn nowcast_short(nc: Option<&Nowcast>) -> Option<String> {
+    match nc? {
+        Nowcast::Dry => None,
+        Nowcast::Raining { .. } => Some(tr("now")),
+        Nowcast::Starting { starts_in_min, .. } => {
+            if *starts_in_min <= 5 {
+                Some(tr("now"))
+            } else {
+                Some(format!("{starts_in_min} min"))
+            }
+        }
+    }
+}
+
+/// Short watchface label for a storm nowcast ("now" or "20 min").
+pub fn storm_nowcast_short(nc: Option<&StormNowcast>) -> Option<String> {
+    match nc? {
+        StormNowcast::Active { .. } => Some(tr("now")),
+        StormNowcast::Approaching { starts_in_min, .. } => {
+            if *starts_in_min <= 5 {
+                Some(tr("now"))
+            } else {
+                Some(format!("{starts_in_min} min"))
+            }
+        }
+    }
+}
+
 
 
 /// One-line dashboard briefing, first matching priority wins:
@@ -923,7 +1061,11 @@ pub fn briefing(input: &BriefingInputs) -> Option<BriefingModel> {
 
 pub fn hourly_overview(records: &[WeatherRecord], wind_mode: bool, units: &Units) -> String {
     if wind_mode {
-        let max_w = records.iter().filter_map(|r| r.wind_speed).fold(0.0_f64, f64::max);
+        let winds: Vec<f64> = records.iter().filter_map(|r| r.wind_speed).collect();
+        if winds.is_empty() {
+            return String::new();
+        }
+        let max_w = winds.into_iter().fold(0.0_f64, f64::max);
         let max_g = records.iter().filter_map(|r| r.wind_gust_speed).fold(0.0_f64, f64::max);
         let mut text = tr_fmt("Wind up to {wind}", &[("wind", &units.wind(max_w))]);
         if max_g > 0.0 {
@@ -932,14 +1074,24 @@ pub fn hourly_overview(records: &[WeatherRecord], wind_mode: bool, units: &Units
         }
         return text;
     }
-    let max_p = records.iter().filter_map(|r| r.precipitation).fold(0.0_f64, f64::max);
+    let precs: Vec<f64> = records.iter().filter_map(|r| r.precipitation).collect();
     let temps: Vec<f64> = records.iter().filter_map(|r| r.temperature).collect();
-    let mut text = tr_fmt("Peak precipitation {peak}", &[("peak", &units.precip(max_p))]);
+    if precs.is_empty() && temps.is_empty() {
+        return String::new();
+    }
+    let max_p = precs.iter().copied().fold(0.0_f64, f64::max);
+    let mut text = if precs.is_empty() {
+        String::new()
+    } else {
+        tr_fmt("Peak precipitation {peak}", &[("peak", &units.precip(max_p))])
+    };
     if let (Some(tmin), Some(tmax)) = (
         temps.iter().copied().reduce(f64::min),
         temps.iter().copied().reduce(f64::max),
     ) {
-        text.push_str(" \u{00B7} ");
+        if !text.is_empty() {
+            text.push_str(" \u{00B7} ");
+        }
         text.push_str(&tr_fmt(
             "temperature {min} to {max}",
             &[("min", &units.temperature(tmin)), ("max", &units.temperature(tmax))],
@@ -1250,7 +1402,7 @@ mod tests {
 
     #[test]
     fn metric_kind_keys_round_trip() {
-        assert_eq!(MetricKind::ALL.len(), 14);
+        assert_eq!(MetricKind::ALL.len(), 16);
         for kind in MetricKind::ALL {
             assert_eq!(MetricKind::from_key(kind.as_key()), Some(kind));
         }
@@ -1284,6 +1436,7 @@ mod tests {
         };
         let input = MetricInputs {
             value: "18.0 km/h".into(),
+            aurora: None,
             gusts: Some(30.0),
             dew_point: Some(5.0),
             sun: None,
@@ -1295,6 +1448,7 @@ mod tests {
             uv_peak_time: Some("13:00"),
             biowetter: None,
             fire_danger: None,
+            flood: None,
             provider: None,
         };
         let today = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
@@ -1381,5 +1535,60 @@ mod tests {
         );
         assert!(source_text_for(MetricKind::Pressure, false, Some(ProviderId::Dwd))
             .contains("DWD via Bright Sky"));
+    }
+
+    #[test]
+    fn hourly_overview_hides_missing_data() {
+        let u = test_units();
+        assert_eq!(hourly_overview(&[], false, &u), "");
+        assert_eq!(hourly_overview(&[], true, &u), "");
+        let empty = WeatherRecord {
+            timestamp: "2026-12-13T06:00:00+00:00".into(), temperature: None,
+            precipitation: None, precipitation_probability: None, relative_humidity: None,
+            condition: None, icon: None, solar: None, sunshine: None,
+            wind_speed: None, wind_direction: None, wind_gust_speed: None,
+        };
+        assert_eq!(hourly_overview(std::slice::from_ref(&empty), false, &u), "");
+        assert_eq!(hourly_overview(&[empty], true, &u), "");
+    }
+
+    #[test]
+    fn nowcast_short_labels_use_minutes_not_clock_times() {
+        assert_eq!(nowcast_short(Some(&Nowcast::Dry)), None);
+        assert_eq!(
+            nowcast_short(Some(&Nowcast::Starting { starts_in_min: 20, ends_at: None })),
+            Some("20 min".to_string()),
+        );
+        assert_eq!(
+            nowcast_short(Some(&Nowcast::Starting { starts_in_min: 4, ends_at: None })),
+            Some(tr("now")),
+        );
+        assert_eq!(
+            nowcast_short(Some(&Nowcast::Raining { ends_at: None })),
+            Some(tr("now")),
+        );
+        assert_eq!(
+            storm_nowcast_short(Some(&StormNowcast::Approaching { starts_in_min: 35, ends_at: None })),
+            Some("35 min".to_string()),
+        );
+        assert_eq!(
+            storm_nowcast_short(Some(&StormNowcast::Active { ends_at: None })),
+            Some(tr("now")),
+        );
+        assert_eq!(storm_nowcast_short(None), None);
+    }
+
+    #[test]
+    fn uv_and_aqi_bands_cover_each_other_without_overlap() {
+        let u = test_units();
+        let uv: Vec<String> = scale_bands(MetricKind::UvIndex, &u).into_iter().map(|b| b.range).collect();
+        assert_eq!(uv, vec!["< 3", "3 – < 6", "6 – < 8", "8 – < 11", "≥ 11"]);
+        let aqi: Vec<String> = scale_bands(MetricKind::AirQuality, &u).into_iter().map(|b| b.range).collect();
+        assert_eq!(aqi, vec!["≤ 20", "> 20 – ≤ 40", "> 40 – ≤ 60", "> 60 – ≤ 80", "> 80 – ≤ 100", "> 100"]);
+        // Each classifier boundary agrees with the band's own label.
+        assert_eq!(crate::air::UvLevel::from_index(6.0), crate::air::UvLevel::High);
+        assert_eq!(AqiLevel::from_aqi(20.0), AqiLevel::Good);
+        assert_eq!(AqiLevel::from_aqi(100.0), AqiLevel::VeryPoor);
+        assert_eq!(AqiLevel::from_aqi(100.1), AqiLevel::ExtremelyPoor);
     }
 }

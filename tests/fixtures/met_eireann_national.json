@@ -1,0 +1,26 @@
+{
+ "forecasts": [
+  {
+   "regions": [
+    {
+     "region": "National"
+    },
+    {
+     "issued": "2026-12-15T12:00:00+00:00"
+    },
+    {
+     "today": "This afternoon will be cloudy and damp with outbreaks of rain, mainly in Munster, Leinster and east Ulster. There'll be some drier intervals in Connacht and west Ulster. Highest temperatures of 9 to 13 degrees, mildest in the south and southeast, with light to moderate southerly winds."
+    },
+    {
+     "tonight": "Tonight will be mostly cloudy, with further outbreaks of rain and drizzle, especially over Munster and Leinster, possibly heavy at times in the southeast. Rain and drizzle will gradually clear southeastwards overnight. Clear spells and scattered showers will develop in west Munster, Connacht and west Ulster. Lowest temperatures of 3 to 7 degrees, with mostly light southwesterly winds."
+    },
+    {
+     "tomorrow": "On Wednesday mornign, any lingering rain in the southeast will clear. Otherwise it will be a bright day with sunny spells and scattered showers, most frequent in the west, some of them heavy with a chance of hail and isolated thunder. Colder with highest temperatures of 5 to 9 degrees and light to moderate southwesterly winds."
+    },
+    {
+     "outlook": "Overview: Unsettled with spells of rain, showers and blustery conditions. Temperatures around average for this time of year.\nWednesday night: Clear spells and scattered showers at first. Cloud will build from the west overnight with rain following to Atlantic areas towards morning. Lowest temperatures of 3 to 7 degrees with southerly winds increasing moderate, occasionally fresh by morning.\nThursday: Turning wet and breezy with rain extending eastwards, heavy at times. Blustery showers will follow to western parts in the evening. Highest temperatures of 7 to 10 degrees with fresh and gusty southerly winds, stronger near coasts.\nThursday night: Rain will clear eastwards overnight with clear spells and showers following. The showers will occasionally be heavy and merge to longer spells of rain. Lowest temperatures of 3 to 7 degrees. Moderate to fresh southerly winds will veer westerly and ease mostly moderate as the rain clears.\nFriday: Bright at first with scattered showers and sunny spells. Cloud will build from the west through the afternoon with rain following in the evening, heavy in places. Highest temperatures of 7 to 10 degrees in mostly moderate west to southwest winds, freshening in the west later.\nSaturday: There is uncertainty in the details but further showers and some longer spells of rain are likely. Highest temperatures of 6 to 10 degrees, in light to moderate westerly winds.\nFurther outlook: Continuing unsettled with further rain and showers. Blustery at times too."
+    }
+   ]
+  }
+ ]
+}

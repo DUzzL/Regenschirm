@@ -29,6 +29,7 @@ import io.github.bartkrauler.regenschirm.widget.RegenschirmWidgetTheme
 import io.github.bartkrauler.regenschirm.widget.WidgetDataCache
 import io.github.bartkrauler.regenschirm.widget.WidgetSkyBlue
 import io.github.bartkrauler.regenschirm.widget.WidgetSurfaceStrip
+import io.github.bartkrauler.regenschirm.widget.StaleNote
 import io.github.bartkrauler.regenschirm.widget.WidgetText
 import io.github.bartkrauler.regenschirm.widget.openAppAction
 import io.github.bartkrauler.regenschirm.widget.shortPlace
@@ -79,13 +80,15 @@ private fun ForecastWeekContent(snapshot: FfiWidgetSnapshot?) {
                 modifier = GlanceModifier.size(22.dp),
             )
             Spacer(GlanceModifier.width(8.dp))
-            WidgetText(
-                shortPlace(snapshot.place),
-                civilAlert = civil,
-                style = widgetLabelStyle(14, FontWeight.Medium),
-                color = palette.onSurface,
-                modifier = GlanceModifier.defaultWeight(),
-            )
+            Column(modifier = GlanceModifier.defaultWeight()) {
+                WidgetText(
+                    shortPlace(snapshot.place),
+                    civilAlert = civil,
+                    style = widgetLabelStyle(14, FontWeight.Medium),
+                    color = palette.onSurface,
+                )
+                StaleNote(snapshot, palette.onMuted)
+            }
             Spacer(GlanceModifier.width(8.dp))
             WidgetText(
                 shortTemp(snapshot.tempText),

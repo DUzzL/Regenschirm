@@ -52,6 +52,8 @@ private val pollenKinds = listOf(
     "Roggen" to "Rye",
     "Beifuss" to "Mugwort",
     "Ambrosia" to "Ragweed",
+    "Buche" to "Beech",
+    "Eiche" to "Oak",
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -143,7 +145,7 @@ fun MetricDetailSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    pollenKinds.forEach { (key, msgid) ->
+                    pollenKinds.filter { (key, _) -> key in model.pollenKinds }.forEach { (key, msgid) ->
                         val selectedNow = settings?.pollenFilter?.contains(key) ?: false
                         Row(
                             modifier = Modifier.fillMaxWidth(),

@@ -34,7 +34,7 @@ pub struct Summary {
     pub min_temp: Option<f64>,
     pub max_temp: Option<f64>,
     pub rainy_days: usize,
-    pub avg_precip: f64,
+    pub avg_precip: Option<f64>,
     pub avg_sunshine_h: Option<f64>,
     pub min_sunshine_h: Option<f64>,
     pub max_sunshine_h: Option<f64>,
@@ -121,31 +121,40 @@ fn fetch_date(cache: &Cache, lat: f64, lon: f64, tz: &str, date: NaiveDate) -> R
         Some((response, _)) => Some(response),
         None => {
             let response = api::weather_optional(
+                cache,
                 lat,
                 lon,
                 &format!("{iso}T00:00:00"),
                 &format!("{iso}T23:59:59"),
                 tz,
             )?;
-            // Past days never change: also cache the 404/no-data answer (as an
-            // empty response) so it is not refetched on every dialog open.
-            match &response {
-                Some(response) => cache.save(&key, lat, lon, response),
-                None => cache.save(
-                    &key,
-                    lat,
-                    lon,
-                    &api::WeatherResponse { weather: Vec::new(), fallback: false },
-                ),
+            // Only real days are cached. A 404, an empty answer or an Open-Meteo
+            // fallback must not freeze the day for a year: fallback happens when
+            // the provider is briefly down and should be replaced once it recovers.
+            if should_cache_day(&response, date) {
+                if let Some(response) = &response {
+                    cache.save(&key, lat, lon, response);
+                }
             }
             response
         }
     };
     let day = response
         .as_ref()
-        .and_then(|r| daily::aggregate(&r.weather).into_iter().find(|d| d.date == date));
+        .and_then(|r| daily::days_for(r).into_iter().find(|d| d.date == date));
     let fallback = response.as_ref().is_some_and(|r| r.fallback);
     Ok(HistoryEntry { date, day, fallback })
+}
+
+/// True when the answer really contains the requested calendar day.
+fn has_requested_day(response: &Option<api::WeatherResponse>, date: NaiveDate) -> bool {
+    response.as_ref().is_some_and(|r| daily::days_for(r).into_iter().any(|d| d.date == date))
+}
+
+/// Cache only real provider days, never Open-Meteo fallback answers.
+fn should_cache_day(response: &Option<api::WeatherResponse>, date: NaiveDate) -> bool {
+    let fallback = response.as_ref().is_some_and(|r| r.fallback);
+    has_requested_day(response, date) && !fallback
 }
 
 impl Summary {
@@ -167,7 +176,8 @@ impl Summary {
             min_temp: tmin.iter().copied().reduce(f64::min),
             max_temp: tmax.iter().copied().reduce(f64::max),
             rainy_days: days.iter().filter(|d| d.precip_sum >= RAINY_DAY_MM).count(),
-            avg_precip: days.iter().map(|d| d.precip_sum).sum::<f64>() / days.len() as f64,
+            // Days without amounts must not count as 0 mm.
+            avg_precip: average(days.iter().filter(|d| d.precip_known).map(|d| d.precip_sum).collect()),
             avg_sunshine_h: average(sunshine.iter().map(|m| m / 60.0).collect()),
             min_sunshine_h: sunshine.iter().map(|m| m / 60.0).reduce(f64::min),
             max_sunshine_h: sunshine.iter().map(|m| m / 60.0).reduce(f64::max),
@@ -194,13 +204,42 @@ mod tests {
             tmin: Some(tmin),
             tmax: Some(tmax),
             precip_sum: precip,
+            precip_known: true,
             prob_max: 0.0,
+            prob_known: false,
             icon: None,
             wind_max: None,
             gust_max: None,
             sunshine_min: sunshine,
             periods: [None, None, None],
+            precip_q10: None,
+            precip_q90: None,
         }
+    }
+
+    #[test]
+    fn only_answers_with_the_requested_day_are_cached() {
+        let empty = api::WeatherResponse {
+            weather: Vec::new(), fallback: false, days4_10_open_meteo: false,
+            daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(),
+            confidence_open_meteo: false,
+        };
+        assert!(!has_requested_day(&Some(empty.clone()), date("2025-05-15")));
+        assert!(!has_requested_day(&None, date("2025-05-15")));
+        let record = api::WeatherRecord {
+            timestamp: "2025-05-15T12:00:00+01:00".into(), temperature: Some(10.0),
+            precipitation: None, precipitation_probability: None, relative_humidity: None,
+            condition: None, icon: None, solar: None, sunshine: None,
+            wind_speed: None, wind_direction: None, wind_gust_speed: None,
+        };
+        let with_day = Some(api::WeatherResponse { weather: vec![record], ..empty });
+        assert!(has_requested_day(&with_day, date("2025-05-15")));
+        assert!(!has_requested_day(&with_day, date("2025-05-14")));
+        assert!(should_cache_day(&with_day, date("2025-05-15")));
+        // A provider outage answer from Open-Meteo must not be frozen for a year.
+        let fallback_day = Some(api::WeatherResponse { fallback: true, ..with_day.clone().unwrap() });
+        assert!(has_requested_day(&fallback_day, date("2025-05-15")));
+        assert!(!should_cache_day(&fallback_day, date("2025-05-15")));
     }
 
     #[test]
@@ -248,11 +287,28 @@ mod tests {
         assert_eq!(s.min_temp, Some(5.0));
         assert_eq!(s.max_temp, Some(19.0));
         assert_eq!(s.rainy_days, 2);
-        assert!((s.avg_precip - 2.15 / 3.0).abs() < 1e-9);
+        assert!((s.avg_precip.unwrap() - 2.15 / 3.0).abs() < 1e-9);
         assert_eq!(s.avg_sunshine_h, Some(1.5));
         assert_eq!(s.min_sunshine_h, Some(1.0));
         assert_eq!(s.max_sunshine_h, Some(2.0));
         assert_eq!(s.sunshine_days, 2);
+    }
+
+    #[test]
+    fn summary_ignores_unknown_precipitation_days() {
+        let mut unknown = day("2024-05-15", 7.0, 17.0, 0.0, None);
+        unknown.precip_known = false;
+        let entries = vec![
+            HistoryEntry { date: date("2025-05-15"), day: Some(day("2025-05-15", 5.0, 15.0, 4.0, None)), fallback: false },
+            HistoryEntry { date: date("2024-05-15"), day: Some(unknown), fallback: false },
+        ];
+        let s = Summary::from_entries(&entries).expect("summary");
+        assert_eq!(s.avg_precip, Some(4.0));
+        // No day carries an amount at all: no average instead of a fake zero.
+        let mut none = day("2024-05-15", 7.0, 17.0, 0.0, None);
+        none.precip_known = false;
+        let only_unknown = vec![HistoryEntry { date: date("2024-05-15"), day: Some(none), fallback: false }];
+        assert_eq!(Summary::from_entries(&only_unknown).expect("summary").avg_precip, None);
     }
 
     #[test]

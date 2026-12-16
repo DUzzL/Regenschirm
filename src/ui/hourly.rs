@@ -7,6 +7,7 @@ use crate::api::{self, WeatherRecord};
 use crate::i18n::tr;
 use crate::units::Units;
 use gtk::prelude::*;
+use regenschirm_core::confidence::ConfidencePoint;
 use regenschirm_core::viewmodel::{hour_summary, monotone_tangents, next_48};
 use chrono::{Datelike, Timelike};
 use std::cell::{Cell, RefCell};
@@ -34,7 +35,9 @@ pub struct HourlySection {
     icons: gtk::Box,
     summary: gtk::Label,
     kind_legend: gtk::Box,
+    range_key: gtk::Label,
     data: Rc<RefCell<Vec<WeatherRecord>>>,
+    confidence: Rc<RefCell<Vec<ConfidencePoint>>>,
     units: Rc<RefCell<Units>>,
     now_x: Rc<RefCell<f64>>,
     selected: Rc<Cell<Option<usize>>>,
@@ -45,6 +48,7 @@ impl HourlySection {
     pub fn new(units: Units) -> Self {
         let section = Section::new(&tr("Next 48 hours"));
         let data: Rc<RefCell<Vec<WeatherRecord>>> = Rc::new(RefCell::new(Vec::new()));
+        let confidence: Rc<RefCell<Vec<ConfidencePoint>>> = Rc::new(RefCell::new(Vec::new()));
         let units = Rc::new(RefCell::new(units));
         let now_x = Rc::new(RefCell::new(COL_W / 2.0));
         let selected: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
@@ -101,12 +105,18 @@ impl HourlySection {
         let weather_key = chart_key(HourlyMode::Weather);
         let wind_key = chart_key(HourlyMode::Wind);
         wind_key.set_visible(false);
-        let key_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let range_key = gtk::Label::new(Some(&tr("Shaded band: 10–90 % ensemble range")));
+        range_key.add_css_class("caption");
+        range_key.add_css_class("dim-label");
+        range_key.set_margin_start(12);
+        range_key.set_visible(false);
+        let key_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         key_row.set_margin_start(12);
         key_row.set_margin_end(12);
         key_row.set_margin_bottom(4);
         key_row.append(&weather_key);
         key_row.append(&wind_key);
+        key_row.append(&range_key);
 
         let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
         card.add_css_class("card");
@@ -130,6 +140,7 @@ impl HourlySection {
 
         {
             let data = data.clone();
+            let confidence = confidence.clone();
             let units = units.clone();
             let now_x = now_x.clone();
             let selected = selected.clone();
@@ -140,6 +151,7 @@ impl HourlySection {
                     area,
                     cr,
                     &data.borrow(),
+                    &confidence.borrow(),
                     &units.borrow(),
                     *now_x.borrow(),
                     selected.get(),
@@ -151,6 +163,7 @@ impl HourlySection {
 
         {
             let data = data.clone();
+            let confidence = confidence.clone();
             let units = units.clone();
             let selected = selected.clone();
             let mode = mode.clone();
@@ -160,6 +173,7 @@ impl HourlySection {
             let weather_key = weather_key.clone();
             let wind_key = wind_key.clone();
             let kind_legend = kind_legend.clone();
+            let range_key = range_key.clone();
             wind_tab.connect_toggled(move |btn| {
                 let next = if btn.is_active() { HourlyMode::Wind } else { HourlyMode::Weather };
                 if mode.replace(next) == next {
@@ -170,6 +184,7 @@ impl HourlySection {
                 weather_key.set_visible(next == HourlyMode::Weather);
                 wind_key.set_visible(next == HourlyMode::Wind);
                 kind_legend.set_visible(next == HourlyMode::Weather && has_frozen_precip(&records));
+                range_key.set_visible(next == HourlyMode::Weather && !confidence.borrow().is_empty());
                 summary.set_text(&summary_line(&records, selected.get(), next, &units.borrow()));
                 area.queue_draw();
             });
@@ -238,11 +253,12 @@ impl HourlySection {
             area.add_controller(gesture);
         }
 
-        Self { section, area, icons, summary, kind_legend, data, units, now_x, selected, mode }
+        Self { section, area, icons, summary, kind_legend, range_key, data, confidence, units, now_x, selected, mode }
     }
 
-    pub fn update(&self, records: &[WeatherRecord], units: &Units) {
+    pub fn update(&self, records: &[WeatherRecord], confidence: &[ConfidencePoint], units: &Units) {
         let records = next_48(records, chrono::Local::now().fixed_offset());
+        *self.confidence.borrow_mut() = confidence.to_vec();
         *self.units.borrow_mut() = *units;
         self.selected.set(None);
         let mode = self.mode.get();
@@ -266,6 +282,8 @@ impl HourlySection {
         self.area.update_property(&[gtk::accessible::Property::Label(&summary_text)]);
 
         self.kind_legend.set_visible(mode == HourlyMode::Weather && has_frozen_precip(&records));
+        self.range_key
+            .set_visible(mode == HourlyMode::Weather && !confidence.is_empty());
 
         *self.data.borrow_mut() = records;
         self.area.queue_draw();
@@ -468,6 +486,7 @@ fn draw(
     area: &gtk::DrawingArea,
     cr: &gtk::cairo::Context,
     data: &[WeatherRecord],
+    confidence: &[ConfidencePoint],
     units: &Units,
     now_x: f64,
     selected: Option<usize>,
@@ -555,7 +574,20 @@ fn draw(
 
     let selected_dot: Option<(f64, (f64, f64, f64))> = match mode {
         HourlyMode::Weather => {
-            let temps: Vec<f64> = data.iter().filter_map(|r| r.temperature).collect();
+            let conf_map: std::collections::HashMap<i64, (f64, f64)> = confidence
+                .iter()
+                .filter_map(|p| api::parse_ts(&p.timestamp).map(|ts| (ts.timestamp(), (p.p10, p.p90))))
+                .collect();
+            let band_at = |i: usize| -> Option<(f64, f64)> {
+                let ts = api::parse_ts(&data.get(i)?.timestamp)?;
+                conf_map.get(&ts.timestamp()).copied()
+            };
+            let mut temps: Vec<f64> = data.iter().filter_map(|r| r.temperature).collect();
+            for i in 0..data.len() {
+                if let Some((lo, hi)) = band_at(i) {
+                    temps.extend([lo, hi]);
+                }
+            }
             let (tmin, tmax) = extremes(&temps);
             let max_p = data.iter().filter_map(|r| r.precipitation).fold(1.0_f64, f64::max);
             let temp_y = |t: f64| TEMP_BOT - (t - tmin) / (tmax - tmin) * (TEMP_BOT - TEMP_TOP);
@@ -589,6 +621,27 @@ fn draw(
                         text_center(cr, &units.precip(p), cx(i), PRECIP_BOT - h - 4.0);
                     }
                 }
+            }
+
+            // Opt-in 10–90 % ensemble band behind the temperature curve.
+            let band: Vec<(f64, f64, f64)> = (0..data.len())
+                .filter_map(|i| {
+                    let (lo, hi) = band_at(i)?;
+                    Some((cx(i), temp_y(lo), temp_y(hi)))
+                })
+                .collect();
+            if band.len() >= 2 {
+                cr.new_path();
+                cr.move_to(band[0].0, band[0].2);
+                for (x, _, hi) in &band[1..] {
+                    cr.line_to(*x, *hi);
+                }
+                for (x, lo, _) in band.iter().rev() {
+                    cr.line_to(*x, *lo);
+                }
+                cr.close_path();
+                cr.set_source_rgba(line.0, line.1, line.2, 0.16);
+                cr.fill().ok();
             }
 
             // Temperature curve: flat subtle tint below + crisp line.

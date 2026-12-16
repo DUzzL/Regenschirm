@@ -1,33 +1,187 @@
 package io.github.bartkrauler.regenschirm.core
 
 import android.content.Context
+import android.os.SystemClock
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import uniffi.regenschirm_ffi.FfiAppSettings
 import uniffi.regenschirm_ffi.FfiWidgetSnapshot
 import uniffi.regenschirm_ffi.RegenschirmClient
+
+private data class WidgetSnapshotKey(
+    val includeRadarImage: Boolean,
+    val lat: Double,
+    val lon: Double,
+    val place: String,
+    val settings: FfiAppSettings,
+    val language: String,
+    val clock12h: Boolean,
+)
+
+/** Watch tiles/complications share one request: 60 s TTL, also serializes calls. */
+private val snapshotMutex = Mutex()
+private const val CACHE_TTL_MS = 60_000L
+private const val MAX_SNAPSHOT_AGE_MS = 24 * 60 * 60 * 1000L
+@Volatile private var cachedKey: WidgetSnapshotKey? = null
+@Volatile private var cachedAt = 0L
+@Volatile private var cachedSnapshot: FfiWidgetSnapshot? = null
+private val cacheGeneration = java.util.concurrent.atomic.AtomicLong(0)
+@Volatile private var cachedGeneration = -1L
+private val refreshScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+private const val REFRESH_TIMEOUT_MS = 8_000L
+private val refreshCoordinator = SingleFlightRefresh()
+
+internal class SingleFlightRefresh {
+    private val lock = Any()
+    private var inFlight: Deferred<Boolean>? = null
+    private val doneListeners = mutableListOf<() -> Unit>()
+
+    fun start(scope: CoroutineScope, work: suspend () -> Boolean): Deferred<Boolean> {
+        synchronized(lock) {
+            inFlight?.let { if (!it.isCompleted) return it }
+            val done = CompletableDeferred<Boolean>()
+            inFlight = done
+            scope.launch {
+                var updated = false
+                try {
+                    updated = work()
+                } finally {
+                    val listeners = synchronized(lock) {
+                        if (inFlight === done) inFlight = null
+                        doneListeners.toList().also { doneListeners.clear() }
+                    }
+                    if (updated) listeners.forEach { runCatching { it() } }
+                    done.complete(updated)
+                }
+            }
+            return done
+        }
+    }
+
+    fun addIfInFlight(listener: () -> Unit) {
+        synchronized(lock) {
+            val current = inFlight
+            if (current != null && !current.isCompleted) doneListeners += listener
+        }
+    }
+}
+
+internal suspend fun <T> awaitSnapshotValue(
+    timeoutMs: Long,
+    onTimeout: (() -> Unit)?,
+    cached: () -> T?,
+    isFresh: () -> Boolean,
+    scope: CoroutineScope,
+    coordinator: SingleFlightRefresh,
+    load: suspend () -> Pair<T?, Boolean>,
+): T? {
+    cached()?.let { if (isFresh()) return it }
+    val refresh = coordinator.start(scope) { load().second }
+    val updated = withTimeoutOrNull(timeoutMs) { refresh.await() }
+    if (updated == null && onTimeout != null) coordinator.addIfInFlight(onTimeout)
+    return cached()
+}
+
+fun snapshotExpired(snapshot: FfiWidgetSnapshot, nowMs: Long = System.currentTimeMillis()): Boolean {
+    val savedMs = snapshot.currentSavedAt * 1000L
+    return savedMs > 0L && nowMs - savedMs > MAX_SNAPSHOT_AGE_MS
+}
+
+/** Drop the 60 s cache, e.g. after the app refreshed or invalidated widgets. */
+fun invalidateWidgetSnapshotCache() {
+    cacheGeneration.incrementAndGet()
+}
+
+/** Last usable snapshot held in memory for fast tile/complication replies. */
+private fun cachedWidgetSnapshot(): FfiWidgetSnapshot? {
+    val snapshot = cachedSnapshot ?: return null
+    if (cachedGeneration != cacheGeneration.get()) return null
+    if (snapshotExpired(snapshot)) return null
+    return snapshot
+}
+
+/**
+ * Returns a fresh snapshot, waiting up to [timeoutMs] for the shared refresh
+ * when the cache is missing or older than 60 s. If the fetch exceeds the
+ * timeout, returns the last usable snapshot and calls [onTimeout] after the
+ * refresh finishes so the caller can request a redraw.
+ */
+suspend fun awaitWidgetSnapshot(
+    context: Context,
+    includeRadarImage: Boolean = false,
+    timeoutMs: Long = REFRESH_TIMEOUT_MS,
+    onTimeout: (() -> Unit)? = null,
+): FfiWidgetSnapshot? {
+    val appContext = context.applicationContext
+    return awaitSnapshotValue(
+        timeoutMs = timeoutMs,
+        onTimeout = onTimeout,
+        cached = { cachedWidgetSnapshot() },
+        isFresh = { SystemClock.elapsedRealtime() - cachedAt < CACHE_TTL_MS },
+        scope = refreshScope,
+        coordinator = refreshCoordinator,
+    ) { fetchWidgetSnapshotResult(appContext, includeRadarImage) }
+}
 
 /**
  * Shared widget/tile/complication snapshot fetch for phone and watch: manual
  * city or the last stored device fix, then the Rust core renders all texts.
  */
-suspend fun fetchWidgetSnapshot(context: Context, includeRadarImage: Boolean = false): FfiWidgetSnapshot? {
+suspend fun fetchWidgetSnapshot(context: Context, includeRadarImage: Boolean = false): FfiWidgetSnapshot? =
+    fetchWidgetSnapshotResult(context, includeRadarImage).first
+
+private suspend fun fetchWidgetSnapshotResult(
+    context: Context,
+    includeRadarImage: Boolean,
+): Pair<FfiWidgetSnapshot?, Boolean> {
     val repo = SettingsRepository(context)
-    val settings = repo.settings.first()
-    val coords = resolveSnapshotCoords(context, settings) ?: return null
+    val settings = runCatching { repo.settings.first() }.getOrNull() ?: return null to false
+    val coords = resolveSnapshotCoords(context, settings) ?: return null to false
     val place = if (settings.locationMode == "city") settings.cityName else ""
-    return withContext(Dispatchers.IO) {
-        runCatching {
-            RegenschirmClient(context.cacheDir.resolve("regenschirm").absolutePath).use { client ->
-                client.widgetSnapshot(
-                    coords.first, coords.second, place,
-                    SystemLocale.localTimezoneId(),
-                    settings,
-                    SystemLocale.systemLanguage(context),
-                    SystemLocale.isClock12h(context),
-                    includeRadarImage,
-                )
-            }
-        }.getOrNull()
+    val language = SystemLocale.systemLanguage(context)
+    val clock12h = SystemLocale.isClock12h(context)
+    val key = WidgetSnapshotKey(
+        includeRadarImage, coords.first, coords.second, place, settings, language, clock12h,
+    )
+    val cacheGen = cacheGeneration.get()
+    return snapshotMutex.withLock {
+        val hit = cachedSnapshot
+        if (hit != null && cachedKey == key && cachedGeneration == cacheGen &&
+            SystemClock.elapsedRealtime() - cachedAt < CACHE_TTL_MS && !snapshotExpired(hit)
+        ) {
+            return@withLock hit to false
+        }
+        val snapshot = withContext(Dispatchers.IO) {
+            runCatching {
+                RegenschirmClient(context.cacheDir.resolve("regenschirm").absolutePath).use { client ->
+                    client.widgetSnapshot(
+                        coords.first, coords.second, place,
+                        SystemLocale.localTimezoneId(),
+                        settings,
+                        language,
+                        clock12h,
+                        includeRadarImage,
+                    )
+                }
+            }.getOrNull()
+        }
+        val usable = snapshot?.takeUnless { snapshotExpired(it) }
+        if (usable != null && cacheGeneration.get() == cacheGen) {
+            cachedKey = key
+            cachedGeneration = cacheGen
+            cachedAt = SystemClock.elapsedRealtime()
+            cachedSnapshot = usable
+            return@withLock usable to true
+        }
+        usable to false
     }
 }

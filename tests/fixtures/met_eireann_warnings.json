@@ -1,0 +1,40 @@
+[
+ {
+  "id": "1",
+  "capId": "ME-RAIN-001",
+  "type": "Rain",
+  "severity": "Moderate",
+  "certainty": "Likely",
+  "level": "yellow",
+  "issued": "2026-10-23T09:14:07+00:00",
+  "updated": "2026-10-23T09:18:42+00:00",
+  "onset": "2026-10-23T12:00:00+00:00",
+  "expiry": "2026-10-23T22:00:00+00:00",
+  "headline": "Status Yellow - Rain warning for Clare, Cork, Kerry",
+  "description": "<p>Heavy rain with localised flooding.</p>",
+  "status": "Warning",
+  "regions": [
+   "EI03",
+   "EI04",
+   "EI11"
+  ]
+ },
+ {
+  "id": "2",
+  "capId": "ME-WIND-002",
+  "type": "Wind",
+  "severity": "Severe",
+  "certainty": "Likely",
+  "level": "orange",
+  "issued": "2026-10-23T09:20:00+00:00",
+  "updated": "2026-10-23T09:20:00+00:00",
+  "onset": "2026-10-23T15:00:00+00:00",
+  "expiry": "2026-10-24T03:00:00+00:00",
+  "headline": "Status Orange - Wind warning for Donegal",
+  "description": "<p>Very strong winds.</p>",
+  "status": "Warning",
+  "regions": [
+   "EI06"
+  ]
+ }
+]

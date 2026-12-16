@@ -779,7 +779,7 @@ msgstr ""
 msgid "≥ {hours} h"
 msgstr ""
 
-msgid "Thunderstorm cell"
+msgid "Lightning"
 msgstr ""
 
 msgid "Lightning area"
@@ -1314,4 +1314,157 @@ msgid "Center on location"
 msgstr ""
 
 msgid "Jump to now"
+msgstr ""
+
+msgid "Weather map"
+msgstr ""
+
+msgid "Storm"
+msgstr ""
+
+msgid "Black ice"
+msgstr ""
+
+msgid "Heat"
+msgstr ""
+
+msgid "Cold"
+msgstr ""
+
+msgid "Days 4–10 · Open-Meteo/ECMWF"
+msgstr ""
+
+msgid "Extend short outlooks"
+msgstr ""
+
+msgid "Fill days 4–10 from Open-Meteo where the national horizon is short"
+msgstr ""
+
+msgid "Satellite"
+msgstr ""
+
+msgid "Satellite imagery from DWD GeoServer"
+msgstr ""
+
+msgid "River level"
+msgstr ""
+
+msgid "Only appears when the nearest gauge reports high water."
+msgstr ""
+
+msgid "River gauge"
+msgstr ""
+
+msgid "Station"
+msgstr ""
+
+msgid "Level"
+msgstr ""
+
+msgid "Updated"
+msgstr ""
+
+msgid "The nearest PEGELONLINE river gauge, shown only while the water level is above the mean high-water mark. The value is the water level at the gauge, not a forecast."
+msgstr ""
+
+msgid "Above the mean high-water mark is not an official flood report level. State flood centres publish warnings and report levels; follow them in an emergency."
+msgstr ""
+
+msgid "Beech"
+msgstr ""
+
+msgid "Oak"
+msgstr ""
+
+msgid "The MeteoSwiss pollen stations measure airborne pollen concentrations for seven species. The tile maps the latest daily average to a load class; it is an orientation, not a medical diagnosis."
+msgstr ""
+
+msgid "Tonight"
+msgstr ""
+
+msgid "The nearest IMGW-PIB river gauge, shown only while the water level reaches the official warning threshold. The value is the water level at the gauge, not a forecast."
+msgstr ""
+
+msgid "IMGW-PIB warning and alarm thresholds are official hydrological thresholds. Follow regional flood warnings and instructions in an emergency."
+msgstr ""
+
+msgid "Aurora"
+msgstr ""
+
+msgid "Only appears when aurora may be visible."
+msgstr ""
+
+msgid "The aurora score combines NOAA's OVATION probability (or the Kp index) with darkness at your location and the expected cloud cover. It is an orientation for spotting aurora, not a guarantee."
+msgstr ""
+
+msgid "Aurora needs a dark sky and a clear view towards the pole. City lights and a bright moon can still hide a display even when the score is high."
+msgstr ""
+
+msgid "Aurora score"
+msgstr ""
+
+msgid "OVATION probability"
+msgstr ""
+
+msgid "Kp index"
+msgstr ""
+
+msgid "Kp forecast"
+msgstr ""
+
+msgid "Aurora possible now"
+msgstr ""
+
+msgid "Chance {chance} · Kp {kp}"
+msgstr ""
+
+msgid "Close to the 1991–2020 average"
+msgstr ""
+
+msgid "{delta} warmer than the 1991–2020 average"
+msgstr ""
+
+msgid "{delta} cooler than the 1991–2020 average"
+msgstr ""
+
+msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart (Open-Meteo)"
+msgstr ""
+
+msgid "Confidence band"
+msgstr ""
+
+msgid "Forecast"
+msgstr ""
+
+msgid "Notify me when aurora may be visible"
+msgstr ""
+
+msgid "Shaded band: 10–90 % ensemble range"
+msgstr ""
+
+msgid "Precipitation range"
+msgstr ""
+
+msgid "Good chance of aurora at a dark, clear spot."
+msgstr ""
+
+msgid "Aurora may be visible if the sky stays clear."
+msgstr ""
+
+msgid "Only a small chance of aurora right now."
+msgstr ""
+
+msgid "No aurora expected right now."
+msgstr ""
+
+msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location."
+msgstr ""
+
+msgid "Compare places"
+msgstr ""
+
+msgid "No saved places"
+msgstr ""
+
+msgid "Notifications are blocked in system settings"
 msgstr ""

@@ -95,8 +95,21 @@ impl StormData {
     }
 
     /// Total storm cells across all buckets (tests/diagnostics).
+    #[cfg(test)]
     pub fn total_cells(&self) -> usize {
         self.cells.values().map(|v| v.len()).sum()
+    }
+
+    /// All cells across every bucket. Maps without a radar timeline (DMI/FMI
+    /// lightning strikes from the past two hours) draw these directly.
+    pub fn all_cells(&self) -> Vec<StormCell> {
+        self.cells.values().flatten().copied().collect()
+    }
+
+    /// True when the data carries lightning forecast areas (DWD only); DMI and
+    /// FMI deliver strike points, so their map legend hides the area entry.
+    pub fn has_areas(&self) -> bool {
+        !self.areas.is_empty()
     }
 
     /// Features for a 5-minute bucket.
@@ -223,10 +236,18 @@ fn fetch_window(
     // double the wait.
     let (cells_res, areas_res) = std::thread::scope(|scope| {
         let cells = scope.spawn(|| {
-            get_wfs("dwd:Gewitterzellen", "LATLON,AUTOWARN_RUNTIME,LIGHTNING_RATE,CELL_CATEGORY_KON", &cells_cql)
+            get_wfs_with_retry::<CellProps>(
+                "dwd:Gewitterzellen",
+                "LATLON,AUTOWARN_RUNTIME,LIGHTNING_RATE,CELL_CATEGORY_KON",
+                &cells_cql,
+            )
         });
         let areas = scope.spawn(|| {
-            get_wfs("dwd:NCEW_EU", "POLYGON_GEOOBJECT,VALID_DATE,OBJECT_TYPE_ID", &areas_cql)
+            get_wfs_with_retry::<AreaProps>(
+                "dwd:NCEW_EU",
+                "POLYGON_GEOOBJECT,VALID_DATE,OBJECT_TYPE_ID",
+                &areas_cql,
+            )
         });
         (
             cells.join().unwrap_or_else(|_| Err("storms cells worker failed".into())),
@@ -235,8 +256,8 @@ fn fetch_window(
     });
 
     assemble(
-        cells_res.and_then(|body| parse_cells(&body)),
-        areas_res.and_then(|body| parse_areas(&body)),
+        cells_res.map(cells_from_fc),
+        areas_res.map(areas_from_fc),
     )
 }
 
@@ -248,10 +269,18 @@ fn assemble(
 ) -> ApiResult<StormData> {
     match (cells, areas) {
         (Err(error), Err(_)) => Err(error),
-        (cells, areas) => Ok(StormData {
-            cells: cells.unwrap_or_default(),
-            areas: areas.unwrap_or_default(),
-        }),
+        (cells, areas) => {
+            if let Err(error) = &cells {
+                eprintln!("regenschirm: storm cells layer failed: {error}");
+            }
+            if let Err(error) = &areas {
+                eprintln!("regenschirm: lightning areas layer failed: {error}");
+            }
+            Ok(StormData {
+                cells: cells.unwrap_or_default(),
+                areas: areas.unwrap_or_default(),
+            })
+        }
     }
 }
 
@@ -262,7 +291,30 @@ fn areas_cql(bbox: &str, since: &str, until: &str) -> String {
     )
 }
 
-fn get_wfs(type_name: &str, properties: &str, cql: &str) -> ApiResult<String> {
+/// Fetch one layer and retry once with the reported match count when the
+/// GeoServer `count` cap truncated the answer (same guard as the warning map).
+fn get_wfs_with_retry<P: serde::de::DeserializeOwned + Default>(
+    type_name: &str,
+    properties: &str,
+    cql: &str,
+) -> ApiResult<FeatureCollection<P>> {
+    let body = get_wfs(type_name, properties, cql, 2000)?;
+    let mut fc: FeatureCollection<P> = serde_json::from_str(&body)
+        .map_err(|e| format!("storms parse: {e}"))?;
+    if let Some(matched) = fc.truncated_count() {
+        eprintln!("DWD {type_name} truncated at 2000 of {matched}; refetching");
+        match get_wfs(type_name, properties, cql, matched.min(10_000) as u32)
+            .and_then(|full| serde_json::from_str::<FeatureCollection<P>>(&full)
+                .map_err(|e| format!("storms parse: {e}")))
+        {
+            Ok(full) => fc = full,
+            Err(error) => eprintln!("DWD {type_name} refetch failed: {error}"),
+        }
+    }
+    Ok(fc)
+}
+
+fn get_wfs(type_name: &str, properties: &str, cql: &str, count: u32) -> ApiResult<String> {
     let mut resp = crate::api::http_agent()
         .get(WFS_URL)
         .config()
@@ -274,7 +326,7 @@ fn get_wfs(type_name: &str, properties: &str, cql: &str) -> ApiResult<String> {
         .query("typeNames", type_name)
         .query("outputFormat", "application/json")
         .query("propertyName", properties)
-        .query("count", "2000")
+        .query("count", count.to_string())
         .query("CQL_FILTER", cql)
         .call()
         .map_err(|e| format!("storms request failed: {e}"))?;
@@ -291,6 +343,17 @@ fn get_wfs(type_name: &str, properties: &str, cql: &str) -> ApiResult<String> {
 pub(crate) struct FeatureCollection<P> {
     #[serde(default)]
     pub(crate) features: Vec<Feature<P>>,
+    /// GeoServer reports the full match count; a lower feature count means
+    /// the request's `count` cap truncated the answer.
+    #[serde(default, rename = "numberMatched")]
+    pub(crate) number_matched: Option<u64>,
+}
+
+impl<P> FeatureCollection<P> {
+    /// Number of matching features when the answer hit the `count` cap.
+    pub(crate) fn truncated_count(&self) -> Option<u64> {
+        self.number_matched.filter(|&matched| matched > self.features.len() as u64)
+    }
 }
 
 #[derive(Deserialize)]
@@ -327,6 +390,10 @@ struct AreaProps {
 pub fn parse_cells(json: &str) -> ApiResult<BTreeMap<i64, Vec<StormCell>>> {
     let fc: FeatureCollection<CellProps> =
         serde_json::from_str(json).map_err(|e| format!("storms cells parse: {e}"))?;
+    Ok(cells_from_fc(fc))
+}
+
+fn cells_from_fc(fc: FeatureCollection<CellProps>) -> BTreeMap<i64, Vec<StormCell>> {
     let mut map: BTreeMap<i64, Vec<StormCell>> = BTreeMap::new();
     for f in fc.features {
         let active = f.properties.lightning_rate.unwrap_or(0.0) > 0.0
@@ -350,12 +417,16 @@ pub fn parse_cells(json: &str) -> ApiResult<BTreeMap<i64, Vec<StormCell>>> {
         }
         map.entry(bucket).or_default().push(StormCell { lat, lon });
     }
-    Ok(map)
+    map
 }
 
 pub fn parse_areas(json: &str) -> ApiResult<BTreeMap<i64, Vec<LightningArea>>> {
     let fc: FeatureCollection<AreaProps> =
         serde_json::from_str(json).map_err(|e| format!("storms areas parse: {e}"))?;
+    Ok(areas_from_fc(fc))
+}
+
+fn areas_from_fc(fc: FeatureCollection<AreaProps>) -> BTreeMap<i64, Vec<LightningArea>> {
     let mut map: BTreeMap<i64, Vec<LightningArea>> = BTreeMap::new();
     for f in fc.features {
         // OBJECT_TYPE_ID = 1 is the outer European domain border, not a storm.
@@ -386,7 +457,7 @@ pub fn parse_areas(json: &str) -> ApiResult<BTreeMap<i64, Vec<LightningArea>>> {
         }
     }
     map.retain(|_, v| !v.is_empty());
-    Ok(map)
+    map
 }
 
 pub(crate) fn parse_coord(v: &Value) -> Option<(f64, f64)> {
@@ -593,10 +664,29 @@ mod tests {
     }
 }
 
+/// Bucket a map draws, given the radar frame's own bucket.
+///
+/// Without a radar timeline the first frames are still downloading; a
+/// radar-capable provider keeps the old "current bucket" fallback there.
+/// Only maps without any radar timeline (DMI/FMI lightning) return `None`,
+/// which makes the renderer draw the whole recent window.
+pub fn display_bucket(radar_available: bool, bucket: Option<i64>, now_bucket: i64) -> Option<i64> {
+    bucket.or_else(|| radar_available.then_some(now_bucket))
+}
+
 /// GeoJSON for a 5-minute bucket: (lightning polygons, storm cells as points).
+/// `None` means there is no radar timeline (DMI/FMI lightning map): every cell
+/// across all buckets is drawn as a point and no forecast polygons are added.
 /// Coordinates are `[lon, lat]` as GeoJSON requires.
-pub fn to_geojson(data: &StormData, bucket: i64) -> (String, String) {
-    let (cells, areas) = data.at_bucket(bucket);
+pub fn to_geojson(data: &StormData, bucket: Option<i64>) -> (String, String) {
+    let all_cells;
+    let (cells, areas): (&[StormCell], &[LightningArea]) = match bucket {
+        Some(b) => data.at_bucket(b),
+        None => {
+            all_cells = data.all_cells();
+            (&all_cells, &[])
+        }
+    };
     let polygon_features: Vec<serde_json::Value> = areas.iter().map(|area| {
         let rings: Vec<Vec<[f64; 2]>> = area.rings.iter()
             .map(|ring| ring.iter().map(|&(lat, lon)| [lon, lat]).collect()).collect();
@@ -629,15 +719,37 @@ mod geojson_tests {
         cells.insert(10, vec![StormCell { lat: 52.52, lon: 13.405 }]);
         let mut areas = BTreeMap::new();
         areas.insert(10, vec![LightningArea { rings: vec![vec![(50.0, 8.0), (50.0, 9.0), (51.0, 9.0), (50.0, 8.0)]] }]);
-        let data = StormData { cells, areas };
-        let (polys, points) = to_geojson(&data, 10);
+        let mut data = StormData { cells, areas };
+        let (polys, points) = to_geojson(&data, Some(10));
         let p: serde_json::Value = serde_json::from_str(&polys).unwrap();
         assert_eq!(p["features"][0]["geometry"]["coordinates"][0][0], serde_json::json!([8.0, 50.0]));
         let pts: serde_json::Value = serde_json::from_str(&points).unwrap();
         assert_eq!(pts["features"][0]["geometry"]["coordinates"], serde_json::json!([13.405, 52.52]));
         // Unknown bucket still yields valid empty collections.
-        let (empty_p, empty_pts) = to_geojson(&data, 999);
+        let (empty_p, empty_pts) = to_geojson(&data, Some(999));
         assert_eq!(serde_json::from_str::<serde_json::Value>(&empty_p).unwrap()["features"], serde_json::json!([]));
         assert_eq!(serde_json::from_str::<serde_json::Value>(&empty_pts).unwrap()["features"], serde_json::json!([]));
+
+        // No radar timeline: all cells across buckets, no forecast polygons.
+        data.cells.entry(20).or_default().push(StormCell { lat: 55.68, lon: 12.57 });
+        let (no_polys, all_points) = to_geojson(&data, None);
+        let no_p: serde_json::Value = serde_json::from_str(&no_polys).unwrap();
+        assert_eq!(no_p["features"], serde_json::json!([]));
+        let all_pts: serde_json::Value = serde_json::from_str(&all_points).unwrap();
+        assert_eq!(all_pts["features"].as_array().unwrap().len(), 2);
+        // DWD/DMI distinction for the legend.
+        assert!(data.has_areas());
+        assert!(!StormData::from_parts(BTreeMap::new(), BTreeMap::new()).has_areas());
+    }
+
+    #[test]
+    fn display_bucket_keeps_the_old_fallback_only_with_radar() {
+        let now = bucket_epoch(1_000_000);
+        assert_eq!(display_bucket(true, Some(7), now), Some(7));
+        // Radar provider whose first frames are still downloading.
+        assert_eq!(display_bucket(true, None, now), Some(now));
+        // No radar timeline: the renderer aggregates the whole window.
+        assert_eq!(display_bucket(false, None, now), None);
+        assert_eq!(display_bucket(false, Some(7), now), Some(7));
     }
 }

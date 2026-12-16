@@ -5,6 +5,7 @@ use crate::air::{AQI_BOUNDS, AirCurrent, AqiLevel, UV_BOUNDS, UvLevel};
 use crate::api;
 use crate::biowetter::{self, BioLevel, BiowetterReport};
 use crate::fire_danger::{self, FireDangerReport};
+use crate::flood::FloodReport;
 use crate::i18n::{tr, tr_fmt};
 use crate::pollen::PollenKind;
 use crate::pressure::{Analysis, Influence, Trend};
@@ -14,7 +15,7 @@ use crate::units::{Units, WindUnit};
 use crate::uv::DwdUvReport;
 use adw::prelude::*;
 
-pub use regenschirm_core::viewmodel::{description, good_to_know, MetricKind};
+pub use regenschirm_core::viewmodel::{description_for, good_to_know_for, MetricKind};
 
 /// All data needed to render a tile's popup, captured at tile-build time.
 #[derive(Clone)]
@@ -33,6 +34,8 @@ pub struct MetricDetail {
     pub uv_peak_time: Option<String>,
     pub biowetter: Option<BiowetterReport>,
     pub fire_danger: Option<FireDangerReport>,
+    pub flood: Option<FloodReport>,
+    pub aurora: Option<regenschirm_core::aurora::AuroraReport>,
     pub provider: Option<regenschirm_core::provider::ProviderId>,
     pub settings: Option<Settings>,
 }
@@ -222,9 +225,21 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
         }
     }
 
+    if detail.kind == MetricKind::Flood {
+        if let Some(report) = &detail.flood {
+            page.add(&flood_group(report));
+        }
+    }
+
+    if detail.kind == MetricKind::Aurora {
+        if let Some(report) = &detail.aurora {
+            page.add(&aurora_group(report, units));
+        }
+    }
+
     let meaning = adw::PreferencesGroup::new();
     meaning.set_title(&tr("What does it mean?"));
-    meaning.add(&text_label(&description(detail.kind)));
+    meaning.add(&text_label(&description_for(detail.kind, detail.provider)));
     page.add(&meaning);
 
     let bands = scale_for(detail.kind, units);
@@ -255,7 +270,7 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
 
     let know = adw::PreferencesGroup::new();
     know.set_title(&tr("Good to know"));
-    know.add(&text_label(&good_to_know(detail.kind)));
+    know.add(&text_label(&good_to_know_for(detail.kind, detail.provider)));
     page.add(&know);
 
     let source = adw::PreferencesGroup::new();
@@ -620,6 +635,14 @@ fn assessment(detail: &MetricDetail, units: Units) -> String {
     if detail.kind == MetricKind::Pressure {
         return pressure_assessment(detail.pressure.as_ref(), units);
     }
+    if detail.kind == MetricKind::Aurora {
+        return match detail.raw {
+            Some(score) if score >= 60.0 => tr("Good chance of aurora at a dark, clear spot."),
+            Some(score) if score >= 30.0 => tr("Aurora may be visible if the sky stays clear."),
+            Some(score) if score > 0.0 => tr("Only a small chance of aurora right now."),
+            _ => tr("No aurora expected right now."),
+        };
+    }
     if detail.kind == MetricKind::Moon {
         return tr(
             "The illuminated fraction describes the phase, but not whether the moon is visible through clouds.",
@@ -710,8 +733,76 @@ fn scale_for(kind: MetricKind, units: Units) -> Vec<Band> {
         MetricKind::AirQuality => aqi_scale(units),
         MetricKind::UvIndex => uv_scale(units),
         MetricKind::FireDanger => fire_danger_scale(),
-        MetricKind::Sun | MetricKind::Moon | MetricKind::Pollen | MetricKind::Biowetter => Vec::new(),
+        MetricKind::Sun | MetricKind::Moon | MetricKind::Pollen | MetricKind::Biowetter
+        | MetricKind::Flood | MetricKind::Aurora => Vec::new(),
     }
+}
+
+fn flood_group(report: &FloodReport) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::new();
+    group.set_title(&tr("River gauge"));
+    let station = action_row();
+    station.set_title(&tr("Station"));
+    station.set_subtitle(&format!("{} · {}", report.station, report.water));
+    group.add(&station);
+    let level = action_row();
+    level.set_title(&tr("Level"));
+    level.set_subtitle(&format!("{:.0} {}", report.level, report.unit));
+    group.add(&level);
+    let updated = action_row();
+    updated.set_title(&tr("Updated"));
+    updated.set_subtitle(&report.updated);
+    group.add(&updated);
+    group
+}
+
+fn aurora_group(report: &regenschirm_core::aurora::AuroraReport, units: Units) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::new();
+    group.set_title(&tr("Aurora"));
+    let mut rows = vec![
+        (tr("Aurora score"), units.percent(report.score as f64)),
+        (
+            tr("OVATION probability"),
+            report
+                .probability
+                .map(|p| units.percent(p))
+                .unwrap_or_else(|| "–".into()),
+        ),
+        (
+            tr("Kp index"),
+            report
+                .kp_now
+                .map(|k| format!("{:.1}", k))
+                .unwrap_or_else(|| "–".into()),
+        ),
+        (
+            tr("Cloud cover"),
+            report
+                .cloud_cover
+                .map(|c| units.percent(c))
+                .unwrap_or_else(|| "–".into()),
+        ),
+    ];
+    if !report.kp_days.is_empty() {
+        let parts: Vec<String> = report
+            .kp_days
+            .iter()
+            .map(|d| {
+                let day = chrono::NaiveDate::parse_from_str(&d.date, "%Y-%m-%d")
+                    .map(|date| super::weekday_short(chrono::Datelike::weekday(&date)))
+                    .unwrap_or_else(|_| d.date.clone());
+                format!("{day} {:.1}", d.max_kp)
+            })
+            .collect();
+        rows.push((tr("Kp forecast"), parts.join(" · ")));
+    }
+    for (label, value) in rows {
+        let row = action_row();
+        row.set_title(&label);
+        row.set_subtitle(&value);
+        group.add(&row);
+    }
+    group
 }
 
 fn fire_danger_scale() -> Vec<Band> {
@@ -1322,6 +1413,8 @@ mod tests {
             uv_peak_time: None,
             biowetter: None,
             fire_danger: None,
+            flood: None,
+            aurora: None,
             provider: None,
             settings: None,
         };

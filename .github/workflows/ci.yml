@@ -55,7 +55,8 @@ jobs:
         working-directory: android
         run: |
           ./gradlew :core-android:testDebugUnitTest :app:testDebugUnitTest \
-            :app:assembleRelease :app:bundleRelease --console=plain
+            :app:assembleRelease :app:bundleRelease \
+            -PallowDebugReleaseSigning --console=plain
 
   wear:
     name: Wear OS
@@ -89,4 +90,5 @@ jobs:
       - name: Build and test Wear app
         working-directory: android
         run: |
-          ./gradlew :wear:testDebugUnitTest :wear:assembleRelease :wear:bundleRelease --console=plain
+          ./gradlew :wear:testDebugUnitTest :wear:assembleRelease :wear:bundleRelease \
+            -PallowDebugReleaseSigning --console=plain

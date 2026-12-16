@@ -33,6 +33,7 @@ import io.github.bartkrauler.regenschirm.widget.WidgetSkyBlue
 import io.github.bartkrauler.regenschirm.widget.WidgetStormOrange
 import io.github.bartkrauler.regenschirm.widget.WidgetSurfacePalette
 import io.github.bartkrauler.regenschirm.widget.WidgetSurfaceStrip
+import io.github.bartkrauler.regenschirm.widget.StaleNote
 import io.github.bartkrauler.regenschirm.widget.WidgetText
 import io.github.bartkrauler.regenschirm.widget.openAppAction
 import io.github.bartkrauler.regenschirm.widget.shortPlace
@@ -85,7 +86,7 @@ private fun ForecastFullContent(snapshot: FfiWidgetSnapshot?) {
             palette = palette,
             size = size,
             modifier = if (showDaily) {
-                GlanceModifier.fillMaxWidth().height(86.dp)
+                GlanceModifier.fillMaxWidth()
             } else {
                 GlanceModifier.fillMaxWidth().defaultWeight()
             },
@@ -146,6 +147,7 @@ private fun Header(
                 style = widgetLabelStyle(11),
                 color = secondaryColor,
             )
+            StaleNote(snapshot, palette.onMuted)
         }
         Spacer(GlanceModifier.width(8.dp))
         if (highLow.isNotBlank()) {

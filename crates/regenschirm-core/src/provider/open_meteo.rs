@@ -98,7 +98,7 @@ struct FcHourly {
     is_day: Vec<Option<i64>>,
 }
 
-fn stamp(naive: &str, offset_secs: i64) -> String {
+pub(crate) fn stamp(naive: &str, offset_secs: i64) -> String {
     // Open-Meteo (timezone=auto) returns "YYYY-MM-DDTHH:MM" local wall
     // times plus utc_offset_seconds; rebuild a parseable RFC 3339 stamp.
     let Some(offset) = FixedOffset::east_opt(offset_secs as i32) else {
@@ -140,13 +140,21 @@ fn hourly_records(resp: &ForecastResponse) -> Vec<WeatherRecord> {
 }
 
 fn forecast_params(lat: f64, lon: f64) -> Vec<(&'static str, String)> {
-    vec![
+    forecast_params_for(lat, lon, None, 10)
+}
+
+fn forecast_params_for(lat: f64, lon: f64, model: Option<&str>, days: u8) -> Vec<(&'static str, String)> {
+    let mut params = vec![
         ("latitude", lat.to_string()),
         ("longitude", lon.to_string()),
         ("hourly", "temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,shortwave_radiation,sunshine_duration,is_day".to_string()),
-        ("forecast_days", "10".to_string()),
+        ("forecast_days", days.to_string()),
         ("timezone", "auto".to_string()),
-    ]
+    ];
+    if let Some(model) = model {
+        params.push(("models", model.to_string()));
+    }
+    params
 }
 
 pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
@@ -194,7 +202,19 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
 
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let resp: ForecastResponse = get_json_url_limited(FORECAST_URL, &forecast_params(lat, lon), BODY_LIMIT)?;
-    Ok(WeatherResponse { weather: hourly_records(&resp), fallback: false })
+    Ok(WeatherResponse { weather: hourly_records(&resp), fallback: false, days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false, })
+}
+
+/// Hourly forecast from one specific Open-Meteo model (e.g. MeteoSwiss
+/// ICON-CH1 for Switzerland). Marks the response as Open-Meteo-sourced.
+pub fn weather_with_model(lat: f64, lon: f64, model: &str, days: u8) -> ApiResult<WeatherResponse> {
+    let resp: ForecastResponse = get_json_url_limited(
+        FORECAST_URL, &forecast_params_for(lat, lon, Some(model), days), BODY_LIMIT,
+    )?;
+    Ok(WeatherResponse {
+        weather: hourly_records(&resp), fallback: false, days4_10_open_meteo: false,
+        daily: Vec::new(), hourly_open_meteo: true, confidence: Vec::new(), confidence_open_meteo: false,
+    })
 }
 
 /// One calendar day (YYYY-MM-DD) from the ERA5 archive.
@@ -209,7 +229,7 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
     ];
     let resp: ForecastResponse = get_json_url_limited(ARCHIVE_URL, &params, BODY_LIMIT)?;
     let records = hourly_records(&resp);
-    Ok(Some(WeatherResponse { weather: records, fallback: false }))
+    Ok(Some(WeatherResponse { weather: records, fallback: false, days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false, }))
 }
 
 #[cfg(test)]

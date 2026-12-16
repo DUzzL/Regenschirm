@@ -1,0 +1,26 @@
+[
+ {
+  "id_stacji": "12295",
+  "stacja": "Białystok",
+  "data_pomiaru": "2026-12-15",
+  "godzina_pomiaru": "15",
+  "temperatura": "-1.4",
+  "predkosc_wiatru": "2",
+  "kierunek_wiatru": "200",
+  "wilgotnosc_wzgledna": "79.9",
+  "suma_opadu": "0.01",
+  "cisnienie": "1024.8"
+ },
+ {
+  "id_stacji": "12600",
+  "stacja": "Bielsko Biała",
+  "data_pomiaru": "2026-12-15",
+  "godzina_pomiaru": "15",
+  "temperatura": "2.5",
+  "predkosc_wiatru": "2",
+  "kierunek_wiatru": "110",
+  "wilgotnosc_wzgledna": "89.1",
+  "suma_opadu": "0.01",
+  "cisnienie": "1027.8"
+ }
+]

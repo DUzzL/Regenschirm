@@ -1,0 +1,932 @@
+//! Weekly live healthcheck for every weather/warning/tile/location service
+//! Regenschirm uses. Run with `cargo run -p regenschirm-core --example healthcheck`.
+//!
+//! Calls the real provider functions so broken parameters or response shapes
+//! surface too. All endpoints run even after a failure; the process exits with
+//! code 1 when at least one endpoint failed.
+
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
+use regenschirm_core::api::{self, ApiResult};
+use regenschirm_core::cache::Cache;
+use regenschirm_core::provider;
+use regenschirm_core::{
+    air, aurora, biowetter, climate, confidence, fire_danger, flood, location, map_layers, nina,
+    pollen, report, storms, sun, uv, warning_map,
+};
+use serde_json::Value;
+use std::io::Write as _;
+use std::time::{Duration as StdDuration, Instant};
+
+// Representative cities inside every provider's coverage.
+const DE: (f64, f64) = (52.5200, 13.4050); // Berlin
+const AT: (f64, f64) = (48.2082, 16.3738); // Vienna
+const SE: (f64, f64) = (59.3293, 18.0686); // Stockholm
+const NO: (f64, f64) = (59.9139, 10.7522); // Oslo
+const DK: (f64, f64) = (55.6761, 12.5683); // Copenhagen
+const GL: (f64, f64) = (64.1814, -51.6941); // Nuuk
+const FI: (f64, f64) = (60.1699, 24.9384); // Helsinki
+const IE: (f64, f64) = (53.3498, -6.2603); // Dublin
+const PL: (f64, f64) = (52.2297, 21.0122); // Warsaw
+const US: (f64, f64) = (39.0473, -95.6752); // Topeka, KS
+const CA: (f64, f64) = (43.6532, -79.3832); // Toronto
+const CH: (f64, f64) = (47.3769, 8.5417); // Zurich
+const FR: (f64, f64) = (48.8566, 2.3522); // Paris
+
+const BODY_LIMIT: u64 = 4 * 1024 * 1024;
+
+enum Outcome {
+    Pass(String),
+    Warn(String),
+    Fail(String),
+}
+
+impl Outcome {
+    fn label(&self) -> &'static str {
+        match self {
+            Outcome::Pass(_) => "OK",
+            Outcome::Warn(_) => "WARN",
+            Outcome::Fail(_) => "FAIL",
+        }
+    }
+    fn detail(&self) -> &str {
+        match self {
+            Outcome::Pass(d) | Outcome::Warn(d) | Outcome::Fail(d) => d,
+        }
+    }
+}
+
+struct Row {
+    provider: &'static str,
+    endpoint: &'static str,
+    outcome: Outcome,
+    elapsed: StdDuration,
+}
+
+fn main() {
+    let cache = Cache::new(std::env::temp_dir().join(format!(
+        "regenschirm-healthcheck-{}",
+        std::process::id()
+    )));
+    let _ = std::fs::remove_dir_all(cache.base_dir());
+
+    let mut rows: Vec<Row> = Vec::new();
+    let now = Utc::now();
+    let history_date = (now.date_naive() - Duration::days(5)).format("%Y-%m-%d").to_string();
+    // Bright Sky accepts RFC 3339; use a Berlin winter-time window.
+    let berlin_day = (now + Duration::hours(1)).date_naive();
+    let bs_start = format!("{berlin_day}T00:00:00+01:00");
+    let bs_last = format!("{}T00:00:00+01:00", berlin_day + Duration::days(3));
+    let radar_start = (now - Duration::minutes(15)).to_rfc3339();
+    let radar_last = (now + Duration::hours(2)).to_rfc3339();
+
+    // ---- Germany: Bright Sky, DWD Open Data / GeoServer, BBK/NINA ----
+    run(&mut rows, "Bright Sky (DWD)", "GET /current_weather", || {
+        provider::reset_brightsky_backoff();
+        current_outcome(provider::dwd::current_weather(DE.0, DE.1, "Europe/Berlin"))
+    });
+    run(&mut rows, "Bright Sky (DWD)", "GET /weather", || {
+        provider::reset_brightsky_backoff();
+        weather_outcome(provider::dwd::weather(
+            DE.0, DE.1, &bs_start, &bs_last, "Europe/Berlin",
+        ))
+    });
+    run(&mut rows, "Bright Sky (DWD)", "GET /alerts", || {
+        provider::reset_brightsky_backoff();
+        alerts_outcome(provider::dwd::alerts(DE.0, DE.1, "Europe/Berlin"))
+    });
+    run(&mut rows, "Bright Sky (DWD)", "GET /radar (10 km probe)", || {
+        provider::reset_brightsky_backoff();
+        ok_or_fail(
+            api::radar(DE.0, DE.1, 10_000, &radar_start, &radar_last, "Europe/Berlin"),
+            |r| format!("{} frames", r.radar.len()),
+        )
+    });
+    run(&mut rows, "DWD Open Data", "GET pollen s31fg.json", || {
+        optional_doc(
+            pollen::fetch(DE.0, DE.1),
+            |r| format!("{} series", r.series.len()),
+            "no current pollen data (off-season?)",
+        )
+    });
+    run(&mut rows, "DWD Open Data", "GET UV uvi.json", || {
+        optional_doc(
+            uv::fetch(DE.0, DE.1),
+            |r| format!("station {}", r.station),
+            "no current UV data (off-season?)",
+        )
+    });
+    run(&mut rows, "DWD Open Data", "GET biowetter.json", || {
+        optional_doc(
+            biowetter::fetch(DE.0, DE.1),
+            |_| "ok".to_string(),
+            "no current bioweather data (off-season?)",
+        )
+    });
+    run(&mut rows, "DWD Open Data", "GET VHDL01 text report", || {
+        report_outcome(report::fetch(DE.0, DE.1, Some("Berlin")))
+    });
+    run(&mut rows, "DWD Open Data", "GET forest fire WBI (stations + csv.gz)", || {
+        match fire_danger::fetch(&cache, DE.0, DE.1) {
+            Ok(Some(r)) => Outcome::Pass(format!("{} days", r.days.len())),
+            Ok(None) => Outcome::Warn("off-season: no current forecast file".to_string()),
+            Err(e) => Outcome::Fail(e),
+        }
+    });
+    run(&mut rows, "DWD GeoServer", "WFS dwd:Gewitterzellen", || {
+        dwd_wfs_layer("dwd:Gewitterzellen")
+    });
+    run(&mut rows, "DWD GeoServer", "WFS dwd:NCEW_EU", || {
+        dwd_wfs_layer("dwd:NCEW_EU")
+    });
+    run(&mut rows, "DWD GeoServer", "WFS dwd:Warnungen_Gemeinden_vereinigt", || {
+        ok_or_fail(warning_map::fetch(DE.0, DE.1, now), |m| {
+            format!("{} warning areas", m.areas.len())
+        })
+    });
+    run(&mut rows, "DWD GeoServer", "WMS satellite layer (PNG)", || {
+        ok_or_fail(map_layers::fetch("satellite", DE.0, DE.1, 50_000.0), |img| {
+            format!("PNG {} KB", (img.png.len() + 1023) / 1024)
+        })
+    });
+    run(&mut rows, "BBK / NINA", "GET dashboard/110000000000.json (+ details)", || {
+        ok_or_fail(nina::fetch_for_ars("110000000000"), |alerts| {
+            format!("{} civil alerts", alerts.len())
+        })
+    });
+    run(&mut rows, "BBK / NINA", "GET warnings/{id}.json (when active)", nina_detail_probe);
+    run(&mut rows, "PEGELONLINE", "GET stations.json (nearby gauges)", || {
+        match flood::report(DE.0, DE.1) {
+            Ok(Some(r)) => Outcome::Pass(format!("high water at {}", r.station)),
+            Ok(None) => Outcome::Pass("endpoint ok (no high water)".to_string()),
+            Err(e) => Outcome::Fail(e),
+        }
+    });
+
+    // ---- Austria: GeoSphere / ZAMG ----
+    run(&mut rows, "GeoSphere", "GET timeseries forecast nwp-v2-1h-1km", || {
+        weather_outcome(provider::geosphere::weather(AT.0, AT.1))
+    });
+    run(&mut rows, "GeoSphere", "GET TAWES metadata + current", || {
+        current_outcome(provider::geosphere::current_weather(AT.0, AT.1))
+    });
+    run(&mut rows, "GeoSphere", "GET timeseries nowcast-v1-15min-1km", || {
+        nowcast_outcome(provider::geosphere::rain_nowcast(AT.0, AT.1, Utc::now()))
+    });
+    run(&mut rows, "GeoSphere", "GET historical spartacus-v3-1d-1km", || {
+        optional_doc(
+            provider::geosphere::history_day(AT.0, AT.1, &history_date),
+            |w| format!("{} records", w.weather.len()),
+            "no data for test date",
+        )
+    });
+    run(&mut rows, "GeoSphere / ZAMG", "GET getWarningsForCoords", || {
+        alerts_outcome(provider::geosphere::alerts(AT.0, AT.1))
+    });
+    run(&mut rows, "GeoSphere / ZAMG", "GET getWarnstatus", || {
+        ok_or_fail(provider::geosphere::warning_map(AT.0, AT.1), |m| {
+            format!("{} warning areas", m.areas.len())
+        })
+    });
+
+    // ---- Sweden: SMHI + Sveriges Radio VMA ----
+    run(&mut rows, "SMHI", "GET snow1g point forecast", || {
+        weather_outcome(provider::smhi::weather(SE.0, SE.1))
+    });
+    run(&mut rows, "SMHI", "GET METOBS parameter/1 + latest-hour", || {
+        current_outcome(provider::smhi::current_weather(SE.0, SE.1))
+    });
+    run(&mut rows, "SMHI", "GET IBWW warning.json", || {
+        ok_or_fail(provider::smhi::warning_map(SE.0, SE.1), |m| {
+            format!("{} warning areas", m.areas.len())
+        })
+    });
+    run(&mut rows, "SMHI", "GET fwif1g fire danger", || {
+        match provider::smhi::fire_danger(SE.0, SE.1) {
+            Ok(Some(r)) => Outcome::Pass(format!("{} days", r.days.len())),
+            Ok(None) => Outcome::Warn("no current fire danger data".to_string()),
+            Err(e) => Outcome::Fail(e),
+        }
+    });
+    run(&mut rows, "SMHI", "GET radar day listing + 1 PNG frame", || {
+        smhi_radar_probe(now)
+    });
+    run(&mut rows, "Sveriges Radio", "GET api/v3/alerts (VMA)", || {
+        match http_get("https://vmaapi.sr.se/api/v3/alerts", &[], BODY_LIMIT)
+            .and_then(|b| as_json(&b))
+        {
+            Ok(v) => match v.get("alerts").and_then(Value::as_array) {
+                Some(alerts) => Outcome::Pass(format!("{} alerts", alerts.len())),
+                None => Outcome::Fail("VMA response has no alerts array".to_string()),
+            },
+            Err(e) => Outcome::Fail(e),
+        }
+    });
+
+    // ---- Norway: MET Norway ----
+    run(&mut rows, "MET Norway", "GET locationforecast/2.0/complete", || {
+        weather_outcome(provider::metno::weather(NO.0, NO.1))
+    });
+    run(&mut rows, "MET Norway", "GET nowcast/2.0/complete", || {
+        nowcast_outcome(provider::metno::rain_nowcast(NO.0, NO.1, Utc::now()))
+    });
+    run(&mut rows, "MET Norway", "GET metalerts/2.0/current.json", || {
+        alerts_outcome(provider::metno::alerts(NO.0, NO.1))
+    });
+
+    // ---- Denmark & Greenland: DMI ----
+    run(&mut rows, "DMI", "GET forecastedr harmonie_dini_sf (Denmark)", || {
+        weather_outcome(provider::dmi::weather(DK.0, DK.1))
+    });
+    run(&mut rows, "DMI", "GET forecastedr harmonie_ig_sf (Greenland)", || {
+        weather_outcome(provider::dmi::weather(GL.0, GL.1))
+    });
+    run(&mut rows, "DMI", "GET metObs observation + station items", || {
+        current_outcome(provider::dmi::current_weather(DK.0, DK.1))
+    });
+    run(&mut rows, "DMI", "GET lightningdata observation items", || {
+        ok_or_fail(provider::dmi::storms(DK.0, DK.1, now), |s| {
+            storms_detail(&s)
+        })
+    });
+    run(&mut rows, "DMI", "GET climateData stationValue items", || {
+        optional_doc(
+            provider::dmi::history_day(DK.0, DK.1, &history_date),
+            |w| format!("{} records", w.weather.len()),
+            "no data for test date",
+        )
+    });
+
+    // ---- Finland: FMI ----
+    run(&mut rows, "FMI", "GET EDR harmonie_scandinavia_surface", || {
+        fmi_edr_probe("harmonie_scandinavia_surface")
+    });
+    run(&mut rows, "FMI", "GET EDR ecmwf", || {
+        fmi_edr_probe("ecmwf")
+    });
+    run(&mut rows, "FMI", "GET WFS observations weather::simple", || {
+        current_outcome(provider::fmi::current_weather(FI.0, FI.1))
+    });
+    run(&mut rows, "FMI", "GET WFS stations fmi::ef::stations", fmi_stations_probe);
+    run(&mut rows, "FMI", "GET WFS lightning::simple", || {
+        ok_or_fail(provider::fmi::storms(FI.0, FI.1, now), |s| {
+            storms_detail(&s)
+        })
+    });
+    run(&mut rows, "FMI", "GET CAP feed atom_en-GB.xml", || {
+        alerts_outcome(provider::fmi::alerts(FI.0, FI.1))
+    });
+    run(&mut rows, "FMI", "GET CAP feed atom_fi-FI.xml", || {
+        match http_get("https://alerts.fmi.fi/cap/feed/atom_fi-FI.xml", &[], BODY_LIMIT) {
+            Ok(b) if String::from_utf8_lossy(&b).contains("<feed") => {
+                Outcome::Pass(format!("{} KB XML", (b.len() + 1023) / 1024))
+            }
+            Ok(_) => Outcome::Fail("response is not a CAP Atom feed".to_string()),
+            Err(e) => Outcome::Fail(e),
+        }
+    });
+
+    // ---- Ireland: Met Éireann ----
+    run(&mut rows, "Met Éireann", "GET EDR locationforecast/position", || {
+        weather_outcome(provider::met_eireann::weather(IE.0, IE.1))
+    });
+    run(&mut rows, "Met Éireann", "GET obs_present.xml", || {
+        current_outcome(provider::met_eireann::current_weather(IE.0, IE.1))
+    });
+    run(&mut rows, "Met Éireann", "GET warning_IRELAND.json", || {
+        alerts_outcome(provider::met_eireann::alerts(IE.0, IE.1))
+    });
+    run(&mut rows, "Met Éireann", "GET National.json", || {
+        report_outcome(provider::met_eireann::report(IE.0, IE.1))
+    });
+
+    // ---- Poland: IMGW-PIB ----
+    run(&mut rows, "IMGW-PIB", "GET synop", || {
+        current_outcome(provider::imgw::current_weather(PL.0, PL.1))
+    });
+    run(&mut rows, "IMGW-PIB", "GET warningsmeteo", || {
+        alerts_outcome(provider::imgw::alerts(PL.0, PL.1))
+    });
+    run(&mut rows, "IMGW-PIB", "GET hydro stations + /hydro/id/{id}", || {
+        match provider::imgw::hydro_report(PL.0, PL.1) {
+            Ok(Some(_)) => Outcome::Pass("elevated gauge parsed".to_string()),
+            Ok(None) => Outcome::Pass("endpoint ok (no elevated gauge)".to_string()),
+            Err(e) => Outcome::Fail(e),
+        }
+    });
+
+    // ---- USA: NOAA / NWS ----
+    run(&mut rows, "NWS", "GET points + hourly forecast (+ grid)", || {
+        weather_outcome(provider::nws::weather(US.0, US.1))
+    });
+    run(&mut rows, "NWS", "GET gridpoints forecastGridData", nws_grid_probe);
+    run(&mut rows, "NWS", "GET stations + observations/latest", || {
+        current_outcome(provider::nws::current_weather(US.0, US.1))
+    });
+    run(&mut rows, "NWS", "GET alerts/active", || {
+        alerts_outcome(provider::nws::alerts(US.0, US.1))
+    });
+    run(&mut rows, "NWS", "GET products AFD latest", || {
+        report_outcome(provider::nws::report(US.0, US.1))
+    });
+    run(&mut rows, "NWS", "WMS RIDGE2 radar (1 PNG)", || nws_radar_probe(now));
+
+    // ---- Canada: ECCC ----
+    run(&mut rows, "ECCC", "GET citypageweather-realtime", || {
+        weather_outcome(provider::eccc::weather(CA.0, CA.1))
+    });
+    run(&mut rows, "ECCC", "GET weather-alerts", || {
+        alerts_outcome(provider::eccc::alerts(CA.0, CA.1))
+    });
+    run(&mut rows, "ECCC", "GET climate-daily", || {
+        optional_doc(
+            provider::eccc::history_day(CA.0, CA.1, &history_date),
+            |w| format!("{} records", w.weather.len()),
+            "no data for test date",
+        )
+    });
+    run(&mut rows, "ECCC", "WMS RADAR_1KM_RRAI (1 PNG)", || {
+        eccc_radar_probe(now, false)
+    });
+    run(&mut rows, "ECCC", "WMS radar extrapolation (1 PNG)", || {
+        eccc_radar_probe(now, true)
+    });
+
+    // ---- Switzerland: MeteoSwiss ----
+    run(&mut rows, "MeteoSwiss", "GET STAC + local forecast CSVs", || {
+        weather_outcome(provider::meteoswiss::weather(&cache, CH.0, CH.1, "Europe/Zurich"))
+    });
+    run(&mut rows, "MeteoSwiss", "GET SMN stations + t_now", || {
+        current_outcome(provider::meteoswiss::current_weather(CH.0, CH.1))
+    });
+    run(&mut rows, "MeteoSwiss", "GET SMN daily history CSV", || {
+        optional_doc(
+            provider::meteoswiss::history_day(&cache, CH.0, CH.1, &history_date),
+            |w| format!("{} daily rows", w.daily.len()),
+            "no data for test date",
+        )
+    });
+    run(&mut rows, "MeteoSwiss", "GET pollen stations + d_recent", || {
+        match provider::meteoswiss::pollen(CH.0, CH.1) {
+            Ok(Some(r)) => Outcome::Pass(format!("{} species", r.series.len())),
+            Ok(None) => Outcome::Warn("off-season: no recent pollen rows".to_string()),
+            Err(e) => Outcome::Fail(e),
+        }
+    });
+
+    // ---- Europe: MeteoAlarm ----
+    run(&mut rows, "MeteoAlarm", "GET legacy atom feed (France)", || {
+        alerts_outcome(provider::alerts(FR.0, FR.1, "Europe/Paris"))
+    });
+
+    // ---- Global / shared services ----
+    run(&mut rows, "Open-Meteo", "GET api forecast", || {
+        weather_outcome(provider::open_meteo::weather(DE.0, DE.1))
+    });
+    run(&mut rows, "Open-Meteo", "GET archive history", || {
+        match provider::open_meteo::history_day(DE.0, DE.1, &history_date) {
+            Ok(Some(w)) if !w.weather.is_empty() => {
+                Outcome::Pass(format!("{} records", w.weather.len()))
+            }
+            Ok(_) => Outcome::Fail("empty history answer".to_string()),
+            Err(e) => Outcome::Fail(e),
+        }
+    });
+    run(&mut rows, "Open-Meteo", "GET archive climate normals", || {
+        ok_or_fail(climate::fetch(DE.0, DE.1), |n| {
+            format!("{} normals", n.mean.len())
+        })
+    });
+    run(&mut rows, "Open-Meteo", "GET air-quality", || {
+        ok_or_fail(air::fetch(DE.0, DE.1), |_| "ok".to_string())
+    });
+    run(&mut rows, "Open-Meteo", "GET ensemble", || {
+        ok_or_fail(confidence::fetch(DE.0, DE.1), |p| {
+            format!("{} points", p.len())
+        })
+    });
+    run(&mut rows, "NOAA SWPC", "GET ovation_aurora_latest.json", ovation_probe);
+    run(&mut rows, "NOAA SWPC", "GET planetary-k-index-forecast.json", kp_probe);
+    run(&mut rows, "sunrise-sunset.org", "GET /v2", || {
+        match sun::fetch(DE.0, DE.1) {
+            Ok(s) if s.sunrise.is_some() && s.sunset.is_some() => {
+                Outcome::Pass("sunrise + sunset present".to_string())
+            }
+            Ok(_) => Outcome::Fail("missing sunrise/sunset".to_string()),
+            Err(e) => Outcome::Fail(e),
+        }
+    });
+    run(&mut rows, "Nominatim", "GET /search", || {
+        match location::search_city("Berlin", "de") {
+            Ok(places) if !places.is_empty() => {
+                Outcome::Pass(format!("{} places", places.len()))
+            }
+            Ok(_) => Outcome::Fail("empty search result".to_string()),
+            Err(e) => Outcome::Fail(e),
+        }
+    });
+    run(&mut rows, "Nominatim", "GET /reverse", || {
+        ok_or_fail(
+            location::reverse_geocode_cached(&cache, DE.0, DE.1, "de"),
+            |p| p.city,
+        )
+    });
+    run(&mut rows, "ipwho.is", "GET /", ipwhois_probe);
+    run(&mut rows, "OpenFreeMap", "GET /styles/bright", || {
+        openfreemap_probe("https://tiles.openfreemap.org/styles/bright")
+    });
+    run(&mut rows, "OpenFreeMap", "GET /styles/fiord", || {
+        openfreemap_probe("https://tiles.openfreemap.org/styles/fiord")
+    });
+    run(&mut rows, "OpenFreeMap", "GET /planet", || {
+        openfreemap_probe("https://tiles.openfreemap.org/planet")
+    });
+
+    let _ = std::fs::remove_dir_all(cache.base_dir());
+
+    let failed = rows
+        .iter()
+        .filter(|r| matches!(r.outcome, Outcome::Fail(_)))
+        .count();
+    let warned = rows
+        .iter()
+        .filter(|r| matches!(r.outcome, Outcome::Warn(_)))
+        .count();
+    println!(
+        "\nSummary: {} checks, {} passed, {} warnings, {} failed",
+        rows.len(),
+        rows.len() - failed - warned,
+        warned,
+        failed
+    );
+    write_step_summary(&rows, failed, warned);
+    if failed > 0 {
+        std::process::exit(1);
+    }
+}
+
+fn run(
+    rows: &mut Vec<Row>,
+    provider: &'static str,
+    endpoint: &'static str,
+    mut probe: impl FnMut() -> Outcome,
+) {
+    let started = Instant::now();
+    let first = probe();
+    let outcome = match first {
+        Outcome::Fail(first_error) => {
+            std::thread::sleep(StdDuration::from_secs(2));
+            match probe() {
+                Outcome::Fail(second_error) => {
+                    Outcome::Fail(format!("{first_error}; retry: {second_error}"))
+                }
+                other => other,
+            }
+        }
+        other => other,
+    };
+    let elapsed = started.elapsed();
+    let detail = one_line(outcome.detail());
+    println!(
+        "[{:<4}] {:<22} {:<46} {} ({:.1}s)",
+        outcome.label(),
+        provider,
+        endpoint,
+        detail,
+        elapsed.as_secs_f64()
+    );
+    rows.push(Row { provider, endpoint, outcome, elapsed });
+}
+
+fn write_step_summary(rows: &[Row], failed: usize, warned: usize) {
+    let Ok(path) = std::env::var("GITHUB_STEP_SUMMARY") else { return };
+    let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) else {
+        return;
+    };
+    let _ = writeln!(file, "## Weekly provider healthcheck\n");
+    let _ = writeln!(
+        file,
+        "{} checks: {} passed, {} warnings, {} failed\n",
+        rows.len(),
+        rows.len() - failed - warned,
+        warned,
+        failed
+    );
+    let _ = writeln!(file, "| Provider | Endpoint | Status | Detail | Time |");
+    let _ = writeln!(file, "| --- | --- | --- | --- | --- |");
+    for row in rows {
+        let detail = one_line(row.outcome.detail()).replace('|', "\\|");
+        let _ = writeln!(
+            file,
+            "| {} | {} | {} | {} | {:.1}s |",
+            row.provider,
+            row.endpoint,
+            row.outcome.label(),
+            detail,
+            row.elapsed.as_secs_f64()
+        );
+    }
+}
+
+fn one_line(text: &str) -> String {
+    let collapsed: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let trimmed = collapsed.split_whitespace().collect::<Vec<_>>().join(" ");
+    if trimmed.chars().count() > 180 {
+        let mut short: String = trimmed.chars().take(177).collect();
+        short.push_str("...");
+        short
+    } else {
+        trimmed
+    }
+}
+
+fn ok_or_fail<T>(result: Result<T, String>, detail: impl FnOnce(T) -> String) -> Outcome {
+    match result {
+        Ok(value) => Outcome::Pass(detail(value)),
+        Err(error) => Outcome::Fail(error),
+    }
+}
+
+fn optional_doc<T>(
+    result: Result<Option<T>, String>,
+    detail: impl FnOnce(&T) -> String,
+    none_note: &str,
+) -> Outcome {
+    match result {
+        Ok(Some(value)) => Outcome::Pass(detail(&value)),
+        Ok(None) => Outcome::Warn(none_note.to_string()),
+        Err(error) => Outcome::Fail(error),
+    }
+}
+
+fn weather_outcome(result: ApiResult<api::WeatherResponse>) -> Outcome {
+    match result {
+        Ok(w) if !w.weather.is_empty() || !w.daily.is_empty() => {
+            Outcome::Pass(format!("{} hourly, {} daily", w.weather.len(), w.daily.len()))
+        }
+        Ok(_) => Outcome::Fail("empty forecast".to_string()),
+        Err(error) => Outcome::Fail(error),
+    }
+}
+
+fn current_outcome(result: ApiResult<api::CurrentResponse>) -> Outcome {
+    match result {
+        Ok(c) => {
+            let w = c.weather;
+            let has_data = w.temperature.is_some()
+                || w.dew_point.is_some()
+                || w.relative_humidity.is_some()
+                || w.pressure_msl.is_some()
+                || w.wind_speed_10.is_some()
+                || w.precipitation_60.is_some();
+            if has_data {
+                Outcome::Pass(
+                    w.temperature
+                        .map(|t| format!("{t:.1} °C"))
+                        .unwrap_or_else(|| "ok".to_string()),
+                )
+            } else {
+                Outcome::Fail("empty observation".to_string())
+            }
+        }
+        Err(error) => Outcome::Fail(error),
+    }
+}
+
+fn alerts_outcome(result: ApiResult<api::AlertsResponse>) -> Outcome {
+    ok_or_fail(result, |r| format!("{} alerts", r.alerts.len()))
+}
+
+fn storms_detail(data: &storms::StormData) -> String {
+    if data.is_empty() { "no active storms".to_string() } else { "parsed".to_string() }
+}
+
+fn nowcast_outcome<T>(result: ApiResult<Option<T>>) -> Outcome {
+    match result {
+        Ok(Some(_)) => Outcome::Pass("nowcast present".to_string()),
+        Ok(None) => Outcome::Pass("endpoint ok (no current nowcast)".to_string()),
+        Err(error) => Outcome::Fail(error),
+    }
+}
+
+fn report_outcome(result: ApiResult<Option<report::DwdReport>>) -> Outcome {
+    match result {
+        Ok(Some(r)) => {
+            if !r.forecasts.is_empty() {
+                Outcome::Pass(format!("{} forecast sections", r.forecasts.len()))
+            } else if !r.synoptic.trim().is_empty() {
+                Outcome::Pass(format!("{} chars report text", r.synoptic.chars().count()))
+            } else if !r.headline.trim().is_empty() {
+                Outcome::Pass("headline present".to_string())
+            } else {
+                Outcome::Fail("empty report".to_string())
+            }
+        }
+        Ok(None) => Outcome::Fail("no report returned".to_string()),
+        Err(error) => Outcome::Fail(error),
+    }
+}
+
+fn http_get(url: &str, params: &[(&str, String)], limit: u64) -> Result<Vec<u8>, String> {
+    let mut req = api::http_agent().get(url);
+    for (k, v) in params {
+        req = req.query(k, v);
+    }
+    let mut resp = req.call().map_err(|e| format!("request failed: {e}"))?;
+    resp.body_mut()
+        .with_config()
+        .limit(limit)
+        .read_to_vec()
+        .map_err(|e| format!("read failed: {e}"))
+}
+
+fn as_json(bytes: &[u8]) -> Result<Value, String> {
+    serde_json::from_slice(bytes).map_err(|e| format!("parse failed: {e}"))
+}
+
+fn png_outcome(bytes: Result<Vec<u8>, String>) -> Outcome {
+    match bytes {
+        Ok(body) if body.starts_with(b"\x89PNG\r\n\x1a\n") => {
+            Outcome::Pass(format!("{} KB PNG", (body.len() + 1023) / 1024))
+        }
+        Ok(_) => Outcome::Fail("response is not a PNG".to_string()),
+        Err(error) => Outcome::Fail(error),
+    }
+}
+
+fn mercator_xy(lat: f64, lon: f64) -> (f64, f64) {
+    const R: f64 = 6378137.0;
+    (
+        lon.to_radians() * R,
+        R * (lat.to_radians().tan() + 1.0 / lat.to_radians().cos()).ln(),
+    )
+}
+
+fn dwd_wfs_layer(type_name: &str) -> Outcome {
+    let params = [
+        ("service", "WFS".to_string()),
+        ("version", "2.0.0".to_string()),
+        ("request", "GetFeature".to_string()),
+        ("typeNames", type_name.to_string()),
+        ("outputFormat", "application/json".to_string()),
+        ("count", "1".to_string()),
+    ];
+    match http_get(storms::WFS_URL, &params, BODY_LIMIT).and_then(|b| as_json(&b)) {
+        Ok(v) if v.get("type").and_then(Value::as_str) == Some("FeatureCollection") => {
+            Outcome::Pass("200 FeatureCollection".to_string())
+        }
+        Ok(_) => Outcome::Fail("unexpected WFS JSON".to_string()),
+        Err(error) => Outcome::Fail(error),
+    }
+}
+
+fn nina_detail_probe() -> Outcome {
+    let result = (|| -> Result<Option<String>, String> {
+        let dashboard = as_json(&http_get(
+            "https://warnung.bund.de/api31/dashboard/110000000000.json",
+            &[],
+            2 * 1024 * 1024,
+        )?)?;
+        let items = dashboard
+            .as_array()
+            .ok_or("dashboard is not a JSON array".to_string())?;
+        let candidate = items.iter().find_map(|item| {
+            let id = item.get("id").and_then(Value::as_str)?;
+            if id.to_ascii_lowercase().starts_with("dwd.") || !nina::is_safe_warning_id(id) {
+                return None;
+            }
+            let provider = item
+                .get("payload")
+                .and_then(|p| p.get("data"))
+                .and_then(|d| d.get("provider"))
+                .and_then(Value::as_str)
+                .or_else(|| item.get("provider").and_then(Value::as_str));
+            if provider.is_some_and(|p| p.eq_ignore_ascii_case("DWD")) {
+                return None;
+            }
+            Some(id.to_string())
+        });
+        let Some(id) = candidate else { return Ok(None) };
+        let detail = http_get(
+            &format!("https://warnung.bund.de/api31/warnings/{id}.json"),
+            &[],
+            1024 * 1024,
+        )?;
+        as_json(&detail)?;
+        Ok(Some(id))
+    })();
+    match result {
+        Ok(None) => Outcome::Pass("not exercised (no active non-DWD warnings)".to_string()),
+        Ok(Some(id)) => Outcome::Pass(format!("detail ok for {id}")),
+        Err(error) => Outcome::Fail(error),
+    }
+}
+
+fn fmi_edr_probe(collection: &str) -> Outcome {
+    let now = Utc::now();
+    let start = (now - Duration::hours(2)).format("%Y-%m-%dT%H:00:00Z").to_string();
+    let end = (now + Duration::hours(2)).format("%Y-%m-%dT%H:00:00Z").to_string();
+    let url = format!("https://opendata.fmi.fi/edr/collections/{collection}/position");
+    let params = [
+        ("coords", format!("POINT({:.4} {:.4})", FI.1, FI.0)),
+        ("datetime", format!("{start}/{end}")),
+        ("parameter-name", "temperature".to_string()),
+        ("f", "CoverageJSON".to_string()),
+    ];
+    match http_get(&url, &params, 2 * 1024 * 1024).and_then(|b| as_json(&b)) {
+        Ok(v) if v.get("type").and_then(Value::as_str) == Some("Coverage") => {
+            Outcome::Pass("200 CoverageJSON".to_string())
+        }
+        Ok(_) => Outcome::Fail("unexpected EDR JSON".to_string()),
+        Err(error) => Outcome::Fail(error),
+    }
+}
+
+fn fmi_stations_probe() -> Outcome {
+    let params = [
+        ("service", "WFS".to_string()),
+        ("version", "2.0.0".to_string()),
+        ("request", "getFeature".to_string()),
+        ("storedquery_id", "fmi::ef::stations".to_string()),
+        ("networkid", "121".to_string()),
+    ];
+    match http_get("https://opendata.fmi.fi/wfs", &params, 2 * 1024 * 1024) {
+        Ok(body) if body.windows(17).any(|w| w == b"FeatureCollection") => {
+            Outcome::Pass(format!("{} KB XML", (body.len() + 1023) / 1024))
+        }
+        Ok(_) => Outcome::Fail("response is not a WFS FeatureCollection".to_string()),
+        Err(error) => Outcome::Fail(error),
+    }
+}
+
+fn smhi_radar_probe(now: DateTime<Utc>) -> Outcome {
+    let today = now.date_naive();
+    let listing_for = |day: NaiveDate| -> Result<(usize, String), String> {
+        let url = format!(
+            "https://opendata-download-radar.smhi.se/api/version/latest/area/sweden/product/comp/{}/{:02}/{:02}.json",
+            day.year(),
+            day.month(),
+            day.day()
+        );
+        let listing = as_json(&http_get(&url, &[], BODY_LIMIT)?)?;
+        let files = listing
+            .get("files")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let png = files.iter().rev().find_map(|f| {
+            f.get("formats")?
+                .as_array()?
+                .iter()
+                .find(|fmt| fmt.get("key").and_then(Value::as_str) == Some("png"))
+                .and_then(|fmt| fmt.get("link").and_then(Value::as_str))
+                .map(str::to_string)
+        });
+        match png {
+            Some(link) if link.starts_with("https://opendata-download-radar.smhi.se/") => {
+                Ok((files.len(), link))
+            }
+            Some(link) => Err(format!("untrusted PNG link: {link}")),
+            None => Err("no PNG frame in listing".to_string()),
+        }
+    };
+    let found = listing_for(today).or_else(|first| {
+        listing_for(today - Duration::days(1))
+            .map_err(|second| format!("today: {first}; yesterday: {second}"))
+    });
+    match found {
+        Ok((count, link)) => match http_get(&link, &[], 2 * 1024 * 1024) {
+            Ok(body) if body.starts_with(b"\x89PNG\r\n\x1a\n") => {
+                Outcome::Pass(format!("{count} frames, PNG {} KB", (body.len() + 1023) / 1024))
+            }
+            Ok(_) => Outcome::Fail("radar frame is not a PNG".to_string()),
+            Err(error) => Outcome::Fail(error),
+        },
+        Err(error) => Outcome::Fail(error),
+    }
+}
+
+fn nws_grid_probe() -> Outcome {
+    let points_url = format!("https://api.weather.gov/points/{:.4},{:.4}", US.0, US.1);
+    let result = (|| -> Result<String, String> {
+        let points = as_json(&http_get(&points_url, &[], BODY_LIMIT)?)?;
+        let grid_url = points
+            .get("properties")
+            .and_then(|p| p.get("forecastGridData"))
+            .and_then(Value::as_str)
+            .ok_or("points response has no forecastGridData".to_string())?;
+        if !grid_url.starts_with("https://api.weather.gov/") {
+            return Err(format!("unexpected grid URL: {grid_url}"));
+        }
+        let grid = http_get(grid_url, &[], 8 * 1024 * 1024)?;
+        as_json(&grid)?;
+        Ok(format!("grid data {} KB", (grid.len() + 1023) / 1024))
+    })();
+    ok_or_fail(result, |detail| detail)
+}
+
+fn nws_radar_probe(now: DateTime<Utc>) -> Outcome {
+    let (x, y) = mercator_xy(US.0, US.1);
+    let half = 50_000.0;
+    let epoch = (now.timestamp() / 600) * 600;
+    let time = DateTime::<Utc>::from_timestamp(epoch, 0)
+        .expect("timestamp")
+        .format("%Y-%m-%dT%H:%M:%SZ");
+    let url = format!(
+        "https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows?service=WMS&version=1.3.0&request=GetMap&layers=conus_bref_qcd&bbox={},{},{},{}&width=512&height=512&crs=EPSG:3857&format=image/png&transparent=true&TIME={time}",
+        x - half,
+        y - half,
+        x + half,
+        y + half
+    );
+    png_outcome(http_get(&url, &[], BODY_LIMIT))
+}
+
+fn eccc_radar_probe(now: DateTime<Utc>, future: bool) -> Outcome {
+    let (x, y) = mercator_xy(CA.0, CA.1);
+    let half = 100_000.0;
+    let floor6 = (now.timestamp() / 360) * 360;
+    let epoch = if future { floor6 + 360 } else { floor6 };
+    let time = DateTime::<Utc>::from_timestamp(epoch, 0)
+        .expect("timestamp")
+        .format("%Y-%m-%dT%H:%M:%SZ");
+    let layer = if future {
+        "Radar_1km_RainPrecipRate-Extrapolation"
+    } else {
+        "RADAR_1KM_RRAI"
+    };
+    let url = format!(
+        "https://geo.weather.gc.ca/geomet?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={layer}&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={},{},{},{}&WIDTH=512&HEIGHT=512&TIME={time}",
+        x - half,
+        y - half,
+        x + half,
+        y + half
+    );
+    png_outcome(http_get(&url, &[], BODY_LIMIT))
+}
+
+fn ovation_probe() -> Outcome {
+    match http_get(aurora::OVATION_URL, &[], BODY_LIMIT).and_then(|b| as_json(&b)) {
+        Ok(v) => {
+            let points = v
+                .get("coordinates")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            if points > 0 {
+                Outcome::Pass(format!("{points} grid points"))
+            } else {
+                Outcome::Fail("empty coordinates".to_string())
+            }
+        }
+        Err(error) => Outcome::Fail(error),
+    }
+}
+
+fn kp_probe() -> Outcome {
+    match http_get(aurora::KP_URL, &[], BODY_LIMIT).and_then(|b| as_json(&b)) {
+        Ok(Value::Array(items)) if !items.is_empty() => {
+            Outcome::Pass(format!("{} slots", items.len()))
+        }
+        Ok(_) => Outcome::Fail("empty Kp forecast".to_string()),
+        Err(error) => Outcome::Fail(error),
+    }
+}
+
+fn ipwhois_probe() -> Outcome {
+    match location::ip_location() {
+        Ok((lat, lon, city)) => Outcome::Pass(format!(
+            "{lat:.2}, {lon:.2} {}",
+            city.unwrap_or_default()
+        )),
+        Err(first) => {
+            let hint = http_get("https://ipwho.is/", &[], 64 * 1024)
+                .ok()
+                .and_then(|b| as_json(&b).ok())
+                .and_then(|v| {
+                    let message = v.get("message").and_then(Value::as_str).unwrap_or("");
+                    Some(message.to_string())
+                });
+            let lower = hint
+                .as_deref()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if lower.contains("limit") || lower.contains("quota") || lower.contains("exceed") {
+                Outcome::Warn(format!("shared runner IP quota: {}", hint.unwrap_or_default()))
+            } else if let Some(message) = hint.filter(|m| !m.is_empty()) {
+                Outcome::Fail(format!("{first}: {message}"))
+            } else {
+                Outcome::Fail(first)
+            }
+        }
+    }
+}
+
+fn openfreemap_probe(url: &str) -> Outcome {
+    match http_get(url, &[], BODY_LIMIT).and_then(|b| as_json(&b)) {
+        Ok(v) if v.is_object() => Outcome::Pass("200 JSON".to_string()),
+        Ok(_) => Outcome::Fail("unexpected response".to_string()),
+        Err(error) => Outcome::Fail(error),
+    }
+}

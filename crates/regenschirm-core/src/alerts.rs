@@ -86,6 +86,170 @@ pub fn visible_alerts(resp: &AlertsResponse, now: chrono::DateTime<Utc>) -> Vec<
         .collect()
 }
 
+/// One "Mi 03:00 – Mi 14:00" line for a merged warning body.
+fn window_line(a: &Alert, units: &crate::units::Units) -> Option<String> {
+    let fmt = |s: &str| -> Option<String> {
+        api::parse_ts(s).map(|ts| format!("{} {}", crate::viewmodel::weekday_short(ts.weekday()), units.clock(&ts)))
+    };
+    match (fmt(&a.onset), a.expires.as_deref().and_then(fmt)) {
+        (Some(start), Some(end)) => Some(format!("{start} – {end}")),
+        (Some(start), None) => Some(tr_fmt("from {time}", &[("time", &start)])),
+        (None, Some(end)) => Some(tr_fmt("until {time}", &[("time", &end)])),
+        (None, None) => None,
+    }
+}
+
+/// The phenomenon a warning is about: its headline, or the event text when a
+/// provider publishes no headline.
+fn phenomenon_text(a: &Alert) -> (String, String) {
+    let de = a.headline_de.clone().filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| a.event_de.clone().unwrap_or_default());
+    let en = a.headline_en.clone().filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| a.event_en.clone().unwrap_or_default());
+    (de, en)
+}
+
+fn same_phenomenon(a: &Alert, b: &Alert) -> bool {
+    a.is_cancel == b.is_cancel
+        && is_civil(a) == is_civil(b)
+        && alert_source_label(a) == alert_source_label(b)
+        && phenomenon_text(a) == phenomenon_text(b)
+}
+
+/// Visible alerts for display, with consecutive follow-up warnings merged.
+/// DWD and FMI split one weather event into touching time windows (e.g. wind
+/// gusts 03–14 h and 14–04 h, often with updated gust speeds in the text), and
+/// LHP publishes several flood pre-warnings under the same headline for
+/// neighbouring river catchments. Shown as separate rows they read as
+/// duplicates, so alerts about the same phenomenon whose windows touch or
+/// overlap become one alert: the highest severity sets the row, the areas are
+/// combined, and the windows plus every distinct description are listed in
+/// the body.
+pub fn grouped_visible_alerts(resp: &AlertsResponse, now: DateTime<Utc>, units: &crate::units::Units) -> Vec<Alert> {
+    let visible = visible_alerts(resp, now);
+    let mut groups: Vec<Vec<&Alert>> = Vec::new();
+    for alert in visible {
+        match groups.iter_mut().find(|g| same_phenomenon(g[0], alert)) {
+            Some(group) => group.push(alert),
+            None => groups.push(vec![alert]),
+        }
+    }
+    let mut out: Vec<Alert> = Vec::new();
+    for mut group in groups {
+        group.sort_by_key(|a| api::parse_ts(&a.onset).map(|t| t.with_timezone(&Utc)));
+        let mut clusters: Vec<Vec<&Alert>> = Vec::new();
+        let mut current: Vec<&Alert> = Vec::new();
+        let mut max_end: Option<DateTime<Utc>> = None;
+        let mut open_ended = false;
+        for alert in group {
+            let Some(start) = api::parse_ts(&alert.onset).map(|t| t.with_timezone(&Utc)) else {
+                // Unreadable onset: never merge, show on its own.
+                if !current.is_empty() {
+                    clusters.push(std::mem::take(&mut current));
+                    max_end = None;
+                    open_ended = false;
+                }
+                clusters.push(vec![alert]);
+                continue;
+            };
+            let joins = !current.is_empty() && (open_ended || max_end.is_some_and(|end| start <= end));
+            if !joins && !current.is_empty() {
+                clusters.push(std::mem::take(&mut current));
+                max_end = None;
+                open_ended = false;
+            }
+            match alert.expires.as_deref().and_then(api::parse_ts).map(|t| t.with_timezone(&Utc)) {
+                Some(end) => max_end = Some(max_end.map_or(end, |m| m.max(end))),
+                None => open_ended = true,
+            }
+            current.push(alert);
+        }
+        if !current.is_empty() {
+            clusters.push(current);
+        }
+        for cluster in clusters {
+            let first = cluster[0];
+            if cluster.len() == 1 {
+                out.push(first.clone());
+                continue;
+            }
+            let mut merged = first.clone();
+            if cluster.iter().all(|a| a.expires.is_some()) {
+                // Span to the latest window end, keeping that window's stamp.
+                let latest = cluster.iter()
+                    .max_by_key(|a| a.expires.as_deref().and_then(api::parse_ts))
+                    .and_then(|a| a.expires.clone());
+                merged.expires = latest;
+            } else {
+                // An open-ended window never expires.
+                merged.expires = None;
+            }
+            // The highest severity sets the row colour and the instruction.
+            if let Some(top) = cluster.iter()
+                .max_by_key(|a| severity_rank(a.severity.as_deref()))
+            {
+                merged.severity = top.severity.clone();
+            }
+            if let Some(instruction) = cluster.iter()
+                .find_map(|a| a.instruction_de.clone().filter(|s| !s.trim().is_empty()))
+            {
+                merged.instruction_de = Some(instruction);
+            }
+            if let Some(instruction) = cluster.iter()
+                .find_map(|a| a.instruction_en.clone().filter(|s| !s.trim().is_empty()))
+            {
+                merged.instruction_en = Some(instruction);
+            }
+            // Neighbouring river catchments etc.: union of the areas.
+            let mut areas: Vec<String> = Vec::new();
+            for a in &cluster {
+                if let Some(area) = a.area_desc.as_deref().filter(|s| !s.trim().is_empty()) {
+                    if !areas.iter().any(|existing| existing == area) {
+                        areas.push(area.to_string());
+                    }
+                }
+            }
+            if !areas.is_empty() {
+                merged.area_desc = Some(areas.join(" · "));
+            }
+            let windows: Vec<String> = cluster.iter().filter_map(|a| window_line(a, units)).collect();
+            let window_block = windows.join("\n");
+            let mut seen_de: Vec<String> = Vec::new();
+            let mut seen_en: Vec<String> = Vec::new();
+            for a in &cluster {
+                let de = a.description_de.clone().unwrap_or_default();
+                if !de.trim().is_empty() && !seen_de.contains(&de) {
+                    seen_de.push(de);
+                }
+                let en = a.description_en.clone().unwrap_or_default();
+                if !en.trim().is_empty() && !seen_en.contains(&en) {
+                    seen_en.push(en);
+                }
+            }
+            let combine = |descs: Vec<String>| -> Option<String> {
+                let mut parts: Vec<String> = Vec::new();
+                if !window_block.is_empty() {
+                    parts.push(window_block.clone());
+                }
+                if !descs.is_empty() {
+                    parts.push(descs.join("\n\n"));
+                }
+                (!parts.is_empty()).then(|| parts.join("\n\n"))
+            };
+            if let Some(desc) = combine(seen_de) {
+                merged.description_de = Some(desc);
+            }
+            if let Some(desc) = combine(seen_en) {
+                merged.description_en = Some(desc);
+            }
+            out.push(merged);
+        }
+    }
+    let mut refs: Vec<&Alert> = out.iter().collect();
+    sort_alerts(&mut refs);
+    refs.into_iter().cloned().collect()
+}
+
 pub fn severity_rank(s: Option<&str>) -> i32 {
     match s.unwrap_or("") {
         "extreme" => 3,
@@ -144,6 +308,98 @@ mod tests {
         let visible = visible_alerts(&resp, now);
         assert_eq!(visible.len(), 1);
         assert_eq!(visible[0].id, 2);
+    }
+
+    #[test]
+    fn consecutive_warnings_of_one_phenomenon_merge_for_display() {
+        let units = crate::units::Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+        let mut a = alert(1, AlertSource::Dwd, "minor", false);
+        a.onset = "2026-12-16T03:00:00+01:00".into();
+        a.expires = Some("2026-12-16T14:00:00+01:00".into());
+        a.external_id = None;
+        a.headline_de = Some("WINDBÖEN".into());
+        a.headline_en = Some("WIND GUSTS".into());
+        a.event_de = Some("WINDBÖEN".into());
+        a.event_en = Some("WIND GUSTS".into());
+        a.description_de = Some("Wind".into());
+        a.description_en = Some("Wind".into());
+        a.area_desc = None;
+        let mut b = a.clone();
+        b.id = 2;
+        b.onset = "2026-12-16T14:00:00+01:00".into();
+        b.expires = Some("2026-12-17T04:00:00+01:00".into());
+        let resp = AlertsResponse { alerts: vec![a.clone(), b.clone()], location: None, civil_failed: false };
+        let now = api::parse_ts("2026-12-16T08:00:00+01:00").unwrap().with_timezone(&Utc);
+        let grouped = grouped_visible_alerts(&resp, now, &units);
+        assert_eq!(grouped.len(), 1);
+        assert_eq!(grouped[0].onset, a.onset);
+        assert_eq!(grouped[0].expires.as_deref(), b.expires.as_deref());
+        let body = grouped[0].description_de.as_deref().unwrap();
+        assert!(body.contains("03:00") && body.contains("14:00") && body.contains("04:00"), "{body}");
+        assert_eq!(body.lines().filter(|l| l.contains(" – ")).count(), 2, "{body}");
+
+        // A gap between the windows keeps both rows.
+        let mut c = a.clone();
+        c.id = 3;
+        c.onset = "2026-12-16T03:00:00+01:00".into();
+        c.expires = Some("2026-12-16T10:00:00+01:00".into());
+        let mut d = b.clone();
+        d.id = 4;
+        let gapped = AlertsResponse { alerts: vec![c, d], location: None, civil_failed: false };
+        assert_eq!(grouped_visible_alerts(&gapped, now, &units).len(), 2);
+
+        // Different phenomenon (headline) keeps both rows.
+        let mut e = b.clone();
+        e.id = 5;
+        e.headline_de = Some("ANDERE".into());
+        e.headline_en = Some("OTHER".into());
+        let different = AlertsResponse { alerts: vec![a.clone(), e], location: None, civil_failed: false };
+        assert_eq!(grouped_visible_alerts(&different, now, &units).len(), 2);
+
+        // Wernigerode pattern: touching windows, same headline but upgraded
+        // gust text and higher severity in the second window.
+        let mut severe = b.clone();
+        severe.id = 6;
+        severe.severity = Some("severe".into());
+        severe.description_de = Some("Sturmböen zwischen 70 und 85 km/h".into());
+        severe.description_en = Some("Gale gusts between 70 and 85 km/h".into());
+        let sturm = AlertsResponse {
+            alerts: vec![a.clone(), severe],
+            location: None, civil_failed: false,
+        };
+        let merged = grouped_visible_alerts(&sturm, now, &units);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].severity.as_deref(), Some("severe"));
+        let body = merged[0].description_de.as_deref().unwrap();
+        assert!(body.contains("Wind") && body.contains("70 und 85 km/h"), "{body}");
+
+        // Hochwasser pattern: open-ended warnings under one headline for two
+        // river catchments become one row listing both areas.
+        let mut ilse = a.clone();
+        ilse.id = 7;
+        ilse.severity = None;
+        ilse.onset = "2026-12-15T11:49:00+01:00".into();
+        ilse.expires = None;
+        ilse.headline_de = Some("Hochwasser Vorwarnung".into());
+        ilse.headline_en = Some("Flood pre-warning".into());
+        ilse.description_de = Some("Ilse steigt".into());
+        ilse.description_en = Some("Ilse rising".into());
+        ilse.area_desc = Some("Flussgebiet Ilse".into());
+        let mut bode = ilse.clone();
+        bode.id = 8;
+        bode.onset = "2026-12-14T13:27:00+01:00".into();
+        bode.description_de = Some("Bode steigt".into());
+        bode.description_en = Some("Bode rising".into());
+        bode.area_desc = Some("Flussgebiet Bode".into());
+        let flood = AlertsResponse { alerts: vec![ilse, bode], location: None, civil_failed: false };
+        let merged = grouped_visible_alerts(&flood, now, &units);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].expires, None);
+        assert_eq!(merged[0].onset, "2026-12-14T13:27:00+01:00");
+        let area = merged[0].area_desc.as_deref().unwrap();
+        assert!(area.contains("Flussgebiet Ilse") && area.contains("Flussgebiet Bode"), "{area}");
+        let body = merged[0].description_de.as_deref().unwrap();
+        assert!(body.contains("Ilse steigt") && body.contains("Bode steigt"), "{body}");
     }
 
     fn alert(id: i64, source: AlertSource, severity: &str, is_cancel: bool) -> Alert {

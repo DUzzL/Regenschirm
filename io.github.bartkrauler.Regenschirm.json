@@ -15,7 +15,8 @@
     "--socket=fallback-x11",
     "--device=dri",
     "--filesystem=xdg-data/gnome-shell/extensions/regenschirm@bartkrauler.github.io:create",
-    "--talk-name=org.gnome.Shell.Extensions"
+    "--talk-name=org.gnome.Shell.Extensions",
+    "--own-name=io.github.bartkrauler.Regenschirm.SearchProvider"
   ],
   "build-options": {
     "append-path": "/usr/lib/sdk/rust-stable/bin",
@@ -76,8 +77,12 @@
         "glib-compile-schemas /app/share/glib-2.0/schemas",
         "install -Dm644 data/io.github.bartkrauler.Regenschirm.desktop /app/share/applications/io.github.bartkrauler.Regenschirm.desktop",
         "install -Dm644 data/io.github.bartkrauler.Regenschirm.metainfo.xml /app/share/metainfo/io.github.bartkrauler.Regenschirm.metainfo.xml",
+        "install -Dm644 data/io.github.bartkrauler.Regenschirm.search-provider.ini /app/share/gnome-shell/search-providers/io.github.bartkrauler.Regenschirm.search-provider.ini",
+        "install -Dm644 data/io.github.bartkrauler.Regenschirm.SearchProvider.service /app/share/dbus-1/services/io.github.bartkrauler.Regenschirm.SearchProvider.service",
+        "install -Dm644 data/io.github.bartkrauler.Regenschirm.service /app/share/dbus-1/services/io.github.bartkrauler.Regenschirm.service",
         "install -Dm644 data/icons/hicolor/scalable/apps/io.github.bartkrauler.Regenschirm.svg /app/share/icons/hicolor/scalable/apps/io.github.bartkrauler.Regenschirm.svg",
         "install -Dm644 data/icons/hicolor/scalable/actions/air-quality-symbolic.svg /app/share/icons/hicolor/scalable/actions/air-quality-symbolic.svg",
+        "install -Dm644 data/icons/hicolor/scalable/actions/aurora-symbolic.svg /app/share/icons/hicolor/scalable/actions/aurora-symbolic.svg",
         "install -Dm644 data/icons/hicolor/scalable/actions/bioweather-symbolic.svg /app/share/icons/hicolor/scalable/actions/bioweather-symbolic.svg",
         "install -Dm644 data/icons/hicolor/scalable/actions/cloud-symbolic.svg /app/share/icons/hicolor/scalable/actions/cloud-symbolic.svg",
         "install -Dm644 data/icons/hicolor/scalable/actions/fire-danger-symbolic.svg /app/share/icons/hicolor/scalable/actions/fire-danger-symbolic.svg",

@@ -1,0 +1,597 @@
+{
+ "type": "FeatureCollection",
+ "conformsTo": [
+  "http://www.opengis.net/spec/ogcapi-edr-1/1.0/conf/core"
+ ],
+ "dataProvider": {
+  "models": [
+   {
+    "name": "harmonie",
+    "termin": "2026-12-15T12:00:00Z",
+    "runended": "2026-12-15T15:16:42Z",
+    "nextrun": "2026-12-15T22:00:00Z",
+    "validPeriod": {
+     "from": "2026-12-15T16:00:00Z",
+     "to": "2026-12-17T18:00:00Z"
+    }
+   },
+   {
+    "name": "ecmwf",
+    "termin": "2026-12-15T00:00:00Z",
+    "runended": "2026-12-15T15:16:42Z",
+    "nextrun": "2026-12-15T18:00:00Z",
+    "validPeriod": {
+     "from": "2026-12-17T19:00:00Z",
+     "to": "2026-12-25T00:00:00Z"
+    }
+   }
+  ]
+ },
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -9.04,
+     53.27
+    ]
+   },
+   "properties": {
+    "datetime": "2026-12-15T16:00:00Z",
+    "altitude": 9.0,
+    "parameters": {
+     "temperature": {
+      "id": "TTT",
+      "value": "10.7",
+      "unit": "celsius"
+     },
+     "windDirection": {
+      "id": "dd",
+      "value": "247.6",
+      "unit": "degree",
+      "name": "W"
+     },
+     "windSpeed": {
+      "id": "ff",
+      "value": "4.8",
+      "unit": "mps",
+      "beaufort": 3,
+      "beaufort_name": "Gentle breeze"
+     },
+     "windGust": {
+      "id": "ff_gust",
+      "value": "8.4",
+      "unit": "mps"
+     },
+     "globalRadiation": {
+      "id": "global_radiation",
+      "value": "11.2",
+      "unit": "W/m^2"
+     },
+     "humidity": {
+      "id": "relative_humidity_2m",
+      "value": "70.8",
+      "unit": "percent"
+     },
+     "pressure": {
+      "id": "pr",
+      "value": "1011.8",
+      "unit": "hPa"
+     },
+     "cloudiness": {
+      "id": "NN",
+      "value": "100.0",
+      "unit": "percent"
+     },
+     "lowClouds": {
+      "id": "low_type_cloud_area_fraction",
+      "value": "2.8",
+      "unit": "percent"
+     },
+     "mediumClouds": {
+      "id": "medium_type_cloud_area_fraction",
+      "value": "83.3",
+      "unit": "percent"
+     },
+     "highClouds": {
+      "id": "high_type_cloud_area_fraction",
+      "value": "100.0",
+      "unit": "percent"
+     },
+     "dewpointTemperature": {
+      "id": "TD",
+      "value": "5.6",
+      "unit": "celsius"
+     },
+     "weatherSymbol": {
+      "id": "symbol",
+      "value": "4.0",
+      "unit": "unknown"
+     }
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -9.04,
+     53.27
+    ]
+   },
+   "properties": {
+    "datetime": "2026-12-15T16:00:00Z",
+    "datatype": "forecast",
+    "timePeriod": {
+     "from": "2026-12-15T15:00:00Z",
+     "to": "2026-12-15T16:00:00Z"
+    },
+    "altitude": 9.0,
+    "parameters": {
+     "precipitation": {
+      "id": "precipitation_amount",
+      "value": "0.0",
+      "unit": "mm",
+      "type": "accumulated",
+      "minvalue": "0.0",
+      "maxvalue": "0.1",
+      "probability": "15.1"
+     },
+     "symbol": {
+      "id": "Cloud",
+      "value": "4",
+      "unit": "symbol"
+     }
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -9.04,
+     53.27
+    ]
+   },
+   "properties": {
+    "datetime": "2026-12-15T17:00:00Z",
+    "altitude": 9.0,
+    "parameters": {
+     "temperature": {
+      "id": "TTT",
+      "value": "10.5",
+      "unit": "celsius"
+     },
+     "windDirection": {
+      "id": "dd",
+      "value": "249.7",
+      "unit": "degree",
+      "name": "W"
+     },
+     "windSpeed": {
+      "id": "ff",
+      "value": "4.7",
+      "unit": "mps",
+      "beaufort": 3,
+      "beaufort_name": "Gentle breeze"
+     },
+     "windGust": {
+      "id": "ff_gust",
+      "value": "7.9",
+      "unit": "mps"
+     },
+     "globalRadiation": {
+      "id": "global_radiation",
+      "value": "0.2",
+      "unit": "W/m^2"
+     },
+     "humidity": {
+      "id": "relative_humidity_2m",
+      "value": "70.9",
+      "unit": "percent"
+     },
+     "pressure": {
+      "id": "pr",
+      "value": "1012.0",
+      "unit": "hPa"
+     },
+     "cloudiness": {
+      "id": "NN",
+      "value": "100.0",
+      "unit": "percent"
+     },
+     "lowClouds": {
+      "id": "low_type_cloud_area_fraction",
+      "value": "6.5",
+      "unit": "percent"
+     },
+     "mediumClouds": {
+      "id": "medium_type_cloud_area_fraction",
+      "value": "93.9",
+      "unit": "percent"
+     },
+     "highClouds": {
+      "id": "high_type_cloud_area_fraction",
+      "value": "100.0",
+      "unit": "percent"
+     },
+     "dewpointTemperature": {
+      "id": "TD",
+      "value": "5.4",
+      "unit": "celsius"
+     },
+     "weatherSymbol": {
+      "id": "symbol",
+      "value": "4.0",
+      "unit": "unknown"
+     }
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -9.04,
+     53.27
+    ]
+   },
+   "properties": {
+    "datetime": "2026-12-15T17:00:00Z",
+    "datatype": "forecast",
+    "timePeriod": {
+     "from": "2026-12-15T16:00:00Z",
+     "to": "2026-12-15T17:00:00Z"
+    },
+    "altitude": 9.0,
+    "parameters": {
+     "precipitation": {
+      "id": "precipitation_amount",
+      "value": "0.0",
+      "unit": "mm",
+      "type": "accumulated",
+      "minvalue": "0.0",
+      "maxvalue": "0.0",
+      "probability": "9.9"
+     },
+     "symbol": {
+      "id": "Cloud",
+      "value": "4",
+      "unit": "symbol"
+     }
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -9.04,
+     53.27
+    ]
+   },
+   "properties": {
+    "datetime": "2026-12-18T18:00:00Z",
+    "altitude": 9.0,
+    "parameters": {
+     "temperature": {
+      "id": "TTT",
+      "value": "7.4",
+      "unit": "celsius"
+     },
+     "windDirection": {
+      "id": "dd",
+      "value": "190.3",
+      "unit": "degree",
+      "name": "S"
+     },
+     "windSpeed": {
+      "id": "ff",
+      "value": "5.9",
+      "unit": "mps",
+      "beaufort": 4,
+      "beaufort_name": "Moderate breeze"
+     },
+     "windGust": {
+      "id": "ff_gust",
+      "value": "9.7",
+      "unit": "mps"
+     },
+     "globalRadiation": {
+      "id": "global_radiation",
+      "value": "0.0",
+      "unit": "W/m^2"
+     },
+     "humidity": {
+      "id": "relative_humidity_2m",
+      "value": "84.8",
+      "unit": "percent"
+     },
+     "pressure": {
+      "id": "pr",
+      "value": "981.9",
+      "unit": "hPa"
+     },
+     "cloudiness": {
+      "id": "NN",
+      "value": "90.6",
+      "unit": "percent"
+     },
+     "lowClouds": {
+      "id": "low_type_cloud_area_fraction",
+      "value": "61.4",
+      "unit": "percent"
+     },
+     "dewpointTemperature": {
+      "id": "TD",
+      "value": "4.9",
+      "unit": "celsius"
+     },
+     "weatherSymbol": {
+      "id": "symbol",
+      "value": "9.0",
+      "unit": "unknown"
+     }
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -9.04,
+     53.27
+    ]
+   },
+   "properties": {
+    "datetime": "2026-12-18T18:00:00Z",
+    "datatype": "forecast",
+    "timePeriod": {
+     "from": "2026-12-18T17:00:00Z",
+     "to": "2026-12-18T18:00:00Z"
+    },
+    "altitude": 9.0,
+    "parameters": {
+     "precipitation": {
+      "id": "precipitation_amount",
+      "value": "0.4",
+      "unit": "mm",
+      "type": "accumulated",
+      "minvalue": "0.1",
+      "maxvalue": "1.0",
+      "probability": "59.5"
+     },
+     "symbol": {
+      "id": "LightRain",
+      "value": "9",
+      "unit": "symbol"
+     }
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -9.04,
+     53.27
+    ]
+   },
+   "properties": {
+    "datetime": "2026-12-18T21:00:00Z",
+    "altitude": 9.0,
+    "parameters": {
+     "temperature": {
+      "id": "TTT",
+      "value": "6.9",
+      "unit": "celsius"
+     },
+     "windDirection": {
+      "id": "dd",
+      "value": "142.9",
+      "unit": "degree",
+      "name": "SE"
+     },
+     "windSpeed": {
+      "id": "ff",
+      "value": "7.6",
+      "unit": "mps",
+      "beaufort": 4,
+      "beaufort_name": "Moderate breeze"
+     },
+     "windGust": {
+      "id": "ff_gust",
+      "value": "12.2",
+      "unit": "mps"
+     },
+     "globalRadiation": {
+      "id": "global_radiation",
+      "value": "0.0",
+      "unit": "W/m^2"
+     },
+     "humidity": {
+      "id": "relative_humidity_2m",
+      "value": "90.6",
+      "unit": "percent"
+     },
+     "pressure": {
+      "id": "pr",
+      "value": "975.9",
+      "unit": "hPa"
+     },
+     "cloudiness": {
+      "id": "NN",
+      "value": "93.6",
+      "unit": "percent"
+     },
+     "lowClouds": {
+      "id": "low_type_cloud_area_fraction",
+      "value": "76.5",
+      "unit": "percent"
+     },
+     "dewpointTemperature": {
+      "id": "TD",
+      "value": "5.4",
+      "unit": "celsius"
+     },
+     "weatherSymbol": {
+      "id": "symbol",
+      "value": "9.0",
+      "unit": "unknown"
+     }
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -9.04,
+     53.27
+    ]
+   },
+   "properties": {
+    "datetime": "2026-12-18T21:00:00Z",
+    "datatype": "forecast",
+    "timePeriod": {
+     "from": "2026-12-18T18:00:00Z",
+     "to": "2026-12-18T21:00:00Z"
+    },
+    "altitude": 9.0,
+    "parameters": {
+     "precipitation": {
+      "id": "precipitation_amount",
+      "value": "2.4",
+      "unit": "mm",
+      "type": "accumulated",
+      "minvalue": "0.8",
+      "maxvalue": "3.8",
+      "probability": "92.2"
+     },
+     "symbol": {
+      "id": "LightRain",
+      "value": "9",
+      "unit": "symbol"
+     }
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -9.04,
+     53.27
+    ]
+   },
+   "properties": {
+    "datetime": "2026-12-19T00:00:00Z",
+    "altitude": 9.0,
+    "parameters": {
+     "temperature": {
+      "id": "TTT",
+      "value": "7.9",
+      "unit": "celsius"
+     },
+     "windDirection": {
+      "id": "dd",
+      "value": "218.5",
+      "unit": "degree",
+      "name": "SW"
+     },
+     "windSpeed": {
+      "id": "ff",
+      "value": "4.7",
+      "unit": "mps",
+      "beaufort": 3,
+      "beaufort_name": "Gentle breeze"
+     },
+     "windGust": {
+      "id": "ff_gust",
+      "value": "13.2",
+      "unit": "mps"
+     },
+     "globalRadiation": {
+      "id": "global_radiation",
+      "value": "0.0",
+      "unit": "W/m^2"
+     },
+     "humidity": {
+      "id": "relative_humidity_2m",
+      "value": "89.5",
+      "unit": "percent"
+     },
+     "pressure": {
+      "id": "pr",
+      "value": "971.2",
+      "unit": "hPa"
+     },
+     "cloudiness": {
+      "id": "NN",
+      "value": "78.7",
+      "unit": "percent"
+     },
+     "lowClouds": {
+      "id": "low_type_cloud_area_fraction",
+      "value": "55.9",
+      "unit": "percent"
+     },
+     "dewpointTemperature": {
+      "id": "TD",
+      "value": "6.2",
+      "unit": "celsius"
+     },
+     "weatherSymbol": {
+      "id": "symbol",
+      "value": "5.0",
+      "unit": "unknown"
+     }
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -9.04,
+     53.27
+    ]
+   },
+   "properties": {
+    "datetime": "2026-12-19T00:00:00Z",
+    "datatype": "forecast",
+    "timePeriod": {
+     "from": "2026-12-18T21:00:00Z",
+     "to": "2026-12-19T00:00:00Z"
+    },
+    "altitude": 9.0,
+    "parameters": {
+     "precipitation": {
+      "id": "precipitation_amount",
+      "value": "1.7",
+      "unit": "mm",
+      "type": "accumulated",
+      "minvalue": "0.9",
+      "maxvalue": "3.0",
+      "probability": "93.0"
+     },
+     "symbol": {
+      "id": "LightRainSun",
+      "value": "5",
+      "unit": "symbol"
+     }
+    }
+   }
+  }
+ ]
+}

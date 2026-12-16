@@ -66,6 +66,7 @@ pub fn start(app: &adw::Application, settings: Settings, background_mode: bool) 
                     | "notify-rain"
                     | "notify-storms"
                     | "notify-pollen"
+                    | "notify-aurora"
                     | "pollen-filter"
             ) {
                 return;
@@ -98,6 +99,12 @@ pub fn start(app: &adw::Application, settings: Settings, background_mode: bool) 
     let busy = busy.clone();
     glib::timeout_add_seconds_local(15 * 60, move || {
         check(&app, &settings, &busy);
+        glib::ControlFlow::Continue
+    });
+    // Tiles and cached responses that go stale while the app runs for days
+    // are removed once a day (startup prunes once; see main.rs).
+    glib::timeout_add_seconds_local(24 * 60 * 60, move || {
+        std::thread::spawn(crate::cache::prune);
         glib::ControlFlow::Continue
     });
 }
@@ -146,7 +153,10 @@ fn check(app: &adw::Application, settings: &Settings, busy: &Rc<Cell<bool>>) {
     let busy = busy.clone();
     location::locate_async(move |res| match res {
         Ok(loc) => fetch(app, settings, busy, loc.lat, loc.lon, key),
-        Err(_) => busy.set(false),
+        Err(e) => {
+            eprintln!("regenschirm: background locate failed: {e}");
+            busy.set(false);
+        }
     });
 }
 
@@ -155,6 +165,7 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
     let want_rain = settings.boolean("notify-rain");
     let want_storms = settings.boolean("notify-storms");
     let want_pollen_switch = settings.boolean("notify-pollen");
+    let want_aurora = settings.boolean("notify-aurora");
     let now = chrono::Local::now();
     let today_str = now.date_naive().to_string();
     let want_pollen = want_pollen_switch
@@ -168,25 +179,66 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
         if id.is_empty() { "Etc/UTC".to_string() } else { id }
     };
     let tz_offset = *now.offset();
+    let radar_coverage = settings.string("radar-coverage");
 
     glib::MainContext::default().spawn_local(async move {
-        let (alerts, nowcast, storm_nc, pollen_rep) = gio::spawn_blocking(move || {
+        let (alerts, nowcast, storm_nc, pollen_rep, aurora_rep) = gio::spawn_blocking(move || {
             let utc_now = chrono::Utc::now();
             let alerts = if want_alerts {
-                regenschirm_core::provider::alerts(lat, lon, &tz).ok()
+                match regenschirm_core::provider::alerts(lat, lon, &tz) {
+                    Ok(v) => Some(v),
+                    Err(e) => {
+                        eprintln!("regenschirm: background alerts failed: {e}");
+                        None
+                    }
+                }
             } else { None };
             // Point nowcast via the provider facade (DWD radar crop,
             // GeoSphere INCA, MET Norway Nowcast).
             let nowcast = if want_rain {
-                regenschirm_core::provider::rain_nowcast(lat, lon, &tz, utc_now).ok().flatten()
+                match regenschirm_core::provider::rain_nowcast(
+                    lat, lon, &tz, utc_now, &radar_coverage,
+                ) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        eprintln!("regenschirm: background rain nowcast failed: {e}");
+                        None
+                    }
+                }
             } else { None };
             let storm_nc = if want_storms && regenschirm_core::provider::capabilities_for(lat, lon).storms {
-                regenschirm_core::provider::storms_local(lat, lon, utc_now).ok()
-                    .and_then(|data| data.nowcast(lat, lon, utc_now, tz_offset))
+                match regenschirm_core::provider::storms_local(lat, lon, utc_now) {
+                    Ok(data) => data.nowcast(lat, lon, utc_now, tz_offset),
+                    Err(e) => {
+                        eprintln!("regenschirm: background storms failed: {e}");
+                        None
+                    }
+                }
             } else { None };
-            let pollen_rep = if want_pollen { regenschirm_core::provider::pollen(lat, lon).ok().flatten() } else { None };
-            (alerts, nowcast, storm_nc, pollen_rep)
-        }).await.unwrap_or((None, None, None, None));
+            let pollen_rep = if want_pollen {
+                match regenschirm_core::provider::pollen(lat, lon) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        eprintln!("regenschirm: background pollen failed: {e}");
+                        None
+                    }
+                }
+            } else { None };
+            let aurora_rep = if want_aurora && lat.abs() >= regenschirm_core::aurora::MIN_LAT {
+                let cloud = regenschirm_core::provider::current_weather(lat, lon, &tz)
+                    .map_err(|e| eprintln!("regenschirm: background aurora cloud cover failed: {e}"))
+                    .ok()
+                    .and_then(|c| c.weather.cloud_cover);
+                match regenschirm_core::aurora::fetch(lat, lon, cloud, utc_now) {
+                    Ok(v) => Some(v),
+                    Err(e) => {
+                        eprintln!("regenschirm: background aurora failed: {e}");
+                        None
+                    }
+                }
+            } else { None };
+            (alerts, nowcast, storm_nc, pollen_rep, aurora_rep)
+        }).await.unwrap_or((None, None, None, None, None));
         busy.set(false);
 
         // The user may have changed the location while the request ran; the
@@ -198,7 +250,8 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
         let switches_changed = want_alerts != settings.boolean("notify-warnings")
             || want_rain != settings.boolean("notify-rain")
             || want_storms != settings.boolean("notify-storms")
-            || want_pollen_switch != settings.boolean("notify-pollen");
+            || want_pollen_switch != settings.boolean("notify-pollen")
+            || want_aurora != settings.boolean("notify-aurora");
         if switches_changed {
             check(&app, &settings, &busy);
             return;
@@ -206,9 +259,13 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
 
         let app_settings = settings.app_settings();
         let units = crate::units::from_settings(&settings);
+        // Scope the seen keys to the coordinates actually fetched (auto mode:
+        // the portal fix, not the stored city setting).
+        let place = regenschirm_core::notifications::place_id(lat, lon);
         let result = regenschirm_core::notifications::check_notifications(
-            alerts.as_ref(), nowcast, storm_nc, pollen_rep.as_ref(),
+            alerts.as_ref(), nowcast, storm_nc, pollen_rep.as_ref(), aurora_rep.as_ref(),
             &app_settings, &units, chrono::Utc::now(), &today_str, chrono::Local::now().hour(),
+            &place,
         );
         use regenschirm_core::notifications::NotificationChannel;
         let has_new_alerts = result.events.iter().any(|e| {
@@ -230,6 +287,7 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
         settings.set_int64("last-rain-notify", result.last_rain_notify);
         settings.set_int64("last-storm-notify", result.last_storm_notify);
         settings.set_string("last-pollen-notify-date", &result.last_pollen_notify_date);
+        settings.set_int64("last-aurora-notify", result.last_aurora_notify);
         for event in &result.events {
             post_event(&app, event);
         }

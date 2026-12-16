@@ -8,8 +8,8 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.bartkrauler.regenschirm.core.AndroidLocationProvider
 import io.github.bartkrauler.regenschirm.core.DeviceLocation
 import io.github.bartkrauler.regenschirm.core.defaultFfiSettings
+import io.github.bartkrauler.regenschirm.core.hasLocationMoved
 import io.github.bartkrauler.regenschirm.core.resolveSnapshotCoords
-import io.github.bartkrauler.regenschirm.ui.locationMoved
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,13 +70,14 @@ class LocationResolutionTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val shadow = Shadows.shadowOf(manager)
+        val now = System.currentTimeMillis()
         shadow.setLastKnownLocation(
             LocationManager.GPS_PROVIDER,
-            Location("gps").apply { latitude = 52.0; longitude = 8.0; time = 1_000 },
+            Location("gps").apply { latitude = 52.0; longitude = 8.0; time = now - 1_000 },
         )
         shadow.setLastKnownLocation(
             LocationManager.NETWORK_PROVIDER,
-            Location("network").apply { latitude = 48.0; longitude = 11.0; time = 2_000 },
+            Location("network").apply { latitude = 48.0; longitude = 11.0; time = now },
         )
         val fix = AndroidLocationProvider(context).lastKnownFix()
         assertEquals(48.0, fix?.lat ?: Double.NaN, 0.0001)
@@ -107,12 +108,13 @@ class LocationResolutionTest {
     @Test
     fun startupFixOnlyCountsAsMovedBeyondCacheRounding() {
         val cached = DeviceLocation(52.02, 8.53)
-        assertFalse("coarse drift within ~2 km is the same place", locationMoved(cached, 52.035, 8.545))
-        assertTrue("a different place refetches", locationMoved(cached, 52.06, 8.53))
-        assertTrue("no stored fix yet", locationMoved(null, 52.02, 8.53))
+        val at = { lat: Double, lon: Double, ip: Boolean -> DeviceLocation(lat, lon, ip = ip) }
+        assertFalse("coarse drift within ~2 km is the same place", hasLocationMoved(cached, at(52.035, 8.545, false)))
+        assertTrue("a different place refetches", hasLocationMoved(cached, at(52.06, 8.53, false)))
+        assertTrue("no stored fix yet", hasLocationMoved(null, at(52.02, 8.53, false)))
         // Upgrading from IP estimate to a system fix should happen quickly.
         val ip = DeviceLocation(52.02, 8.53, ip = true)
-        assertTrue("system fix replaces IP estimate beyond 0.5 km", locationMoved(ip, 52.03, 8.53))
-        assertFalse("IP jitter inside 0.5 km stays", locationMoved(ip, 52.021, 8.531))
+        assertTrue("system fix replaces IP estimate beyond 0.5 km", hasLocationMoved(ip, at(52.03, 8.53, false)))
+        assertFalse("IP jitter inside 0.5 km stays", hasLocationMoved(ip, at(52.021, 8.531, false)))
     }
 }

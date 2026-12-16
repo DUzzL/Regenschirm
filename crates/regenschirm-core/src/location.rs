@@ -360,8 +360,9 @@ fn wait_nominatim_throttle() {
 }
 
 /// Blocking city search (run on a worker thread). Only called on Enter, never
-/// per keystroke, to respect Nominatim's usage policy.
+/// per keystroke, and throttled to Nominatim's 1-second minimum between requests.
 pub fn search_city(query: &str, lang: &str) -> ApiResult<Vec<Place>> {
+    wait_nominatim_throttle();
     let mut resp = crate::api::http_agent()
         .get("https://nominatim.openstreetmap.org/search")
         .config()
@@ -390,11 +391,7 @@ pub fn search_city(query: &str, lang: &str) -> ApiResult<Vec<Place>> {
     Ok(places)
 }
 
-/// `search_city` with Nominatim's 1-second minimum between requests.
-pub fn search_city_rate_limited(query: &str, lang: &str) -> ApiResult<Vec<Place>> {
-    wait_nominatim_throttle();
-    search_city(query, lang)
-}
+
 
 fn parse_reverse_geocode(body: &str) -> ApiResult<ResolvedPlace> {
     let r: NomReverseResult =

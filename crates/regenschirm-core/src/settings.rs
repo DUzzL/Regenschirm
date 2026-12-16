@@ -28,14 +28,21 @@ pub struct AppSettings {
     pub notify_rain: bool,
     pub notify_storms: bool,
     pub notify_pollen: bool,
+    pub notify_aurora: bool,
     pub pollen_filter: Vec<String>,
     pub hidden_tiles: Vec<String>,
     pub pinned_tiles: Vec<String>,
     pub map_show_warnings: bool,
+    /// Fill days 4-10 from Open-Meteo where the national horizon is shorter
+    /// (Austria, Denmark). On by default, switchable in the frontends.
+    pub horizon_extend: bool,
+    /// Opt-in 10–90 % ensemble temperature band (Open-Meteo).
+    pub confidence_band: bool,
     pub notified_alerts: Vec<String>,
     pub last_rain_notify: i64,
     pub last_storm_notify: i64,
     pub last_pollen_notify_date: String,
+    pub last_aurora_notify: i64,
 }
 
 pub const DEFAULT_PINNED_TILES: [&str; 3] = ["wind", "humidity", "uv-index"];
@@ -66,21 +73,25 @@ impl Default for AppSettings {
             notify_rain: false,
             notify_storms: false,
             notify_pollen: false,
+            notify_aurora: false,
             pollen_filter: Vec::new(),
             hidden_tiles: Vec::new(),
             pinned_tiles: DEFAULT_PINNED_TILES.iter().map(|s| s.to_string()).collect(),
             map_show_warnings: true,
+            horizon_extend: true,
+            confidence_band: false,
             notified_alerts: Vec::new(),
             last_rain_notify: 0,
             last_storm_notify: 0,
             last_pollen_notify_date: String::new(),
+            last_aurora_notify: 0,
         }
     }
 }
 
 impl AppSettings {
     pub fn notifications_enabled(&self) -> bool {
-        self.notify_warnings || self.notify_rain || self.notify_storms || self.notify_pollen
+        self.notify_warnings || self.notify_rain || self.notify_storms || self.notify_pollen || self.notify_aurora
     }
 
     /// Show a hidden tile again, or hide a visible one. Hiding also unpins it,
@@ -98,6 +109,9 @@ impl AppSettings {
     pub fn toggle_tile_pin(&mut self, key: &str) {
         if self.pinned_tiles.iter().any(|k| k == key) {
             self.pinned_tiles.retain(|k| k != key);
+        } else if self.hidden_tiles.iter().any(|k| k == key) {
+            // A hidden tile cannot occupy a pin slot.
+            return;
         } else {
             self.pinned_tiles.push(key.to_string());
             while self.pinned_tiles.len() > MAX_PINNED_TILES {
@@ -171,12 +185,14 @@ mod tests {
         assert_eq!(s.language, "system");
         assert_eq!(s.unit_wind, "kmh");
         assert_eq!(s.color_scheme, "system");
-        assert!(s.weather_background && !s.autoplay && s.map_show_warnings);
+        assert!(s.weather_background && !s.autoplay && s.map_show_warnings && s.horizon_extend);
         assert_eq!(s.radar_coverage, "150km");
         assert_eq!(s.notify_warning_min_severity, "minor");
         assert_eq!(s.pinned_tiles, vec!["wind", "humidity", "uv-index"]);
         assert!(s.hidden_tiles.is_empty() && s.pollen_filter.is_empty());
         assert!(!s.notifications_enabled());
+        assert!(!s.confidence_band && !s.notify_aurora);
+        assert_eq!(s.last_aurora_notify, 0);
     }
 
     #[test]
@@ -200,6 +216,12 @@ mod tests {
 
         s.toggle_tile_visibility("b");
         assert_eq!(s.pinned_tiles, vec!["d", "e"], "hidden pin is removed");
+        // A hidden tile cannot be pinned (would break hidden ∩ pinned export validation).
+        let mut hidden = AppSettings::default();
+        hidden.toggle_tile_visibility("wind");
+        hidden.toggle_tile_pin("wind");
+        assert!(!hidden.pinned_tiles.contains(&"wind".to_string()));
+        assert_eq!(hidden.hidden_tiles, vec!["wind"]);
         s.reset_tiles();
         assert!(s.hidden_tiles.is_empty());
         assert_eq!(s.pinned_tiles, vec!["wind", "humidity", "uv-index"]);

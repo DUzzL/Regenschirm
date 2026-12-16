@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import uniffi.regenschirm_ffi.FfiAppSettings
 import uniffi.regenschirm_ffi.FfiNotificationChannel
+import uniffi.regenschirm_ffi.FfiNotificationCheckResult
+import uniffi.regenschirm_ffi.FfiNotificationEvent
 import uniffi.regenschirm_ffi.RegenschirmClient
 import java.util.concurrent.TimeUnit
 
@@ -34,16 +36,18 @@ suspend fun resolveSnapshotCoords(
 ): Pair<Double, Double>? {
     if (settings.locationMode == "city") {
         // Never locate behind the user's back in manual mode; no city means
-        // no weather until one is chosen.
-        return if (settings.cityLat != 0.0 || settings.cityLon != 0.0) {
-            settings.cityLat to settings.cityLon
-        } else {
-            null
-        }
+        // no weather until one is chosen. Same "set" rule as WeatherViewModel:
+        // a non-blank name counts even with 0.0/0.0 coordinates.
+        val citySet = settings.cityLat != 0.0 || settings.cityLon != 0.0 ||
+            settings.cityName.isNotBlank()
+        return if (citySet) settings.cityLat to settings.cityLon else null
     }
     val provider = AndroidLocationProvider(context)
-    provider.lastKnownFix()?.let { return it.lat to it.lon }
-    provider.lastKnownStored()?.let { return it.lat to it.lon }
+    // Whichever fix is newer wins: a fresh system fix beats an old stored one,
+    // and a newer stored fix survives after the system fix goes stale.
+    val best = listOfNotNull(provider.lastKnownFixTimed(), provider.lastKnownStoredTimed())
+        .maxByOrNull { it.second }
+    best?.let { return it.first.lat to it.first.lon }
     return if (settings.cityLat != 0.0 || settings.cityLon != 0.0) {
         settings.cityLat to settings.cityLon
     } else {
@@ -52,7 +56,75 @@ suspend fun resolveSnapshotCoords(
 }
 
 private fun FfiAppSettings.notificationsEnabled(): Boolean =
-    notifyWarnings || notifyRain || notifyStorms || notifyPollen
+    notifyWarnings || notifyRain || notifyStorms || notifyPollen || notifyAurora
+
+/**
+ * True when the place and notification-settings snapshot a check ran for
+ * still matches the fresh read: otherwise its events belong to the old place
+ * or the old switches and must be dropped.
+ */
+internal fun sameCheckPlace(
+    settings: FfiAppSettings,
+    coords: Pair<Double, Double>,
+    fresh: FfiAppSettings,
+    freshCoords: Pair<Double, Double>,
+): Boolean {
+    // Manual cities stay exact; automatic fixes jitter a few metres between
+    // checks and must not discard a valid warning as a "place change".
+    val sameCoords = if (fresh.locationMode == "city") {
+        freshCoords == coords
+    } else {
+        !hasLocationMoved(
+            DeviceLocation(coords.first, coords.second),
+            DeviceLocation(freshCoords.first, freshCoords.second),
+        )
+    }
+    return fresh.locationMode == settings.locationMode &&
+        fresh.cityLat == settings.cityLat &&
+        fresh.cityLon == settings.cityLon &&
+        sameCoords &&
+        fresh.notifyWarnings == settings.notifyWarnings &&
+        fresh.notifyRain == settings.notifyRain &&
+        fresh.notifyStorms == settings.notifyStorms &&
+        fresh.notifyPollen == settings.notifyPollen &&
+        fresh.notifyAurora == settings.notifyAurora &&
+        fresh.notifyWarningMinSeverity == settings.notifyWarningMinSeverity &&
+        fresh.pollenFilter == settings.pollenFilter &&
+        fresh.radarCoverage == settings.radarCoverage
+}
+
+internal fun notifyStateAfterBlocked(
+    result: FfiNotificationCheckResult,
+    settings: FfiAppSettings,
+    blockedChannels: Set<FfiNotificationChannel>,
+): List<String> {
+    val blockedAlertKeys = result.events
+        .filter {
+            (it.channel == FfiNotificationChannel.WARNINGS ||
+                it.channel == FfiNotificationChannel.CIVIL_ALERTS) &&
+                it.channel in blockedChannels
+        }
+        .map { it.id.removePrefix("alert-") }
+        .toSet()
+    val oldSeen = settings.notifiedAlerts.toSet()
+    return result.notifiedAlerts.filter { key ->
+        key in oldSeen || key.substringAfter('|', key) !in blockedAlertKeys
+    }
+}
+
+/**
+ * Posts all events first and persists the "seen" bookkeeping only afterwards:
+ * a dropped or failed post must leave the state untouched so the WorkManager
+ * retry still delivers the warning.
+ */
+internal suspend fun deliverThenPersist(
+    events: List<FfiNotificationEvent>,
+    post: (FfiNotificationEvent) -> Unit,
+    persist: suspend () -> Unit,
+) {
+    events.forEach(post)
+    persist()
+}
 
 /** Schedules the shared 15-minute notification check for phone and watch. */
 object NotificationScheduler {
@@ -72,9 +144,6 @@ object NotificationScheduler {
             request,
         )
     }
-
-    /** Pure decision used by unit tests. */
-    fun shouldSchedule(settings: FfiAppSettings): Boolean = settings.notificationsEnabled()
 }
 
 /**
@@ -91,17 +160,16 @@ class WeatherCheckWorker(
     override suspend fun doWork(): Result {
         val appContext = applicationContext
         val repo = SettingsRepository(appContext)
-        val settings = repo.settings.first()
-        if (!settings.notificationsEnabled()) {
-            NotificationScheduler.sync(appContext, settings)
-            return Result.success()
-        }
-        // Do not fetch anything when the user cannot receive notifications;
-        // otherwise the warning would be silently marked as seen.
-        if (!canPostNotifications(appContext)) return Result.success()
         return try {
-            runCheck(appContext, repo, settings)
-            Result.success()
+            val settings = repo.settings.first()
+            if (!settings.notificationsEnabled()) {
+                NotificationScheduler.sync(appContext, settings)
+                return Result.success()
+            }
+            // Do not fetch anything when the user cannot receive notifications;
+            // otherwise the warning would be silently marked as seen.
+            if (!canPostNotifications(appContext)) return Result.success()
+            if (runCheck(appContext, repo, settings)) Result.retry() else Result.success()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -109,12 +177,13 @@ class WeatherCheckWorker(
         }
     }
 
+    /** Returns true when a feed failed and WorkManager should retry later. */
     private suspend fun runCheck(
         appContext: Context,
         repo: SettingsRepository,
         settings: FfiAppSettings,
-    ) {
-        val coords = resolveSnapshotCoords(appContext, settings) ?: return
+    ): Boolean {
+        val coords = resolveSnapshotCoords(appContext, settings) ?: return false
 
         val systemLanguage = SystemLocale.systemLanguage(appContext)
         val clock12h = SystemLocale.isClock12h(appContext)
@@ -128,14 +197,11 @@ class WeatherCheckWorker(
                     settings, systemLanguage, clock12h,
                 )
             }
-            repo.update { current ->
-                current.copy(
-                    notifiedAlerts = result.notifiedAlerts,
-                    lastRainNotify = result.lastRainNotify,
-                    lastStormNotify = result.lastStormNotify,
-                    lastPollenNotifyDate = result.lastPollenNotifyDate,
-                )
-            }
+            // The user may have switched place while the check ran; those
+            // alerts belong to the old place.
+            val fresh = repo.settings.first()
+            val freshCoords = resolveSnapshotCoords(appContext, fresh) ?: return false
+            if (!sameCheckPlace(settings, coords, fresh, freshCoords)) return false
 
             createChannels(manager, client)
             val launch = appContext.packageManager.getLaunchIntentForPackage(appContext.packageName)
@@ -149,40 +215,94 @@ class WeatherCheckWorker(
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
             }
-            result.events.forEach { event ->
-                val channelId = when (event.channel) {
-                    FfiNotificationChannel.WARNINGS -> "warnings"
-                    FfiNotificationChannel.CIVIL_ALERTS -> "civil_alerts"
-                    FfiNotificationChannel.RAIN -> "rain"
-                    FfiNotificationChannel.STORMS -> "storms"
-                    FfiNotificationChannel.POLLEN -> "pollen"
-                }
-                val priority = when {
-                    event.channel == FfiNotificationChannel.POLLEN -> NotificationCompat.PRIORITY_LOW
-                    event.highPriority -> NotificationCompat.PRIORITY_HIGH
-                    else -> NotificationCompat.PRIORITY_DEFAULT
-                }
-                val notification = NotificationCompat.Builder(appContext, channelId)
-                    .setSmallIcon(R.drawable.ic_umbrella)
-                    .setContentTitle(event.title)
-                    .setContentText(event.body)
-                    .setStyle(NotificationCompat.BigTextStyle().bigText(event.body))
-                    .setContentIntent(openApp)
-                    .setAutoCancel(true)
-                    .setPriority(priority)
-                    .build()
-                // The event id was designed as a notification tag; hashing it
-                // could collide between two alerts.
-                manager.notify(event.id, 0, notification)
-            }
+            val blockedChannels = mutableSetOf<FfiNotificationChannel>()
+            deliverThenPersist(
+                result.events,
+                post = { event ->
+                    val channelId = when (event.channel) {
+                        FfiNotificationChannel.WARNINGS -> "warnings"
+                        FfiNotificationChannel.CIVIL_ALERTS -> "civil_alerts"
+                        FfiNotificationChannel.RAIN -> "rain"
+                        FfiNotificationChannel.STORMS -> "storms"
+                        FfiNotificationChannel.POLLEN -> "pollen"
+                        FfiNotificationChannel.AURORA -> "aurora"
+                    }
+                    if (!canDeliverOnChannel(manager, channelId)) {
+                        // A blocked channel silently drops notify(); do not mark
+                        // the event as seen so it still arrives once re-enabled.
+                        blockedChannels += event.channel
+                        return@deliverThenPersist
+                    }
+                    val priority = when {
+                        event.channel == FfiNotificationChannel.POLLEN -> NotificationCompat.PRIORITY_LOW
+                        event.highPriority -> NotificationCompat.PRIORITY_HIGH
+                        else -> NotificationCompat.PRIORITY_DEFAULT
+                    }
+                    val notification = NotificationCompat.Builder(appContext, channelId)
+                        .setSmallIcon(R.drawable.ic_umbrella)
+                        .setContentTitle(event.title)
+                        .setContentText(event.body)
+                        .setStyle(NotificationCompat.BigTextStyle().bigText(event.body))
+                        .setContentIntent(openApp)
+                        .setAutoCancel(true)
+                        .setPriority(priority)
+                        .build()
+                    // The event id was designed as a notification tag; hashing it
+                    // could collide between two alerts.
+                    manager.notify(event.id, 0, notification)
+                },
+                persist = {
+                    // Keep already-seen keys; only persist new keys/cooldowns for
+                    // events whose channel was actually able to post.
+                    val notified = notifyStateAfterBlocked(result, settings, blockedChannels)
+                    repo.update { current ->
+                        current.copy(
+                            notifiedAlerts = notified,
+                            lastRainNotify = if (FfiNotificationChannel.RAIN in blockedChannels) {
+                                settings.lastRainNotify
+                            } else {
+                                result.lastRainNotify
+                            },
+                            lastStormNotify = if (FfiNotificationChannel.STORMS in blockedChannels) {
+                                settings.lastStormNotify
+                            } else {
+                                result.lastStormNotify
+                            },
+                            lastPollenNotifyDate = if (FfiNotificationChannel.POLLEN in blockedChannels) {
+                                settings.lastPollenNotifyDate
+                            } else {
+                                result.lastPollenNotifyDate
+                            },
+                            lastAuroraNotify = if (FfiNotificationChannel.AURORA in blockedChannels) {
+                                settings.lastAuroraNotify
+                            } else {
+                                result.lastAuroraNotify
+                            },
+                        )
+                    }
+                },
+            )
+            return result.shouldRetry
         }
     }
 
     private fun canPostNotifications(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-        return ContextCompat.checkSelfPermission(
-            context, Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        val manager = context.getSystemService(NotificationManager::class.java)
+        return manager?.areNotificationsEnabled() != false
+    }
+
+    private fun canDeliverOnChannel(manager: NotificationManager, channelId: String): Boolean {
+        if (!manager.areNotificationsEnabled()) return false
+        val channel = manager.getNotificationChannel(channelId) ?: return true
+        return channel.importance != NotificationManager.IMPORTANCE_NONE
     }
 
     private fun createChannels(manager: NotificationManager, client: RegenschirmClient) {
@@ -194,5 +314,6 @@ class WeatherCheckWorker(
         channel("rain", client.tr("Rain"), NotificationManager.IMPORTANCE_DEFAULT)
         channel("storms", client.tr("Thunderstorm"), NotificationManager.IMPORTANCE_HIGH)
         channel("pollen", client.tr("Pollen"), NotificationManager.IMPORTANCE_LOW)
+        channel("aurora", client.tr("Aurora"), NotificationManager.IMPORTANCE_DEFAULT)
     }
 }

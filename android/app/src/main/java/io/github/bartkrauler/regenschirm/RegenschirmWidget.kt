@@ -33,6 +33,7 @@ import io.github.bartkrauler.regenschirm.core.weatherIconRes
 import io.github.bartkrauler.regenschirm.ui.BaseRegenschirmWidgetReceiver
 import io.github.bartkrauler.regenschirm.widget.ExpressiveWidgetBox
 import io.github.bartkrauler.regenschirm.widget.RegenschirmWidgetTheme
+import io.github.bartkrauler.regenschirm.widget.StaleNote
 import io.github.bartkrauler.regenschirm.widget.WidgetDataCache
 import io.github.bartkrauler.regenschirm.widget.WidgetOnSkyBlue
 import io.github.bartkrauler.regenschirm.widget.WidgetOnStormOrange
@@ -160,6 +161,7 @@ private fun CompactNowRow(
                     color = alertColor(snapshot, civil, palette),
                 )
             }
+            StaleNote(snapshot, palette.onMuted)
         }
     }
 }
@@ -202,6 +204,7 @@ private fun CompactWideNowRow(
                 style = widgetLabelStyle(11),
                 color = alertColor(snapshot, civil, palette),
             )
+            StaleNote(snapshot, palette.onMuted)
         }
         if (alert == null && highLow.isNotBlank()) {
             WidgetPill(
@@ -264,6 +267,7 @@ private fun ColumnScope.WideNowCard(
                 style = widgetLabelStyle(13, FontWeight.Medium),
                 color = palette.onMuted,
             )
+            StaleNote(snapshot, palette.onMuted)
         }
         Column(horizontalAlignment = Alignment.End) {
             snapshot.windText?.let {
@@ -334,6 +338,7 @@ private fun WeatherNowUmbrella(
                 style = widgetLabelStyle(11),
                 color = alertColor(snapshot, civil, palette),
             )
+            StaleNote(snapshot, palette.onMuted)
         }
     }
 }

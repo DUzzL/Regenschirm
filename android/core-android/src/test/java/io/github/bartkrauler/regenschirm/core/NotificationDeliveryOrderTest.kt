@@ -1,0 +1,117 @@
+package io.github.bartkrauler.regenschirm.core
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import uniffi.regenschirm_ffi.FfiNotificationChannel
+import uniffi.regenschirm_ffi.FfiNotificationCheckResult
+import uniffi.regenschirm_ffi.FfiNotificationEvent
+
+class NotificationDeliveryOrderTest {
+    private fun event(id: String) = FfiNotificationEvent(
+        channel = FfiNotificationChannel.RAIN,
+        id = id,
+        title = "Rain",
+        body = "",
+        highPriority = false,
+    )
+
+    @Test
+    fun postsBeforePersisting() = runBlocking {
+        val calls = mutableListOf<String>()
+        deliverThenPersist(
+            listOf(event("rain")),
+            post = { calls += "post:${it.id}" },
+            persist = { calls += "persist" },
+        )
+        assertEquals(listOf("post:rain", "persist"), calls)
+    }
+
+    @Test
+    fun placeRecheckDropsChecksFromTheOldPlace() {
+        val settings = defaultFfiSettings().copy(
+            locationMode = "city", cityName = "Berlin", cityLat = 52.52, cityLon = 13.405,
+        )
+        val coords = 52.52 to 13.405
+        assertTrue(sameCheckPlace(settings, coords, settings, coords))
+        // City changed while the check ran.
+        assertFalse(sameCheckPlace(settings, coords, settings.copy(cityLat = 48.14, cityLon = 11.58), 48.14 to 11.58))
+        // Device mode changed while the check ran.
+        assertFalse(sameCheckPlace(settings, coords, settings.copy(locationMode = "auto"), coords))
+        // Auto location fix moved while the check ran.
+        assertFalse(sameCheckPlace(settings, coords, settings, 48.14 to 11.58))
+        // A few metres of GPS drift in automatic mode keep the same check.
+        val auto = settings.copy(locationMode = "auto")
+        assertTrue(sameCheckPlace(auto, coords, auto, 52.525 to 13.41))
+        // A notification setting changed while the check ran (flip vs. defaults).
+        assertFalse(sameCheckPlace(settings, coords, settings.copy(notifyRain = !settings.notifyRain), coords))
+        assertFalse(sameCheckPlace(settings, coords, settings.copy(notifyWarnings = !settings.notifyWarnings), coords))
+        val otherSeverity = if (settings.notifyWarningMinSeverity == "minor") "extreme" else "minor"
+        assertFalse(sameCheckPlace(settings, coords, settings.copy(notifyWarningMinSeverity = otherSeverity), coords))
+        assertFalse(sameCheckPlace(settings, coords, settings.copy(pollenFilter = listOf("Birke")), coords))
+        val otherCoverage = if (settings.radarCoverage == "500km") "100km" else "500km"
+        assertFalse(sameCheckPlace(settings, coords, settings.copy(radarCoverage = otherCoverage), coords))
+        assertTrue(sameCheckPlace(settings, coords, settings.copy(unitTemperature = "f"), coords))
+    }
+
+    @Test
+    fun blockedChannelEventsAreNotMarkedAsSeen() {
+        val warningEvent = FfiNotificationEvent(
+            channel = FfiNotificationChannel.WARNINGS,
+            id = "alert-warn:severe",
+            title = "Warning",
+            body = "",
+            highPriority = true,
+        )
+        val civilEvent = FfiNotificationEvent(
+            channel = FfiNotificationChannel.CIVIL_ALERTS,
+            id = "alert-nina:x:extreme:false",
+            title = "Civil",
+            body = "",
+            highPriority = true,
+        )
+        val result = FfiNotificationCheckResult(
+            events = listOf(warningEvent, civilEvent),
+            notifiedAlerts = listOf(
+                "52.52,13.41|old:minor",
+                "52.52,13.41|warn:severe",
+                "52.52,13.41|nina:x:extreme:false",
+            ),
+            lastRainNotify = 0L,
+            lastStormNotify = 0L,
+            lastPollenNotifyDate = "",
+            lastAuroraNotify = 0L,
+            shouldRetry = false,
+        )
+        val settings = defaultFfiSettings().copy(
+            notifiedAlerts = listOf("52.52,13.41|old:minor"),
+        )
+        val notified = notifyStateAfterBlocked(
+            result, settings, setOf(FfiNotificationChannel.WARNINGS),
+        )
+        // Old keys survive, the blocked warning is not marked, civil alert is kept.
+        assertEquals(
+            listOf(
+                "52.52,13.41|old:minor",
+                "52.52,13.41|nina:x:extreme:false",
+            ),
+            notified,
+        )
+    }
+
+    @Test
+    fun failedPostLeavesStateUnpersisted() = runBlocking {
+        var persisted = false
+        val failure = runCatching {
+            deliverThenPersist(
+                listOf(event("rain")),
+                post = { throw IllegalStateException("permission revoked") },
+                persist = { persisted = true },
+            )
+        }
+        assertFalse(persisted)
+        assertEquals("permission revoked", failure.exceptionOrNull()?.message)
+    }
+}

@@ -16,9 +16,12 @@ pub fn build(
     settings: &Settings,
     parent: &adw::ApplicationWindow,
     tiles_first: bool,
+    horizon_short: bool,
     on_location: impl Fn() + 'static,
+    on_horizon: impl Fn() + 'static,
 ) -> adw::PreferencesDialog {
     let on_location = Rc::new(on_location);
+    let on_horizon = Rc::new(on_horizon);
     let win = adw::PreferencesDialog::builder().title(tr("Settings")).build();
     win.set_search_enabled(false);
 
@@ -127,6 +130,8 @@ pub fn build(
         let s = settings.clone();
         let lang = crate::units::lang_code(settings);
         let city_row = city.clone();
+        let on_location = on_location.clone();
+        let search_gen = Rc::new(Cell::new(0));
         city.connect_apply(move |entry| {
             let query = entry.text().to_string();
             if query.trim().is_empty() { return; }
@@ -134,7 +139,7 @@ pub fn build(
             let auto = auto.clone();
             let city = city_row.clone();
             let on_location = on_location.clone();
-            crate::ui::location_picker::search_into(query, lang, &results, move |p| {
+            crate::ui::location_picker::search_into(query, lang, &results, search_gen.clone(), move |p| {
                 crate::location::remember_saved(&s, crate::location::SavedLocation {
                     name: p.name.clone(),
                     lat: p.lat,
@@ -193,6 +198,46 @@ pub fn build(
     appearance.add(&weather_bg);
     general.add(&appearance);
 
+    // ---- Outlook (only for short national horizons: Austria, Denmark, Greenland) ----
+    if horizon_short {
+        let outlook = adw::PreferencesGroup::new();
+        outlook.set_title(&tr("Outlook"));
+        let extend = adw::SwitchRow::new();
+        extend.set_title(&tr("Extend short outlooks"));
+        extend.set_subtitle(&tr("Fill days 4–10 from Open-Meteo where the national horizon is short"));
+        extend.set_active(settings.boolean("horizon-extend"));
+        {
+            let s = settings.clone();
+            let on_horizon = on_horizon.clone();
+            extend.connect_active_notify(move |r| {
+                s.set_boolean("horizon-extend", r.is_active());
+                on_horizon();
+            });
+        }
+        outlook.add(&extend);
+        general.add(&outlook);
+    }
+
+    // ---- Forecast display (opt-in ensemble band) ----
+    {
+        let forecast = adw::PreferencesGroup::new();
+        forecast.set_title(&tr("Forecast"));
+        let confidence = adw::SwitchRow::new();
+        confidence.set_title(&tr("Confidence band"));
+        confidence.set_subtitle(&tr(
+            "Show the 10–90 % ensemble temperature range in the 48-hour chart (Open-Meteo)",
+        ));
+        confidence.set_active(settings.boolean("confidence-band"));
+        {
+            let s = settings.clone();
+            confidence.connect_active_notify(move |r| {
+                s.set_boolean("confidence-band", r.is_active());
+            });
+        }
+        forecast.add(&confidence);
+        general.add(&forecast);
+    }
+
     // ---- Radar ----
     let radar = adw::PreferencesGroup::new();
     radar.set_title(&tr("Radar"));
@@ -225,7 +270,7 @@ pub fn build(
     let notifications = adw::PreferencesGroup::new();
     notifications.set_title(&tr("Notifications"));
     notifications.set_description(Some(
-        &tr("Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms and pollen depend on the national service covering your location."),
+        &tr("Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location."),
     ));
 
     let status_row = adw::ActionRow::new();
@@ -287,11 +332,18 @@ pub fn build(
         &tr("Notify me in the morning when pollen load is high"),
         &status_row, &update_status, &requesting,
     );
+    let aurora = notify_switch(
+        settings, "notify-aurora",
+        &tr("Aurora"),
+        &tr("Notify me when aurora may be visible"),
+        &status_row, &update_status, &requesting,
+    );
     notifications.add(&warnings);
     notifications.add(&min_severity);
     notifications.add(&rain);
     notifications.add(&storms);
     notifications.add(&pollen);
+    notifications.add(&aurora);
     notifications.add(&status_row);
     notify_page.add(&notifications);
 
@@ -364,6 +416,8 @@ fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
             MetricKind::Pollen,
             MetricKind::Biowetter,
             MetricKind::FireDanger,
+            MetricKind::Flood,
+            MetricKind::Aurora,
         ]),
     ];
 
@@ -421,7 +475,9 @@ fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
                 let s = settings.clone();
                 let key = key.clone();
                 let pin = pin.clone();
-                let controls = controls.clone();
+                // Weak: the switch belongs to the row and the controls hold the
+                // switch, so a strong capture would leak the whole dialog page.
+                let controls = Rc::downgrade(&controls);
                 let syncing = syncing.clone();
                 move |sw| {
                     if syncing.get() {
@@ -430,20 +486,27 @@ fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
                     let on = sw.is_active();
                     pin.set_sensitive(on);
                     let mut app = s.app_settings();
-                    app.toggle_tile_visibility(&key);
-                    s.set_strv("hidden-tiles", &app.hidden_tiles);
-                    // Hiding also unpins; persist that and reflect it without
-                    // re-entering the pin handler (which would pin it back).
-                    s.set_strv("pinned-tiles", &app.pinned_tiles);
-                    syncing.set(true);
-                    sync_pins(&controls, &app.pinned_tiles);
-                    syncing.set(false);
+                    let hidden_now = app.hidden_tiles.iter().any(|k| k == key.as_str());
+                    // Absolute from the switch, so a dialog left stale by an
+                    // import applies what the user sees instead of inverting it.
+                    if on == hidden_now {
+                        app.toggle_tile_visibility(&key);
+                        s.set_strv("hidden-tiles", &app.hidden_tiles);
+                        // Hiding also unpins; persist that and reflect it without
+                        // re-entering the pin handler (which would pin it back).
+                        s.set_strv("pinned-tiles", &app.pinned_tiles);
+                    }
+                    if let Some(controls) = controls.upgrade() {
+                        syncing.set(true);
+                        sync_pins(&controls, &app.pinned_tiles);
+                        syncing.set(false);
+                    }
                 }
             });
             pin.connect_toggled({
                 let s = settings.clone();
                 let key = key.clone();
-                let controls = controls.clone();
+                let controls = Rc::downgrade(&controls);
                 let syncing = syncing.clone();
                 move |p| {
                     if syncing.get() {
@@ -455,13 +518,18 @@ fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
                         p.remove_css_class("suggested-action");
                     }
                     let mut app = s.app_settings();
-                    app.toggle_tile_pin(&key);
-                    s.set_strv("pinned-tiles", &app.pinned_tiles);
+                    let pinned_now = app.pinned_tiles.iter().any(|k| k == key.as_str());
+                    if p.is_active() != pinned_now {
+                        app.toggle_tile_pin(&key);
+                        s.set_strv("pinned-tiles", &app.pinned_tiles);
+                    }
                     // A fifth pin evicts the oldest; syncing those buttons must
                     // not trigger their handlers again (endless recursion).
-                    syncing.set(true);
-                    sync_pins(&controls, &app.pinned_tiles);
-                    syncing.set(false);
+                    if let Some(controls) = controls.upgrade() {
+                        syncing.set(true);
+                        sync_pins(&controls, &app.pinned_tiles);
+                        syncing.set(false);
+                    }
                 }
             });
 

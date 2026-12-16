@@ -212,8 +212,17 @@ pub(crate) fn brightsky_current_weather(lat: f64, lon: f64, tz: &str) -> ApiResu
     brightsky_json("/current_weather", &loc_params(lat, lon, tz))
 }
 
-pub fn weather(lat: f64, lon: f64, date: &str, last_date: &str, tz: &str) -> ApiResult<WeatherResponse> {
-    crate::provider::weather(lat, lon, date, last_date, tz)
+pub fn weather(
+    cache: &crate::cache::Cache,
+    lat: f64,
+    lon: f64,
+    date: &str,
+    last_date: &str,
+    tz: &str,
+    extend: bool,
+    confidence: bool,
+) -> ApiResult<WeatherResponse> {
+    crate::provider::weather(cache, lat, lon, date, last_date, tz, extend, confidence)
 }
 
 pub(crate) fn brightsky_weather(lat: f64, lon: f64, date: &str, last_date: &str, tz: &str) -> ApiResult<WeatherResponse> {
@@ -226,13 +235,14 @@ pub(crate) fn brightsky_weather(lat: f64, lon: f64, date: &str, last_date: &str,
 /// Like `weather`, but treats HTTP 404 (no station observations for that
 /// date/place) as `Ok(None)` so a single missing year does not hide the rest.
 pub fn weather_optional(
+    cache: &crate::cache::Cache,
     lat: f64,
     lon: f64,
     date: &str,
     last_date: &str,
     tz: &str,
 ) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::history_day(lat, lon, date, last_date, tz)
+    crate::provider::history_day(cache, lat, lon, date, last_date, tz)
 }
 
 pub(crate) fn brightsky_weather_optional(
@@ -281,10 +291,9 @@ pub fn radar(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str, tz:
         return Err("request failed: brightsky backoff active".into());
     }
     match get_body_timeout(&format!("{BASE}/radar"), &p, RADAR_BODY_LIMIT, Some(timeout)) {
-        Ok(body) => {
-            reset_brightsky_backoff();
-            serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}"))
-        }
+        // Radar can take a minute or more; its late success must not clear a
+        // breaker opened meanwhile by a fast weather/alerts failure.
+        Ok(body) => serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}")),
         // Bright Sky returns 404 outside radar coverage; keep the base map visible.
         Err(ureq::Error::StatusCode(404)) => Ok(RadarResponse { radar: Vec::new(), bbox: None }),
         Err(e) => Err(format!("request failed: {e}")),
@@ -344,6 +353,31 @@ pub struct WeatherResponse {
     pub weather: Vec<WeatherRecord>,
     /// Open-Meteo supplied this answer because the national provider failed.
     #[serde(default)] pub fallback: bool,
+    /// Days after the national horizon came from the Open-Meteo extension
+    /// (Austria/Denmark, enabled by default), labelled in the UI.
+    #[serde(default)] pub days4_10_open_meteo: bool,
+    /// Provider-supplied daily values (MeteoSwiss local forecast or
+    /// SwissMetNet history). Empty means derive days from the hourly records.
+    #[serde(default)] pub daily: Vec<DailyForecast>,
+    /// The hourly records came from Open-Meteo (MeteoSwiss ICON-CH1 model).
+    #[serde(default)] pub hourly_open_meteo: bool,
+    /// Opt-in 10–90 % ensemble temperature band (Open-Meteo Ensemble API).
+    #[serde(default)] pub confidence: Vec<crate::confidence::ConfidencePoint>,
+    #[serde(default)] pub confidence_open_meteo: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DailyForecast {
+    pub date: String,
+    #[serde(default)] pub tmin: Option<f64>,
+    #[serde(default)] pub tmax: Option<f64>,
+    #[serde(default)] pub precipitation: Option<f64>,
+    /// Native 10 % / 90 % quantiles (MeteoSwiss local forecast).
+    #[serde(default)] pub precipitation_q10: Option<f64>,
+    #[serde(default)] pub precipitation_q90: Option<f64>,
+    #[serde(default)] pub sunshine_min: Option<f64>,
+    #[serde(default)] pub icon: Option<String>,
+    #[serde(default)] pub condition: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -369,7 +403,8 @@ pub struct AlertsResponse {
     #[serde(default)] pub location: Option<PlaceLocation>,
     /// Set when the civil-protection endpoint failed while the DWD part
     /// succeeded; notification dedup keeps its seen civil keys then.
-    #[serde(skip)]
+    /// Persisted so a cached partial answer is not mistaken for a complete one.
+    #[serde(default)]
     pub civil_failed: bool,
 }
 
@@ -485,6 +520,17 @@ mod tests {
             assert!(!a.headline(true).is_empty());
             assert!(!a.headline(false).is_empty());
         }
+    }
+
+    #[test]
+    fn civil_failed_flag_round_trips_through_the_cache_format() {
+        let resp = AlertsResponse { alerts: Vec::new(), location: None, civil_failed: true };
+        let json = serde_json::to_string(&resp).unwrap();
+        let back: AlertsResponse = serde_json::from_str(&json).unwrap();
+        assert!(back.civil_failed);
+        // Old cached files without the field still load as complete answers.
+        let old: AlertsResponse = serde_json::from_str(r#"{"alerts":[]}"#).unwrap();
+        assert!(!old.civil_failed);
     }
 
     #[test]

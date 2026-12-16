@@ -26,7 +26,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -87,6 +86,8 @@ private val tileGroups: List<Pair<String, List<Pair<FfiMetricKind, String>>>> = 
         FfiMetricKind.POLLEN to "pollen",
         FfiMetricKind.BIOWETTER to "biowetter",
         FfiMetricKind.FIRE_DANGER to "fire-danger",
+        FfiMetricKind.FLOOD to "flood",
+        FfiMetricKind.AURORA to "aurora",
     ),
 )
 
@@ -106,12 +107,16 @@ private val kindTitleMsgids: Map<FfiMetricKind, String> = mapOf(
     FfiMetricKind.POLLEN to "Pollen",
     FfiMetricKind.BIOWETTER to "Bioweather",
     FfiMetricKind.FIRE_DANGER to "Forest fire danger",
+    FfiMetricKind.FLOOD to "River level",
+    FfiMetricKind.AURORA to "Aurora",
 )
 
 private val kindNotes: Map<FfiMetricKind, String> = mapOf(
     FfiMetricKind.FIRE_DANGER to "Only appears at danger level 3 and above.",
     FfiMetricKind.BIOWETTER to "Only appears when a hazard is forecast.",
     FfiMetricKind.POLLEN to "Uses your personal pollen filter.",
+    FfiMetricKind.FLOOD to "Only appears when the nearest gauge reports high water.",
+    FfiMetricKind.AURORA to "Only appears when aurora may be visible.",
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -178,9 +183,14 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 when (tab) {
-                    0 -> GeneralTab(viewModel, settings, onAbout = { showAbout = true })
+                    0 -> GeneralTab(
+                        viewModel,
+                        settings,
+                        horizonShort = state.snapshot?.capabilities?.horizonExtend == true,
+                        onAbout = { showAbout = true },
+                    )
                     1 -> TilesTab(viewModel, settings)
-                    else -> NotificationsTab(viewModel, settings)
+                    2 -> NotificationsTab(viewModel, settings)
                 }
             }
         }
@@ -199,6 +209,7 @@ fun SettingsScreen(
 private fun GeneralTab(
     viewModel: WeatherViewModel,
     settings: uniffi.regenschirm_ffi.FfiAppSettings,
+    horizonShort: Boolean,
     onAbout: () -> Unit,
 ) {
     val tr = viewModel::tr
@@ -364,6 +375,24 @@ private fun GeneralTab(
         onChecked = { on -> viewModel.applySettings { it.copy(weatherBackground = on) } },
     )
 
+    if (horizonShort) {
+        SectionTitle(tr("Outlook"))
+        SwitchRow(
+            title = tr("Extend short outlooks"),
+            subtitle = tr("Fill days 4–10 from Open-Meteo where the national horizon is short"),
+            checked = settings.horizonExtend,
+            onChecked = { on -> viewModel.applySettings { it.copy(horizonExtend = on) } },
+        )
+    }
+
+    SectionTitle(tr("Forecast"))
+    SwitchRow(
+        title = tr("Confidence band"),
+        subtitle = tr("Show the 10–90 % ensemble temperature range in the 48-hour chart (Open-Meteo)"),
+        checked = settings.confidenceBand,
+        onChecked = { on -> viewModel.applySettings { it.copy(confidenceBand = on) } },
+    )
+
     SectionTitle(tr("Radar"))
     ChoiceRow(
         title = tr("Coverage"),
@@ -485,37 +514,68 @@ private fun NotificationsTab(
 ) {
     val tr = viewModel::tr
     val context = androidx.compose.ui.platform.LocalContext.current
+    // The switch only turns on after the system prompt was granted.
+    var pendingNotify by remember {
+        mutableStateOf<((uniffi.regenschirm_ffi.FfiAppSettings) -> uniffi.regenschirm_ffi.FfiAppSettings)?>(null)
+    }
+    var promptOpen by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { }
-    fun maybeAskPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+    ) { granted ->
+        promptOpen = false
+        val apply = pendingNotify
+        pendingNotify = null
+        if (granted && apply != null) viewModel.applySettings(apply)
+    }
+    fun setNotify(
+        on: Boolean,
+        change: (uniffi.regenschirm_ffi.FfiAppSettings) -> uniffi.regenschirm_ffi.FfiAppSettings,
+    ) {
+        // One system prompt at a time: a second toggle while it is open must
+        // not overwrite the pending change.
+        if (promptOpen) return
+        val needsPermission = on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS,
             ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (needsPermission) {
+            promptOpen = true
+            pendingNotify = change
+            runCatching { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                .onFailure { promptOpen = false; pendingNotify = null }
+        } else {
+            viewModel.applySettings(change)
         }
     }
 
     val enabled = settings.notifyWarnings || settings.notifyRain ||
-        settings.notifyStorms || settings.notifyPollen
+        settings.notifyStorms || settings.notifyPollen || settings.notifyAurora
+    val permissionMissing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) != PackageManager.PERMISSION_GRANTED
     Text(
         text = if (enabled) tr("Active") else tr("Off"),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(vertical = 8.dp),
     )
+    if (enabled && permissionMissing) {
+        Text(
+            text = tr("Notifications are blocked in system settings"),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+    }
 
     SwitchRow(
         title = tr("Weather warnings"),
         subtitle = tr("Notify me about new weather warnings"),
         checked = settings.notifyWarnings,
-        onChecked = { on ->
-            if (on) maybeAskPermission()
-            viewModel.applySettings { it.copy(notifyWarnings = on) }
-        },
+        onChecked = { on -> setNotify(on) { it.copy(notifyWarnings = on) } },
     )
     ChoiceRow(
         title = tr("Minimum warning level"),
@@ -533,32 +593,29 @@ private fun NotificationsTab(
         title = tr("Rain in the next hour"),
         subtitle = tr("Notify me when rain is expected within the next hour"),
         checked = settings.notifyRain,
-        onChecked = { on ->
-            if (on) maybeAskPermission()
-            viewModel.applySettings { it.copy(notifyRain = on) }
-        },
+        onChecked = { on -> setNotify(on) { it.copy(notifyRain = on) } },
     )
     SwitchRow(
         title = tr("Thunderstorm nearby"),
         subtitle = tr("Notify me when a thunderstorm is active or approaching within an hour"),
         checked = settings.notifyStorms,
-        onChecked = { on ->
-            if (on) maybeAskPermission()
-            viewModel.applySettings { it.copy(notifyStorms = on) }
-        },
+        onChecked = { on -> setNotify(on) { it.copy(notifyStorms = on) } },
     )
     SwitchRow(
         title = tr("Pollen"),
         subtitle = tr("Notify me about high pollen loads"),
         checked = settings.notifyPollen,
-        onChecked = { on ->
-            if (on) maybeAskPermission()
-            viewModel.applySettings { it.copy(notifyPollen = on) }
-        },
+        onChecked = { on -> setNotify(on) { it.copy(notifyPollen = on) } },
+    )
+    SwitchRow(
+        title = tr("Aurora"),
+        subtitle = tr("Notify me when aurora may be visible"),
+        checked = settings.notifyAurora,
+        onChecked = { on -> setNotify(on) { it.copy(notifyAurora = on) } },
     )
     Spacer(modifier = Modifier.height(8.dp))
     Text(
-        text = tr("Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms and pollen depend on the national service covering your location."),
+        text = tr("Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location."),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

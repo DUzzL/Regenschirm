@@ -13,18 +13,22 @@ android {
         minSdk = 30
         targetSdk = 35
         // Wear OS code range: 20000 + n (mobile uses 10000 + n), shared applicationId.
-        versionCode = 20006
-        versionName = "1.6.0"
+        versionCode = 20007
+        versionName = "1.7.0"
     }
 
     // Same signing key as the phone app: identical applicationId and signature
-    // keep Wear updates installable. Falls back to the debug key like `:app`.
+    // keep Wear updates installable. A release build without secrets fails
+    // unless the debug-key fallback is explicitly requested.
     val releaseSigningReady = listOf(
         System.getenv("REGENSCHIRM_KEYSTORE_PATH"),
         System.getenv("REGENSCHIRM_KEYSTORE_PASSWORD"),
         System.getenv("REGENSCHIRM_KEY_ALIAS"),
         System.getenv("REGENSCHIRM_KEY_PASSWORD"),
     ).all { !it.isNullOrBlank() }
+    val allowDebugReleaseSigning =
+        providers.gradleProperty("allowDebugReleaseSigning").isPresent ||
+            System.getenv("REGENSCHIRM_ALLOW_DEBUG_SIGNING") == "1"
 
     signingConfigs {
         if (releaseSigningReady) {
@@ -47,6 +51,20 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+    if (!releaseSigningReady && !allowDebugReleaseSigning) {
+        tasks.configureEach {
+            if (name == "packageRelease" || name == "assembleRelease" || name == "bundleRelease") {
+                doFirst {
+                    throw GradleException(
+                        "Release signing secrets are missing. Set REGENSCHIRM_KEYSTORE_PATH, " +
+                            "REGENSCHIRM_KEYSTORE_PASSWORD, REGENSCHIRM_KEY_ALIAS and " +
+                            "REGENSCHIRM_KEY_PASSWORD, or pass -PallowDebugReleaseSigning to sign " +
+                            "a test build with the debug key.",
+                    )
+                }
+            }
         }
     }
     compileOptions {
@@ -83,6 +101,5 @@ dependencies {
     implementation(libs.androidx.wear.protolayout)
     implementation(libs.androidx.wear.protolayout.material3)
     implementation(libs.androidx.wear.complications.ktx)
-    implementation(libs.androidx.work.runtime.ktx)
     testImplementation(libs.junit)
 }

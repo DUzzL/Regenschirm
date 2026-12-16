@@ -13,7 +13,7 @@ use crate::api::{
 };
 use crate::fire_danger::{FireDangerDay, FireDangerReport};
 use crate::pollen::distance_km;
-use crate::provider::ProviderId;
+use crate::provider::{ProviderId, trusted_provider_url};
 use crate::radar::{RadarFrameData, RadarFrames, decode_png_rgba, smhi_tm_to_mercator};
 use crate::warning_map::{WarningArea, WarningMap};
 use chrono::{DateTime, Datelike, Utc};
@@ -127,7 +127,7 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
         BODY_LIMIT,
     )?;
     let text = String::from_utf8_lossy(&body).into_owned();
-    Ok(WeatherResponse { weather: parse_snow1g(&text, lat, lon)?, fallback: false })
+    Ok(WeatherResponse { weather: parse_snow1g(&text, lat, lon)?, fallback: false, days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false, })
 }
 
 // ---- METOBS stations + current weather ----
@@ -265,12 +265,13 @@ fn metobs_latest(param: u32, station_key: &str) -> Option<(i64, f64, String)> {
     Some((item.date.unwrap_or(0), v, String::new()))
 }
 
-fn metobs_params(station: &MetobsStation) -> Vec<Option<(i64, f64, String)>> {
-    let key = station.key.clone();
-    // param: 1 temp, 39 dew, 6 RH, 9 pressure MSL, 4 wind m/s, 21 gust,
+/// Remaining parameters after the temperature probe.
+fn metobs_remaining(station_key: &str) -> Vec<Option<(i64, f64, String)>> {
+    let key = station_key.to_string();
+    // param: 39 dew, 6 RH, 9 pressure MSL, 4 wind m/s, 21 gust,
     // 3 direction, 7 precip mm/1h, 12 visibility m, 16 cloud amount.
     std::thread::scope(|scope| {
-        [1u32, 39, 6, 9, 4, 21, 3, 7, 12, 16]
+        [39u32, 6, 9, 4, 21, 3, 7, 12, 16]
             .iter()
             .map(|&p| {
                 let key = key.clone();
@@ -290,17 +291,18 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
         distance_km(lat, lon, a.lat, a.lon)
             .total_cmp(&distance_km(lat, lon, b.lat, b.lon))
     });
-    // Even the active list can have a station whose parameters are offline;
-    // try its neighbours before giving up.
-    let mut found = None;
+    // Probe with temperature only; a dead station then costs one request
+    // instead of ten. The broken parameters are fetched once, for the winner.
+    let mut probe = None;
     for station in nearest.into_iter().take(4) {
-        let fetched = metobs_params(station);
-        if fetched.first().and_then(|o| o.as_ref()).is_some() {
-            found = Some((station, fetched));
+        if let Some(sample) = metobs_latest(1, &station.key) {
+            probe = Some((station, sample));
             break;
         }
     }
-    let (station, fetched) = found.ok_or("no METOBS observation nearby")?;
+    let (station, temperature) = probe.ok_or("no METOBS observation nearby")?;
+    let mut fetched = vec![Some(temperature)];
+    fetched.extend(metobs_remaining(&station.key));
     let val = |i: usize| fetched.get(i).and_then(|o| o.as_ref()).map(|(_, v, _)| *v);
     let ts_ms = fetched.first().and_then(|o| o.as_ref()).map(|(d, _, _)| *d).unwrap_or(0);
     let timestamp = if ts_ms > 0 {
@@ -375,6 +377,8 @@ struct IbwwArea {
     id: i64,
     #[serde(default)]
     approximate_start: Option<String>,
+    #[serde(default)]
+    approximate_end: Option<String>,
     #[serde(default)]
     area_name: Option<IbwwLang>,
     #[serde(default)]
@@ -461,11 +465,13 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<crate::api::AlertsResponse> {
             let onset = area.approximate_start.as_deref()
                 .map(|ts| crate::provider::to_local_rfc3339(ts, ProviderId::Smhi, lat, lon))
                 .unwrap_or_default();
+            let expires = area.approximate_end.as_deref()
+                .map(|ts| crate::provider::to_local_rfc3339(ts, ProviderId::Smhi, lat, lon));
             alerts.push(crate::api::Alert {
                 id: area.id,
                 severity: Some(severity),
                 onset,
-                expires: None,
+                expires,
                 event_de: None,
                 event_en,
                 headline_de: None,
@@ -527,7 +533,8 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
                     .unwrap_or_default(),
                 description: ibww_desc(area, "INCIDENT").unwrap_or_default(),
                 instruction: ibww_desc(area, "AFFECT"),
-                expires: None,
+                expires: area.approximate_end.as_deref()
+                    .map(|ts| crate::provider::to_local_rfc3339(ts, ProviderId::Smhi, lat, lon)),
                 polygons: polys,
             });
         }
@@ -767,15 +774,16 @@ pub fn fire_danger(lat: f64, lon: f64) -> ApiResult<Option<FireDangerReport>> {
     if days.is_empty() {
         return Ok(None);
     }
-    let station_name = metobs_stations().ok()
+    let nearest = metobs_stations().ok()
         .and_then(|stations| stations.iter()
             .map(|s| (distance_km(lat, lon, s.lat, s.lon), s.name.clone()))
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, n)| n))
-        .unwrap_or_else(|| "SMHI FWIF".to_string());
+            .min_by(|a, b| a.0.total_cmp(&b.0)));
+    let (station_name, distance_km) = nearest
+        .map(|(d, n)| (n, d))
+        .unwrap_or_else(|| ("SMHI FWIF".to_string(), 0.0));
     Ok(Some(FireDangerReport {
         station_name,
-        distance_km: 0.0,
+        distance_km,
         issued_date: resp.series.first().and_then(|s| s.valid_time.get(..10)).unwrap_or("").to_string(),
         days,
     }))
@@ -825,6 +833,9 @@ fn png_links_from_days(days: &[RadarDay], limit: usize) -> Vec<(String, String)>
         .flat_map(|day| day.files.iter())
         .filter_map(|f| {
             let link = f.formats.iter().find(|x| x.key == "png")?.link.clone();
+            if !trusted_provider_url("https://opendata-download-radar.smhi.se", &link) {
+                return None;
+            }
             Some((f.valid.clone(), link))
         })
         .collect();
@@ -854,28 +865,20 @@ pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
     if links.is_empty() {
         return Err("SMHI radar listing has no PNG frames".into());
     }
-    let frames: Vec<(String, RadarFrameData)> = std::thread::scope(|scope| {
-        links.into_iter().map(|(valid, link)| {
-            scope.spawn(move || {
-                let ts = crate::provider::to_local_rfc3339(
-                    &format!("{}:00+00:00", valid.replace(' ', "T")),
-                    ProviderId::Smhi, lat, lon,
-                );
-                let bytes = crate::provider::cached_get_bytes(
-                    &link, &[], 2 * 1024 * 1024, Duration::from_secs(300),
-                ).ok()?;
-                let (w, h, rgba) = decode_png_rgba(&bytes).ok()?;
-                // Keep close to the native 471x887 so Stockholm's radar
-                // structure survives the Android downscale to 512.
-                let img = smhi_tm_to_mercator(&rgba, w, h, 896)?;
-                Some((ts, RadarFrameData::Overlay(img)))
-            })
-        }).collect::<Vec<_>>()
-        .into_iter()
-        .map(|h| h.join().unwrap_or(None))
-        .flatten()
-        .collect()
-    });
+    let frames: Vec<(String, RadarFrameData)> = crate::provider::map_ordered(&links, 6, |(valid, link)| {
+        let ts = crate::provider::to_local_rfc3339(
+            &format!("{}:00+00:00", valid.replace(' ', "T")),
+            ProviderId::Smhi, lat, lon,
+        );
+        let bytes = crate::provider::cached_get_bytes(
+            link, &[], 2 * 1024 * 1024, Duration::from_secs(300),
+        ).ok()?;
+        let (w, h, rgba) = decode_png_rgba(&bytes).ok()?;
+        // Keep close to the native 471x887 so Stockholm's radar
+        // structure survives the Android downscale to 512.
+        let img = smhi_tm_to_mercator(&rgba, w, h, 896)?;
+        Some((ts, RadarFrameData::Overlay(img)))
+    }).into_iter().flatten().collect();
     if frames.is_empty() {
         return Err("SMHI radar frames unavailable".into());
     }
@@ -944,6 +947,7 @@ mod tests {
         let warnings = parse_ibww(body).unwrap();
         assert!(!warnings.is_empty());
         assert!(!warnings[0].areas.is_empty());
+        assert!(warnings[0].areas[0].approximate_end.is_some());
         let area = &warnings[0].areas[0];
         let polys = crate::warning_map::geojson_polygons(area.area.as_ref().unwrap().geometry.as_ref().unwrap());
         assert!(!polys.is_empty());

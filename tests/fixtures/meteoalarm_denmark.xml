@@ -1,0 +1,336 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <link rel="hub" href="https://pubsubhubbub.appspot.com/"/>
+  <link type="application/atom+xml" rel="self" href="https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-denmark"/>
+  <link type="text/html" rel="alternate" href="https://meteoalarm.org"/>
+  <rights>Copyright © 2026 MeteoAlarm.Org. Licensed under terms equivalent to CC BY 4.0, with additional requirements for redistributing outlined in our Terms and Conditions.</rights>
+  <generator>MeteoAlarm Producer Server</generator>
+  <logo>https://feeds.meteoalarm.org/images/logo.svg</logo>
+  <author>
+    <name>meteoalarm.org</name>
+    <uri>https://meteoalarm.org</uri>
+    <email>meteoalarm@geosphere.at</email>
+  </author>
+  <id>tag:meteoalarm.org,2021-02-19:DK</id>
+  <title>MeteoAlarm - Alerting Europe for Extreme Weather</title>
+  <updated>2026-12-14T20:06:42.907473Z</updated>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DK008</value>
+    </cap:geocode>
+    <link title="København og Nordsjælland" href="https://meteoalarm.org?geocode=EMMA_ID:DK008" hreflang="en"/>
+    <cap:areaDesc>København og Nordsjælland</cap:areaDesc>
+    <cap:event>Moderate Snow/ice</cap:event>
+    <cap:sent>2026-12-14T19:57:39+00:00</cap:sent>
+    <cap:expires>2026-12-14T19:57:39+00:00</cap:expires>
+    <cap:onset>2026-12-14T15:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.208.0.20261214195739.2_KN_5202612140201</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/0d4d3c19-5ebe-4cd4-b0e1-04366da38c99"/>
+    <link title="Denmark" rel="related" href="https://meteoalarm.org?region=DK" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-14T19:57:39Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/0d4d3c19-5ebe-4cd4-b0e1-04366da38c99?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Snow-ice Warning issued for Denmark - København og Nordsjælland</title>
+    <updated>2026-12-14T19:57:39Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DK007</value>
+    </cap:geocode>
+    <link title="Vest- og Sydsjælland samt Lolland-Falster" href="https://meteoalarm.org?geocode=EMMA_ID:DK007" hreflang="en"/>
+    <cap:areaDesc>Vest- og Sydsjælland samt Lolland-Falster</cap:areaDesc>
+    <cap:event>Moderate Snow/ice</cap:event>
+    <cap:sent>2026-12-14T19:57:39+00:00</cap:sent>
+    <cap:expires>2026-12-14T19:57:39+00:00</cap:expires>
+    <cap:onset>2026-12-14T15:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.208.0.20261214195739.2_VS_5202612140201</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/0429067b-fcd0-444f-af47-8a3d4a11fdaf"/>
+    <link title="Denmark" rel="related" href="https://meteoalarm.org?region=DK" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-14T19:57:39Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/0429067b-fcd0-444f-af47-8a3d4a11fdaf?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Snow-ice Warning issued for Denmark - Vest- og Sydsjælland samt Lolland-Falster</title>
+    <updated>2026-12-14T19:57:39Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DK004</value>
+    </cap:geocode>
+    <link title="Østjylland" href="https://meteoalarm.org?geocode=EMMA_ID:DK004" hreflang="en"/>
+    <cap:areaDesc>Østjylland</cap:areaDesc>
+    <cap:event>Moderate Snow/ice</cap:event>
+    <cap:sent>2026-12-14T10:25:55+00:00</cap:sent>
+    <cap:expires>2026-12-14T10:25:55+00:00</cap:expires>
+    <cap:onset>2026-12-14T03:55:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.208.0.20261214102555.2_OJ_2202612140201</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/66dc1eca-395b-43ce-84e3-66d70adf488f"/>
+    <link title="Denmark" rel="related" href="https://meteoalarm.org?region=DK" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-14T10:25:55Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/66dc1eca-395b-43ce-84e3-66d70adf488f?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Snow-ice Warning issued for Denmark - Østjylland</title>
+    <updated>2026-12-14T10:25:55Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DK002</value>
+    </cap:geocode>
+    <link title="Midt- og Vestjylland" href="https://meteoalarm.org?geocode=EMMA_ID:DK002" hreflang="en"/>
+    <cap:areaDesc>Midt- og Vestjylland</cap:areaDesc>
+    <cap:event>Moderate Snow/ice</cap:event>
+    <cap:sent>2026-12-14T10:25:55+00:00</cap:sent>
+    <cap:expires>2026-12-14T10:25:55+00:00</cap:expires>
+    <cap:onset>2026-12-14T03:55:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.208.0.20261214102555.2_VJ_2202612140201</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/d8267c21-4102-4a77-98fc-0030187517ae"/>
+    <link title="Denmark" rel="related" href="https://meteoalarm.org?region=DK" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-14T10:25:55Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/d8267c21-4102-4a77-98fc-0030187517ae?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Snow-ice Warning issued for Denmark - Midt- og Vestjylland</title>
+    <updated>2026-12-14T10:25:55Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DK006</value>
+    </cap:geocode>
+    <link title="Fyn" href="https://meteoalarm.org?geocode=EMMA_ID:DK006" hreflang="en"/>
+    <cap:areaDesc>Fyn</cap:areaDesc>
+    <cap:event>Moderate Snow/ice</cap:event>
+    <cap:sent>2026-12-14T10:25:55+00:00</cap:sent>
+    <cap:expires>2026-12-14T10:25:55+00:00</cap:expires>
+    <cap:onset>2026-12-14T03:55:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.208.0.20261214102555.2_FY_2202612140201</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/4ff5ce6d-d0a9-4cbe-8f1d-464ea9388625"/>
+    <link title="Denmark" rel="related" href="https://meteoalarm.org?region=DK" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-14T10:25:55Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/4ff5ce6d-d0a9-4cbe-8f1d-464ea9388625?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Snow-ice Warning issued for Denmark - Fyn</title>
+    <updated>2026-12-14T10:25:55Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DK001</value>
+    </cap:geocode>
+    <link title="Nordjylland" href="https://meteoalarm.org?geocode=EMMA_ID:DK001" hreflang="en"/>
+    <cap:areaDesc>Nordjylland</cap:areaDesc>
+    <cap:event>Moderate Snow/ice</cap:event>
+    <cap:sent>2026-12-14T10:25:55+00:00</cap:sent>
+    <cap:expires>2026-12-14T10:25:55+00:00</cap:expires>
+    <cap:onset>2026-12-14T03:55:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.208.0.20261214102555.2_NJ_2202612140201</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/6e7e53b1-9ae0-4908-94e9-fc45c948938f"/>
+    <link title="Denmark" rel="related" href="https://meteoalarm.org?region=DK" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-14T10:25:55Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/6e7e53b1-9ae0-4908-94e9-fc45c948938f?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Snow-ice Warning issued for Denmark - Nordjylland</title>
+    <updated>2026-12-14T10:25:55Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DK005</value>
+    </cap:geocode>
+    <link title="Syd- og Sønderjylland" href="https://meteoalarm.org?geocode=EMMA_ID:DK005" hreflang="en"/>
+    <cap:areaDesc>Syd- og Sønderjylland</cap:areaDesc>
+    <cap:event>Moderate Snow/ice</cap:event>
+    <cap:sent>2026-12-14T08:56:14+00:00</cap:sent>
+    <cap:expires>2026-12-14T08:56:14+00:00</cap:expires>
+    <cap:onset>2026-12-14T00:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.208.0.20261214085614.2_SJ_1202612130201</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/26c1ae64-3d81-41dd-a347-8ea63da92b1d"/>
+    <link title="Denmark" rel="related" href="https://meteoalarm.org?region=DK" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-14T08:56:14Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/26c1ae64-3d81-41dd-a347-8ea63da92b1d?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Snow-ice Warning issued for Denmark - Syd- og Sønderjylland</title>
+    <updated>2026-12-14T08:56:14Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DK004</value>
+    </cap:geocode>
+    <link title="Østjylland" href="https://meteoalarm.org?geocode=EMMA_ID:DK004" hreflang="en"/>
+    <cap:areaDesc>Østjylland</cap:areaDesc>
+    <cap:event>Moderate Snow/ice</cap:event>
+    <cap:sent>2026-12-14T08:56:14+00:00</cap:sent>
+    <cap:expires>2026-12-14T08:56:14+00:00</cap:expires>
+    <cap:onset>2026-12-14T00:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.208.0.20261214085614.2_OJ_1202612130201</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/194c2891-4c1c-4e22-baf4-bc0c21c2beee"/>
+    <link title="Denmark" rel="related" href="https://meteoalarm.org?region=DK" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-14T08:56:14Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/194c2891-4c1c-4e22-baf4-bc0c21c2beee?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Snow-ice Warning issued for Denmark - Østjylland</title>
+    <updated>2026-12-14T08:56:14Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DK006</value>
+    </cap:geocode>
+    <link title="Fyn" href="https://meteoalarm.org?geocode=EMMA_ID:DK006" hreflang="en"/>
+    <cap:areaDesc>Fyn</cap:areaDesc>
+    <cap:event>Moderate Snow/ice</cap:event>
+    <cap:sent>2026-12-14T08:56:14+00:00</cap:sent>
+    <cap:expires>2026-12-14T08:56:14+00:00</cap:expires>
+    <cap:onset>2026-12-14T00:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.208.0.20261214085614.2_FY_1202612130201</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/03b87292-f45c-42fe-9f3b-6e0b301a9b10"/>
+    <link title="Denmark" rel="related" href="https://meteoalarm.org?region=DK" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-14T08:56:14Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/03b87292-f45c-42fe-9f3b-6e0b301a9b10?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Snow-ice Warning issued for Denmark - Fyn</title>
+    <updated>2026-12-14T08:56:14Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DK001</value>
+    </cap:geocode>
+    <link title="Nordjylland" href="https://meteoalarm.org?geocode=EMMA_ID:DK001" hreflang="en"/>
+    <cap:areaDesc>Nordjylland</cap:areaDesc>
+    <cap:event>Moderate Snow/ice</cap:event>
+    <cap:sent>2026-12-14T08:56:14+00:00</cap:sent>
+    <cap:expires>2026-12-14T08:56:14+00:00</cap:expires>
+    <cap:onset>2026-12-14T00:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.208.0.20261214085614.2_NJ_1202612130201</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/9362f385-59d5-4326-96f2-c395a6ac3393"/>
+    <link title="Denmark" rel="related" href="https://meteoalarm.org?region=DK" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-14T08:56:14Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/9362f385-59d5-4326-96f2-c395a6ac3393?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Snow-ice Warning issued for Denmark - Nordjylland</title>
+    <updated>2026-12-14T08:56:14Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DK002</value>
+    </cap:geocode>
+    <link title="Midt- og Vestjylland" href="https://meteoalarm.org?geocode=EMMA_ID:DK002" hreflang="en"/>
+    <cap:areaDesc>Midt- og Vestjylland</cap:areaDesc>
+    <cap:event>Moderate Snow/ice</cap:event>
+    <cap:sent>2026-12-14T08:56:14+00:00</cap:sent>
+    <cap:expires>2026-12-14T08:56:14+00:00</cap:expires>
+    <cap:onset>2026-12-14T00:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.208.0.20261214085614.2_VJ_1202612130201</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/c17b5af7-1678-4060-bce2-f3603345f73e"/>
+    <link title="Denmark" rel="related" href="https://meteoalarm.org?region=DK" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-14T08:56:14Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-denmark/c17b5af7-1678-4060-bce2-f3603345f73e?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Snow-ice Warning issued for Denmark - Midt- og Vestjylland</title>
+    <updated>2026-12-14T08:56:14Z</updated>
+  </entry>
+</feed>

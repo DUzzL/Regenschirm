@@ -11,7 +11,10 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import uniffi.regenschirm_ffi.FfiAppSettings
 import uniffi.regenschirm_ffi.defaultSettings
 import uniffi.regenschirm_ffi.resetTiles as ffiResetTiles
@@ -21,6 +24,15 @@ import uniffi.regenschirm_ffi.toggleTileVisibility as ffiToggleTileVisibility
 
 val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "regenschirm_settings",
+)
+
+/**
+ * Device-local notification bookkeeping (seen alerts, cooldown stamps). Kept
+ * in its own file so the backup rules can exclude it: this state must never
+ * leave the device.
+ */
+val Context.stateDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "regenschirm_state",
 )
 
 private const val LIST_SEP = "\u0001"
@@ -42,11 +54,12 @@ fun FfiAppSettings.changedForDisplay(other: FfiAppSettings): Boolean {
         lastRainNotify = 0L,
         lastStormNotify = 0L,
         lastPollenNotifyDate = "",
+        lastAuroraNotify = 0L,
     )
     return stripped(this) != stripped(other)
 }
 
-private object Keys {
+internal object Keys {
     val locationMode = stringPreferencesKey("location_mode")
     val cityName = stringPreferencesKey("city_name")
     val cityLat = doublePreferencesKey("city_lat")
@@ -69,14 +82,18 @@ private object Keys {
     val notifyRain = booleanPreferencesKey("notify_rain")
     val notifyStorms = booleanPreferencesKey("notify_storms")
     val notifyPollen = booleanPreferencesKey("notify_pollen")
+    val notifyAurora = booleanPreferencesKey("notify_aurora")
     val pollenFilter = stringPreferencesKey("pollen_filter")
     val hiddenTiles = stringPreferencesKey("hidden_tiles")
     val pinnedTiles = stringPreferencesKey("pinned_tiles")
     val mapShowWarnings = booleanPreferencesKey("map_show_warnings")
+    val horizonExtend = booleanPreferencesKey("horizon_extend")
+    val confidenceBand = booleanPreferencesKey("confidence_band")
     val notifiedAlerts = stringPreferencesKey("notified_alerts")
     val lastRainNotify = longPreferencesKey("last_rain_notify")
     val lastStormNotify = longPreferencesKey("last_storm_notify")
     val lastPollenNotifyDate = stringPreferencesKey("last_pollen_notify_date")
+    val lastAuroraNotify = longPreferencesKey("last_aurora_notify")
 }
 
 fun FfiAppSettings.toPreferences(): Preferences {
@@ -103,14 +120,18 @@ fun FfiAppSettings.toPreferences(): Preferences {
         Keys.notifyRain to notifyRain,
         Keys.notifyStorms to notifyStorms,
         Keys.notifyPollen to notifyPollen,
+        Keys.notifyAurora to notifyAurora,
         Keys.pollenFilter to pollenFilter.encode(),
         Keys.hiddenTiles to hiddenTiles.encode(),
         Keys.pinnedTiles to pinnedTiles.encode(),
         Keys.mapShowWarnings to mapShowWarnings,
+        Keys.horizonExtend to horizonExtend,
+        Keys.confidenceBand to confidenceBand,
         Keys.notifiedAlerts to notifiedAlerts.encode(),
         Keys.lastRainNotify to lastRainNotify,
         Keys.lastStormNotify to lastStormNotify,
         Keys.lastPollenNotifyDate to lastPollenNotifyDate,
+        Keys.lastAuroraNotify to lastAuroraNotify,
     )
     return prefs
 }
@@ -140,30 +161,121 @@ fun ffiSettingsFrom(prefs: Preferences): FfiAppSettings {
         notifyRain = prefs[Keys.notifyRain] ?: d.notifyRain,
         notifyStorms = prefs[Keys.notifyStorms] ?: d.notifyStorms,
         notifyPollen = prefs[Keys.notifyPollen] ?: d.notifyPollen,
+        notifyAurora = prefs[Keys.notifyAurora] ?: d.notifyAurora,
         pollenFilter = prefs[Keys.pollenFilter]?.decodeList() ?: d.pollenFilter,
         hiddenTiles = prefs[Keys.hiddenTiles]?.decodeList() ?: d.hiddenTiles,
         pinnedTiles = prefs[Keys.pinnedTiles]?.decodeList() ?: d.pinnedTiles,
         mapShowWarnings = prefs[Keys.mapShowWarnings] ?: d.mapShowWarnings,
+        horizonExtend = prefs[Keys.horizonExtend] ?: d.horizonExtend,
+        confidenceBand = prefs[Keys.confidenceBand] ?: d.confidenceBand,
         notifiedAlerts = prefs[Keys.notifiedAlerts].decodeList(),
         lastRainNotify = prefs[Keys.lastRainNotify] ?: d.lastRainNotify,
         lastStormNotify = prefs[Keys.lastStormNotify] ?: d.lastStormNotify,
         lastPollenNotifyDate = prefs[Keys.lastPollenNotifyDate] ?: d.lastPollenNotifyDate,
+        lastAuroraNotify = prefs[Keys.lastAuroraNotify] ?: d.lastAuroraNotify,
     )
+}
+
+/** The five device-local bookkeeping keys live in their own DataStore (not backed up). */
+private val bookkeepingKeys: Set<Preferences.Key<*>> = setOf(
+    Keys.notifiedAlerts,
+    Keys.lastRainNotify,
+    Keys.lastStormNotify,
+    Keys.lastPollenNotifyDate,
+    Keys.lastAuroraNotify,
+)
+
+internal fun FfiAppSettings.withBookkeeping(state: Preferences): FfiAppSettings = copy(
+    notifiedAlerts = state[Keys.notifiedAlerts].decodeList(),
+    lastRainNotify = state[Keys.lastRainNotify] ?: lastRainNotify,
+    lastStormNotify = state[Keys.lastStormNotify] ?: lastStormNotify,
+    lastPollenNotifyDate = state[Keys.lastPollenNotifyDate] ?: lastPollenNotifyDate,
+    lastAuroraNotify = state[Keys.lastAuroraNotify] ?: lastAuroraNotify,
+)
+
+internal fun writePrefs(
+    target: MutablePreferences,
+    source: Preferences,
+    includeBookkeeping: Boolean,
+) {
+    source.asMap().forEach { (key, value) ->
+        if ((key in bookkeepingKeys) != includeBookkeeping) return@forEach
+        @Suppress("UNCHECKED_CAST")
+        target[key as Preferences.Key<Any>] = value as Any
+    }
+}
+
+/** Copy legacy bookkeeping keys that the new state store does not have yet. */
+@Suppress("UNCHECKED_CAST")
+internal fun copyMissingBookkeeping(target: MutablePreferences, source: Preferences) {
+    source.asMap().forEach { (key, value) ->
+        if (key in bookkeepingKeys && !target.asMap().containsKey(key)) {
+            target[key as Preferences.Key<Any>] = value as Any
+        }
+    }
+}
+
+@Suppress("UNCHECKED_CAST")
+private fun MutablePreferences.removeBookkeeping() {
+    bookkeepingKeys.forEach { key ->
+        remove(key as Preferences.Key<Any>)
+    }
 }
 
 /** DataStore-backed settings; tile/pollen mutations go through the Rust core. */
 class SettingsRepository(private val context: Context) {
     private val store: DataStore<Preferences> = context.settingsDataStore
+    private val stateStore: DataStore<Preferences> = context.stateDataStore
 
-    val settings: Flow<FfiAppSettings> = store.data.map { ffiSettingsFrom(it) }
+    /**
+     * v1.5.1 stored notification bookkeeping in `regenschirm_settings`. Move it
+     * once into the backup-excluded state store before any read or edit can
+     * strip the old keys.
+     */
+    private suspend fun migrateLegacyBookkeeping() {
+        val legacy = store.data.first()
+        if (bookkeepingKeys.none { it in legacy.asMap() }) return
+        stateStore.edit { state -> copyMissingBookkeeping(state, legacy) }
+        store.edit { prefs -> prefs.removeBookkeeping() }
+    }
+
+    val settings: Flow<FfiAppSettings> = flow {
+        migrateLegacyBookkeeping()
+        emitAll(combine(store.data, stateStore.data) { prefs, state ->
+            ffiSettingsFrom(prefs).withBookkeeping(state)
+        })
+    }
 
     suspend fun update(transform: (FfiAppSettings) -> FfiAppSettings) {
+        migrateLegacyBookkeeping()
+        val stateBefore = stateStore.data.first()
+        // Read and transform inside the DataStore edit so a concurrent write
+        // from another process (worker, app) is never clobbered by a stale
+        // snapshot.
+        var before: FfiAppSettings? = null
+        var after: FfiAppSettings? = null
         store.edit { prefs ->
-            val updated = transform(ffiSettingsFrom(prefs))
+            val current = ffiSettingsFrom(prefs).withBookkeeping(stateBefore)
+            val updated = transform(current)
             prefs.clear()
-            @Suppress("UNCHECKED_CAST")
-            updated.toPreferences().asMap().forEach { (key, value) ->
-                (prefs as MutablePreferences)[key as Preferences.Key<Any>] = value as Any
+            writePrefs(prefs, updated.toPreferences(), includeBookkeeping = false)
+            before = current
+            after = updated
+        }
+        val current = before ?: return
+        val updated = after ?: return
+        // Only touch the bookkeeping file when the transform actually changed it,
+        // so a settings edit never races another writer of the state file.
+        if (updated.notifiedAlerts != current.notifiedAlerts ||
+            updated.lastRainNotify != current.lastRainNotify ||
+            updated.lastStormNotify != current.lastStormNotify ||
+            updated.lastPollenNotifyDate != current.lastPollenNotifyDate ||
+            updated.lastAuroraNotify != current.lastAuroraNotify
+        ) {
+            val all = updated.toPreferences()
+            stateStore.edit { state ->
+                state.clear()
+                writePrefs(state, all, includeBookkeeping = true)
             }
         }
     }

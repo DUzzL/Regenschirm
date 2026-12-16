@@ -2,6 +2,7 @@ mod air;
 mod api;
 mod background;
 mod biowetter;
+mod flood;
 mod cache;
 mod fire_danger;
 mod history;
@@ -11,6 +12,7 @@ mod pollen;
 mod pressure;
 mod radar;
 mod report;
+mod search_provider;
 mod settings;
 mod storms;
 mod sun;
@@ -26,18 +28,23 @@ use settings::{Settings, APP_ID};
 use std::cell::Cell;
 use std::rc::Rc;
 
-fn main() {
+fn main() -> glib::ExitCode {
     // Dev builds need the build.rs-staged schema before the first setting read.
     settings::prepare_dev_schema();
     // Language must be chosen before gettext / GTK initialisation.
     let language = Settings::new().string("language");
     i18n::init(&language);
 
+    if std::env::args().any(|a| a == "--search-provider") {
+        let code = search_provider::run();
+        std::process::exit(if code == glib::ExitCode::SUCCESS { 0 } else { 1 });
+    }
+
     let background_mode = std::env::args().any(|a| a == "--background");
     let settings = Settings::new();
     // A stale autostart entry must not keep a hidden process alive.
     if background_mode && !settings.notifications_enabled() {
-        return;
+        return glib::ExitCode::SUCCESS;
     }
 
     let app = adw::Application::builder().application_id(APP_ID).build();
@@ -110,10 +117,13 @@ fn main() {
                 }
             }
             std::thread::spawn(cache::prune);
+            // Warm the Settings-portal clock-format lookup off the main thread
+            // so the first window build never blocks on the portal timeout.
+            std::thread::spawn(crate::units::prewarm_clock_format);
             background::start(app, settings.clone(), background_mode);
             widget::sync_on_startup(&settings);
         });
     }
 
-    let _ = app.run();
+    app.run()
 }

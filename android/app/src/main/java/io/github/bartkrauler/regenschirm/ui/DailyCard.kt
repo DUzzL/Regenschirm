@@ -49,6 +49,7 @@ internal val periodLabels = listOf("Morning", "Afternoon", "Evening")
 fun DailyCard(
     daily: List<FfiDailyRow>,
     tr: (String) -> String,
+    extended: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     if (daily.isEmpty()) return
@@ -76,6 +77,14 @@ fun DailyCard(
                     globalMin = globalMin,
                     globalSpan = span,
                     tr = tr,
+                )
+            }
+            if (extended) {
+                Text(
+                    text = tr("Days 4–10 · Open-Meteo/ECMWF"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
             }
         }
@@ -170,6 +179,13 @@ private fun DailyRow(
                 modifier = Modifier.padding(start = 32.dp, end = 12.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
+                day.precipRangeText?.let { range ->
+                    Text(
+                        text = "${tr("Precipitation range")} · $range",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 day.periods.forEachIndexed { index, period ->
                     val label = tr(periodLabels.getOrElse(index) { "" })
                     val parts = buildList {

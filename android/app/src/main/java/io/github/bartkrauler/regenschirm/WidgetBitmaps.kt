@@ -26,8 +26,20 @@ object WidgetRadarRenderer {
     const val SCOPE_PX = 320
     const val FRAME_PX = 200
 
-    /** Scope radius: the 50 km circle. */
+    /** Scope circle radius as a fraction of the bitmap size. */
     private const val SCOPE_RADIUS_FRAC = 0.47f
+
+    /**
+     * Ground radius in km the scope circle represents. Phone widgets request a
+     * 50 km crop for DWD but a 100 km crop for other providers; the bbox tells
+     * which. Null/unknown falls back to the classic 50 km scope.
+     */
+    fun scopeRadiusKm(overlay: FfiRadarOverlayImage?): Int {
+        if (overlay == null) return 50
+        val span = overlay.north - overlay.south
+        if (!span.isFinite() || span <= 0.0) return 50
+        return kotlin.math.round(span * 111.32 / 2.0).toInt().coerceAtLeast(1)
+    }
 
     fun render(
         snapshot: FfiWidgetSnapshot?,
@@ -43,7 +55,7 @@ object WidgetRadarRenderer {
         val size = sizePx.coerceAtLeast(64)
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        drawBackdrop(canvas, size, dark)
+        drawBackdrop(canvas, size, dark, scopeRadiusKm(overlay))
         overlay?.let { drawOverlay(canvas, size, it) }
         drawForeground(canvas, size, dark)
         return bitmap
@@ -110,7 +122,7 @@ object WidgetRadarRenderer {
         return Icon.createWithData(bytes, 0, bytes.size)
     }
 
-    private fun drawBackdrop(canvas: Canvas, size: Int, dark: Boolean) {
+    private fun drawBackdrop(canvas: Canvas, size: Int, dark: Boolean, radiusKm: Int = 50) {
         val center = size / 2f
         val innerRadius = size * SCOPE_RADIUS_FRAC
         val scopePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -134,8 +146,16 @@ object WidgetRadarRenderer {
             strokeWidth = max(1.5f, size * 0.006f)
             color = if (dark) Color.argb(60, 186, 230, 253) else Color.argb(70, 2, 132, 199)
         }
-        for (km in intArrayOf(15, 35)) {
-            canvas.drawCircle(center, center, innerRadius * km / 50f, ringPaint)
+        if (radiusKm > 150) {
+            // A national composite (~600 km) would shrink true-distance rings
+            // to centre dots; keep the classic visual rhythm instead.
+            for (frac in floatArrayOf(0.3f, 0.7f)) {
+                canvas.drawCircle(center, center, innerRadius * frac, ringPaint)
+            }
+        } else {
+            for (km in intArrayOf(15, 35)) {
+                if (km < radiusKm) canvas.drawCircle(center, center, innerRadius * km / radiusKm, ringPaint)
+            }
         }
         val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -162,8 +182,8 @@ object WidgetRadarRenderer {
         val width = overlay.width.toInt()
         val height = overlay.height.toInt()
         val rain = rgbaToBitmap(overlay.rgba, width, height) ?: return
-        // The radar bbox is the 50 km square; the inner scope circle is the
-        // 50 km ring, so the overlay maps to twice the inner radius.
+        // The scope circle represents the overlay bbox's own ground radius, so
+        // the square overlay maps onto the circle's bounding square.
         val center = size / 2f
         val side = size * SCOPE_RADIUS_FRAC * 2f
         val scale = minOf(side / width, side / height)

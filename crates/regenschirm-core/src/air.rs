@@ -37,11 +37,10 @@ impl AirResponse {
         for (ts, uv) in h.time.iter().zip(h.uv_index.iter()) {
             let Some(val) = (*uv).filter(|v| v.is_finite() && *v > 0.0) else { continue };
             let clock = ts.split('T').nth(1).unwrap_or("");
-            if clock.len() < 5 {
-                continue;
-            }
+            // Byte-boundary safe: a malformed multi-byte time must not panic.
+            let Some(clock5) = clock.get(..5) else { continue };
             if best.is_none_or(|(b, _)| val > b) {
-                best = Some((val, &clock[..5]));
+                best = Some((val, clock5));
             }
         }
         best.map(|(v, c)| (v, c.to_string()))
@@ -170,5 +169,19 @@ mod tests {
             uv_index: vec![Some(0.4), Some(6.8), Some(6.8)],
         });
         assert_eq!(r.today_uv_peak(), Some((6.8, "13:00".into())));
+    }
+
+    #[test]
+    fn today_uv_peak_skips_malformed_times_without_panicking() {
+        let mut r: AirResponse = serde_json::from_str(include_str!("../../../tests/fixtures/air.json")).unwrap();
+        r.hourly = Some(AirHourly {
+            time: vec![
+                "2026-06-21T12:5é".into(),
+                "2026-06-21T11".into(),
+                "2026-06-21T14:00".into(),
+            ],
+            uv_index: vec![Some(9.0), Some(9.0), Some(4.0)],
+        });
+        assert_eq!(r.today_uv_peak(), Some((4.0, "14:00".into())));
     }
 }

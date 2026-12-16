@@ -381,7 +381,9 @@ export function pickTopAlert(alertsResp, nowMs, de) {
         return null;
 
     const active = list.filter(a => {
-        if (!a?.expires)
+        if (!a || typeof a !== 'object')
+            return false;
+        if (!a.expires)
             return true;
         const exp = Date.parse(a.expires);
         return Number.isNaN(exp) || exp > nowMs;
@@ -692,7 +694,7 @@ export const UV_STATIONS = [
 ];
 
 export function pickUvPeak(dwdUvResp, airResp, lat, lon, nowMs = Date.now()) {
-    if (dwdUvResp?.content && typeof lat === 'number' && typeof lon === 'number' &&
+    if (Array.isArray(dwdUvResp?.content) && typeof lat === 'number' && typeof lon === 'number' &&
         lat >= 47.2 && lat <= 55.1 && lon >= 5.8 && lon <= 15.1) {
         let bestName = null;
         let bestDist = Infinity;
@@ -761,7 +763,7 @@ const POLLEN_NAMES = {
 const POLLEN_RANK = {'0': 0, '0-1': 1, '1': 2, '1-2': 3, '2': 4, '2-3': 5, '3': 6};
 
 export function pickPollenBadge(pollenResp, lat, lon, filterKeys, de) {
-    if (!pollenResp?.content || !Array.isArray(filterKeys) || filterKeys.length === 0)
+    if (!Array.isArray(pollenResp?.content) || !Array.isArray(filterKeys) || filterKeys.length === 0)
         return null;
     if (typeof lat !== 'number' || typeof lon !== 'number' ||
         lat < 47.2 || lat > 55.1 || lon < 5.8 || lon > 15.1)
@@ -805,7 +807,9 @@ export function pickPollenBadge(pollenResp, lat, lon, filterKeys, de) {
 }
 
 export function pointInRing(lat, lon, ring) {
-    if (!Array.isArray(ring) || ring.length < 3)
+    if (!Array.isArray(ring) || ring.length < 3 ||
+        !ring.every(p => Array.isArray(p) && p.length >= 2 &&
+            Number.isFinite(p[0]) && Number.isFinite(p[1])))
         return false;
     let inside = false;
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {

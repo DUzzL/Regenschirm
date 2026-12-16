@@ -14,8 +14,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.location.LocationListenerCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
@@ -43,6 +45,8 @@ private const val MAX_LAST_KNOWN_AGE_MS = 5 * 60 * 1000L
 private const val FRESH_FIX_TIMEOUT_MS = 4_000L
 /** Coarse fixes jitter up to ~2 km; only a real move should reset the dashboard. */
 const val COARSE_MOVE_THRESHOLD_KM = 3.0
+/** A fix older than this must not drive widgets, alerts or the startup fallback. */
+const val MAX_FIX_AGE_MS = 24 * 60 * 60 * 1000L
 
 /** Great-circle distance in km between two WGS84 coordinates. */
 fun distanceKm(aLat: Double, aLon: Double, bLat: Double, bLon: Double): Double {
@@ -101,20 +105,37 @@ class AndroidLocationProvider(private val context: Context) {
     private object LastKeys {
         val lat = doublePreferencesKey("last_lat")
         val lon = doublePreferencesKey("last_lon")
+        val at = longPreferencesKey("last_at")
+        val ip = booleanPreferencesKey("last_ip")
     }
 
-    suspend fun saveLast(location: DeviceLocation) {
+    suspend fun saveLast(location: DeviceLocation, atMs: Long = System.currentTimeMillis()) {
         context.locationDataStore.edit { prefs ->
             prefs[LastKeys.lat] = location.lat
             prefs[LastKeys.lon] = location.lon
+            prefs[LastKeys.at] = atMs
+            prefs[LastKeys.ip] = location.ip
         }
     }
 
-    suspend fun lastKnownStored(): DeviceLocation? {
+    /**
+     * Stored fallback fix. Older than [maxAgeMs] means the user likely moved
+     * since: a day-old fix must not drive widgets and warnings forever.
+     */
+    suspend fun lastKnownStored(maxAgeMs: Long = MAX_FIX_AGE_MS): DeviceLocation? =
+        lastKnownStoredTimed(maxAgeMs)?.first
+
+    /** Stored fallback fix with the time it was saved (ms since epoch). */
+    suspend fun lastKnownStoredTimed(
+        maxAgeMs: Long = MAX_FIX_AGE_MS,
+    ): Pair<DeviceLocation, Long>? {
         val prefs = context.locationDataStore.data.first()
         val lat = prefs[LastKeys.lat]
         val lon = prefs[LastKeys.lon]
-        return if (lat != null && lon != null) DeviceLocation(lat, lon) else null
+        val at = prefs[LastKeys.at]
+        if (lat == null || lon == null) return null
+        if (at != null && System.currentTimeMillis() - at > maxAgeMs) return null
+        return DeviceLocation(lat, lon, ip = prefs[LastKeys.ip] ?: false) to (at ?: 0L)
     }
 
     private fun hasCoarsePermission(): Boolean =
@@ -123,6 +144,13 @@ class AndroidLocationProvider(private val context: Context) {
         ) == PackageManager.PERMISSION_GRANTED
 
     private fun Location.toDevice(): DeviceLocation = DeviceLocation(latitude, longitude)
+
+    /** Wall-clock acquisition time of a system fix. */
+    private fun fixTimeMs(location: Location): Long {
+        if (location.time > 0L) return location.time
+        val age = locationAgeMs(location)
+        return if (age == Long.MAX_VALUE) System.currentTimeMillis() else System.currentTimeMillis() - age
+    }
 
     /**
      * Age of a fix, using the monotonic clock the system filled in. Robolectric
@@ -149,7 +177,7 @@ class AndroidLocationProvider(private val context: Context) {
      * rest. A coarse-permission fused request is throttled by the system, so
      * waiting for it alone used to burn the whole timeout on every start.
      */
-    private suspend fun freshFix(timeoutMs: Long = FRESH_FIX_TIMEOUT_MS): DeviceLocation? =
+    private suspend fun freshFix(timeoutMs: Long = FRESH_FIX_TIMEOUT_MS): Pair<DeviceLocation, Long>? =
         withTimeoutOrNull(timeoutMs) {
             suspendCancellableCoroutine { cont ->
                 val lock = Any()
@@ -181,13 +209,13 @@ class AndroidLocationProvider(private val context: Context) {
 
                 fun deliver(location: Location?) {
                     var finished = false
-                    var winner: DeviceLocation? = null
+                    var winner: Pair<DeviceLocation, Long>? = null
                     synchronized(lock) {
                         if (done) return
                         if (location != null) {
                             done = true
                             finished = true
-                            winner = location.toDevice()
+                            winner = location.toDevice() to fixTimeMs(location)
                         } else {
                             pending -= 1
                             if (pending <= 0) {
@@ -298,12 +326,14 @@ class AndroidLocationProvider(private val context: Context) {
         return best
     }
 
-    /**
-     * Newest fix the system already has, across all providers. Picking the
-     * first provider would return a stale cell-tower fix while GPS has a newer
-     * one. Null when the provider is missing or permission is missing.
-     */
-    fun lastKnownFix(): DeviceLocation? = bestSystemLocation()?.toDevice()
+    /** Newest system fix younger than [MAX_FIX_AGE_MS], across all providers. */
+    fun lastKnownFix(): DeviceLocation? = lastKnownFixTimed()?.first
+
+    /** Newest usable system fix together with its acquisition time (ms since epoch). */
+    fun lastKnownFixTimed(): Pair<DeviceLocation, Long>? =
+        bestSystemLocation()
+            ?.takeIf { locationAgeMs(it) <= MAX_FIX_AGE_MS }
+            ?.let { it.toDevice() to fixTimeMs(it) }
 
     /**
      * Best-effort current location. A fix younger than [MAX_LAST_KNOWN_AGE_MS]
@@ -319,22 +349,24 @@ class AndroidLocationProvider(private val context: Context) {
             val last = bestSystemLocation()
             if (last != null && locationAgeMs(last) <= MAX_LAST_KNOWN_AGE_MS) {
                 val fix = last.toDevice()
-                saveLast(fix)
+                saveLast(fix, fixTimeMs(last))
                 return@withContext fix
             }
-            freshFix()?.let { fix ->
-                saveLast(fix)
+            freshFix()?.let { (fix, at) ->
+                saveLast(fix, at)
                 return@withContext fix
             }
-            if (last != null) {
+            if (last != null && locationAgeMs(last) <= MAX_FIX_AGE_MS) {
                 val fix = last.toDevice()
-                saveLast(fix)
+                saveLast(fix, fixTimeMs(last))
                 return@withContext fix
             }
         }
         ipFallback?.invoke()?.let {
             val fix = DeviceLocation(it.lat, it.lon, it.city, ip = true)
-            saveLast(fix)
+            // Never let a coarse IP estimate overwrite a stored system fix.
+            val stored = lastKnownStored()
+            if (stored == null || stored.ip) saveLast(fix)
             return@withContext fix
         }
         lastKnownStored()

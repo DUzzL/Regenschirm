@@ -13,11 +13,11 @@ use crate::api::{
 use crate::pollen::distance_km;
 use crate::provider::ProviderId;
 use crate::provider::nws::compass_deg_pub;
-use crate::radar::{RadarFrameData, RadarFrames};
+use crate::radar::{Nowcast, RadarFrameData, RadarFrames};
 use crate::report::{ReportForecast, TextReport};
 use crate::uv::OfficialUvReport;
 use crate::warning_map::{WarningArea, WarningMap};
-use chrono::{DateTime, Duration, NaiveDate, Timelike, Utc};
+use chrono::{DateTime, Duration, FixedOffset, NaiveDate, Timelike, Utc};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -28,22 +28,56 @@ const BODY_LIMIT: u64 = 12 * 1024 * 1024;
 
 // ---- bilingual value helpers ({en, fr} wrappers everywhere) ----
 
-fn en_str(v: &Value) -> Option<String> {
+fn eccc_fr() -> bool {
+    matches!(crate::i18n::lang(), crate::i18n::Lang::Fr)
+}
+
+fn txt_lang(v: &Value, fr: bool) -> Option<String> {
     match v {
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
-        Value::Object(_) => v.get("en").and_then(en_str),
+        Value::Object(_) => {
+            let key = if fr { "fr" } else { "en" };
+            v.get(key)
+                .and_then(|x| txt_lang(x, fr))
+                .or_else(|| v.get("en").and_then(|x| txt_lang(x, false)))
+        }
         _ => None,
     }
 }
 
-fn en_f64(v: &Value) -> Option<f64> {
+fn num_lang(v: &Value, fr: bool) -> Option<f64> {
     match v {
         Value::Number(n) => n.as_f64(),
         Value::String(s) => s.parse().ok(),
-        Value::Object(_) => v.get("en").and_then(en_f64),
+        Value::Object(_) => {
+            let key = if fr { "fr" } else { "en" };
+            v.get(key)
+                .and_then(|x| num_lang(x, fr))
+                .or_else(|| v.get("en").and_then(|x| num_lang(x, false)))
+        }
         _ => None,
     }
+}
+
+fn en_str(v: &Value) -> Option<String> {
+    txt_lang(v, eccc_fr())
+}
+
+fn en_f64(v: &Value) -> Option<f64> {
+    num_lang(v, eccc_fr())
+}
+
+fn localized_field(p: &Value, base: &str, fr: bool) -> Option<String> {
+    let suffix = if fr { "fr" } else { "en" };
+    p.get(format!("{base}_{suffix}"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| {
+            p.get(format!("{base}_en"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
 }
 
 fn at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a Value> {
@@ -66,24 +100,38 @@ fn icon_from_text(text: &str, day: bool) -> (String, String) {
     let t = text.to_ascii_lowercase();
     let clear = if day { "clear-day" } else { "clear-night" };
     let partly = if day { "partly-cloudy-day" } else { "partly-cloudy-night" };
-    if t.contains("thunder") {
+    if t.contains("thunder") || t.contains("orage") || t.contains("tonnerre") {
         ("thunderstorm".into(), "thunderstorm".into())
-    } else if t.contains("snow") || t.contains("blizzard") {
+    } else if t.contains("snow") || t.contains("blizzard") || t.contains("neige") || t.contains("poudrerie") {
         ("snow".into(), "snow".into())
-    } else if t.contains("sleet") || t.contains("freezing") || t.contains("ice pellet") {
+    } else if t.contains("sleet") || t.contains("freezing") || t.contains("ice pellet")
+        || t.contains("grésil") || t.contains("verglas") || t.contains("verglaçante")
+    {
         ("sleet".into(), "sleet".into())
-    } else if t.contains("rain") || t.contains("shower") || t.contains("drizzle") {
+    } else if t.contains("rain") || t.contains("shower") || t.contains("drizzle")
+        || t.contains("pluie") || t.contains("averse") || t.contains("bruine")
+    {
         ("rain".into(), "rain".into())
-    } else if t.contains("fog") || t.contains("mist") || t.contains("haze") {
+    } else if t.contains("fog") || t.contains("mist") || t.contains("haze")
+        || t.contains("brouillard") || t.contains("brume")
+    {
         ("fog".into(), "fog".into())
-    } else if t.contains("sunny") || t.contains("clear") {
-        if t.contains("mainly") || t.contains("periods of sun") || t.contains("mix of sun") {
+    } else if t.contains("sunny") || t.contains("clear")
+        || t.contains("ensoleillé") || t.contains("dégagé") || (t.contains("clair") && !t.contains("éclaircie"))
+    {
+        if t.contains("mainly") || t.contains("periods of sun") || t.contains("mix of sun")
+            || t.contains("généralement") || t.contains("périodes de soleil") || t.contains("alternance")
+            || t.contains("éclaircie")
+        {
             ("dry".into(), partly.into())
         } else {
             ("dry".into(), clear.into())
         }
-    } else if t.contains("cloudy") || t.contains("overcast") {
-        if t.contains("mostly") || t.contains("mainly cloudy") {
+    } else if t.contains("cloudy") || t.contains("overcast") || t.contains("nuageux") || t.contains("couvert")
+    {
+        if t.contains("mostly") || t.contains("mainly cloudy")
+            || t.contains("généralement") || t.contains("surtout") || t.contains("couvert")
+        {
             ("dry".into(), "cloudy".into())
         } else {
             ("dry".into(), partly.into())
@@ -137,7 +185,7 @@ fn features_near(lat: f64, lon: f64, radius: f64) -> ApiResult<Vec<Value>> {
         &[
             ("bbox", format!("{},{},{},{}", lon - radius, lat - radius, lon + radius, lat + radius)),
             ("f", "json".to_string()),
-            ("lang", "en".to_string()),
+            ("lang", if eccc_fr() { "fr" } else { "en" }.to_string()),
             ("limit", "50".to_string()),
         ],
         BODY_LIMIT,
@@ -299,7 +347,7 @@ fn weather_from_feature(feature: &Value, lat: f64, lon: f64) -> Vec<WeatherRecor
 
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let feature = citypage(lat, lon)?;
-    Ok(WeatherResponse { weather: weather_from_feature(&feature, lat, lon), fallback: false })
+    Ok(WeatherResponse { weather: weather_from_feature(&feature, lat, lon), fallback: false, days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false, })
 }
 
 pub fn official_uv(lat: f64, lon: f64) -> ApiResult<Option<OfficialUvReport>> {
@@ -381,7 +429,7 @@ fn fetch_alert_features(lat: f64, lon: f64) -> ApiResult<Vec<Value>> {
         &[
             ("bbox", format!("{},{},{},{}", lon - 2.0, lat - 2.0, lon + 2.0, lat + 2.0)),
             ("f", "json".to_string()),
-            ("lang", "en".to_string()),
+            ("lang", if eccc_fr() { "fr" } else { "en" }.to_string()),
             ("limit", "50".to_string()),
         ],
         BODY_LIMIT,
@@ -405,10 +453,11 @@ fn alert_severity(props: &Value) -> &'static str {
     }
 }
 
-fn alert_from_feature(f: &Value, lat: f64, lon: f64) -> Option<crate::api::Alert> {
+fn alert_from_feature_lang(f: &Value, lat: f64, lon: f64, fr: bool) -> Option<crate::api::Alert> {
     let p = props(f);
     let get_str = |k: &str| p.get(k).and_then(|v| v.as_str()).map(|s| s.to_string());
-    let fid = get_str("feature_id").unwrap_or_default();
+    // Without a provider id two alerts collapse into one notification key.
+    let fid = get_str("feature_id").filter(|s| !s.is_empty())?;
     Some(crate::api::Alert {
         id: crate::provider::fnv1a_id(&fid),
         severity: Some(alert_severity(p).to_string()),
@@ -418,44 +467,53 @@ fn alert_from_feature(f: &Value, lat: f64, lon: f64) -> Option<crate::api::Alert
         expires: get_str("expiration_datetime")
             .map(|ts| crate::provider::to_local_rfc3339(&ts, ProviderId::Eccc, lat, lon)),
         event_de: None,
-        event_en: get_str("alert_name_en"),
+        event_en: localized_field(p, "alert_name", fr),
         headline_de: None,
-        headline_en: get_str("alert_short_name_en").or_else(|| get_str("alert_name_en")),
+        headline_en: localized_field(p, "alert_short_name", fr)
+            .or_else(|| localized_field(p, "alert_name", fr)),
         description_de: None,
-        description_en: get_str("alert_text_en"),
+        description_en: localized_field(p, "alert_text", fr),
         instruction_de: None,
         instruction_en: None,
         source: crate::api::AlertSource::Dwd,
         is_civil: Some(false),
         alert_source_label: Some("ECCC".to_string()),
         external_id: Some(fid),
-        area_desc: get_str("feature_name_en"),
+        area_desc: localized_field(p, "feature_name", fr),
         sender_name: Some("Environment Canada".to_string()),
         is_cancel: false,
     })
 }
 
-pub fn alerts(lat: f64, lon: f64) -> ApiResult<crate::api::AlertsResponse> {
-    let features = fetch_alert_features(lat, lon)?;
+fn alert_from_feature(f: &Value, lat: f64, lon: f64) -> Option<crate::api::Alert> {
+    alert_from_feature_lang(f, lat, lon, eccc_fr())
+}
+
+fn alerts_from_features(features: &[Value], lat: f64, lon: f64) -> Vec<crate::api::Alert> {
     let mut out = Vec::new();
-    for f in &features {
+    for f in features {
         let polys = crate::warning_map::geojson_polygons(f);
-        if !polys.is_empty() && !crate::warning_map::point_in_polys(lat, lon, &polys) {
+        // No polygon means no verifiable area (same rule as MET Norway).
+        if polys.is_empty() || !crate::warning_map::point_in_polys(lat, lon, &polys) {
             continue;
         }
         out.extend(alert_from_feature(f, lat, lon));
     }
+    out
+}
+
+pub fn alerts(lat: f64, lon: f64) -> ApiResult<crate::api::AlertsResponse> {
+    let features = fetch_alert_features(lat, lon)?;
     Ok(crate::api::AlertsResponse {
-        alerts: out,
+        alerts: alerts_from_features(&features, lat, lon),
         location: None,
         civil_failed: false,
     })
 }
 
-pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
-    let features = fetch_alert_features(lat, lon)?;
+fn warning_map_from_features(features: &[Value], lat: f64, lon: f64, fr: bool) -> WarningMap {
     let mut areas = Vec::new();
-    for f in &features {
+    for f in features {
         let polys = crate::warning_map::geojson_polygons(f);
         if polys.is_empty() {
             continue;
@@ -465,11 +523,11 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
         let severity = alert_severity(p);
         let (r, g, b) = crate::alerts::severity_color(Some(severity));
         areas.push(WarningArea {
-            event: get_str("alert_name_en").unwrap_or_default(),
+            event: localized_field(p, "alert_name", fr).unwrap_or_default(),
             severity: severity.to_string(),
             color: (r, g, b),
-            headline: get_str("alert_short_name_en").unwrap_or_default(),
-            description: get_str("alert_text_en").unwrap_or_default(),
+            headline: localized_field(p, "alert_short_name", fr).unwrap_or_default(),
+            description: localized_field(p, "alert_text", fr).unwrap_or_default(),
             instruction: None,
             expires: get_str("expiration_datetime")
                 .map(|ts| crate::provider::to_local_rfc3339(&ts, ProviderId::Eccc, lat, lon)),
@@ -477,7 +535,12 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
         });
     }
     areas.sort_by_key(|a| crate::alerts::severity_rank(Some(&a.severity)));
-    Ok(WarningMap { areas })
+    WarningMap { areas }
+}
+
+pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
+    let features = fetch_alert_features(lat, lon)?;
+    Ok(warning_map_from_features(&features, lat, lon, eccc_fr()))
 }
 
 // ---- climate-daily history ----
@@ -537,6 +600,7 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
             rec(15, num("MAX_TEMPERATURE"), num("TOTAL_PRECIPITATION")),
         ],
         fallback: false,
+        days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false,
     }))
 }
 
@@ -551,47 +615,121 @@ fn wms_url(layer: &str, bbox: (f64, f64, f64, f64), time: DateTime<Utc>) -> Stri
 }
 
 pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
-    let radius = crate::settings::radar_radius_m(coverage) as f64;
-    let (min_x, min_y, max_x, max_y, north, south, west, east) =
-        crate::provider::wms_mercator_box(lat, lon, radius);
-    let bbox = (min_x, min_y, max_x, max_y);
     let now = Utc::now();
     let floor6 = now - Duration::minutes(now.minute() as i64 % 6) - Duration::seconds(now.second() as i64);
-    let mut jobs: Vec<(DateTime<Utc>, &'static str, bool)> = Vec::new();
+    let mut jobs: Vec<(DateTime<Utc>, &'static str)> = Vec::new();
     for i in (0..20).rev() {
-        jobs.push((floor6 - Duration::minutes(6 * i), "RADAR_1KM_RRAI", false));
+        jobs.push((floor6 - Duration::minutes(6 * i), "RADAR_1KM_RRAI"));
     }
     for i in 1..=10 {
-        jobs.push((floor6 + Duration::minutes(6 * i), "Radar_1km_RainPrecipRate-Extrapolation", true));
+        jobs.push((floor6 + Duration::minutes(6 * i), "Radar_1km_RainPrecipRate-Extrapolation"));
     }
-    let frames: Vec<(String, RadarFrameData)> = std::thread::scope(|scope| {
-        jobs.iter().map(|(t, layer, _)| {
-            let url = wms_url(layer, bbox, *t);
-            scope.spawn(move || {
-                let bytes = crate::provider::cached_get_bytes(
-                    &url, &[], 4 * 1024 * 1024, std::time::Duration::from_secs(300),
-                ).ok()?;
-                Some((crate::provider::to_local_rfc3339(
-                    &t.to_rfc3339(), ProviderId::Eccc, lat, lon,
-                ), RadarFrameData::Png {
-                    bytes, north, south, west, east,
-                }))
-            })
-        }).collect::<Vec<_>>()
-        .into_iter()
-        .map(|h| h.join().unwrap_or(None))
-        .flatten()
-        .collect()
-    });
+    let frames = fetch_frames(lat, lon, coverage, &jobs);
     if frames.is_empty() {
         return Err("ECCC radar unavailable".into());
     }
     Ok(RadarFrames { frames, has_forecast: true })
 }
 
+/// Rain within the next hour from the radar's extrapolated frames.
+///
+/// Only the current three frames plus the ten extrapolated ones are fetched;
+/// a foreground map fetch shares the overlapping bodies through the
+/// short-lived response cache.
+pub fn rain_nowcast(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    now: DateTime<Utc>,
+) -> ApiResult<Option<Nowcast>> {
+    let floor6 = now - Duration::minutes(now.minute() as i64 % 6) - Duration::seconds(now.second() as i64);
+    let mut jobs: Vec<(DateTime<Utc>, &'static str)> = Vec::new();
+    for i in (0..3).rev() {
+        jobs.push((floor6 - Duration::minutes(6 * i), "RADAR_1KM_RRAI"));
+    }
+    for i in 1..=10 {
+        jobs.push((floor6 + Duration::minutes(6 * i), "Radar_1km_RainPrecipRate-Extrapolation"));
+    }
+    let frames = fetch_frames(lat, lon, coverage, &jobs);
+    if frames.is_empty() {
+        return Err("ECCC radar unavailable".into());
+    }
+    Ok(nowcast_from_frames(&frames, lat, lon, now))
+}
+
+fn fetch_frames(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    jobs: &[(DateTime<Utc>, &'static str)],
+) -> Vec<(String, RadarFrameData)> {
+    let radius = crate::settings::radar_radius_m(coverage) as f64;
+    let (min_x, min_y, max_x, max_y, north, south, west, east) =
+        crate::provider::wms_mercator_box(lat, lon, radius);
+    let bbox = (min_x, min_y, max_x, max_y);
+    crate::provider::map_ordered(jobs, 6, |(t, layer)| {
+        let url = wms_url(layer, bbox, *t);
+        let bytes = crate::provider::cached_get_bytes(
+            &url, &[], 4 * 1024 * 1024, std::time::Duration::from_secs(300),
+        ).ok()?;
+        Some((crate::provider::to_local_rfc3339(
+            &t.to_rfc3339(), ProviderId::Eccc, lat, lon,
+        ), RadarFrameData::Png {
+            bytes, north, south, west, east,
+        }))
+    }).into_iter().flatten().collect()
+}
+
+fn nowcast_from_frames(
+    frames: &[(String, RadarFrameData)],
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> Option<Nowcast> {
+    let mut samples: Vec<(DateTime<FixedOffset>, i16)> = frames.iter().filter_map(|(ts, data)| {
+        let ts = crate::api::parse_ts(ts)?;
+        let RadarFrameData::Png { bytes, north, south, west, east } = data else { return None };
+        let img = crate::radar::overlay_from_png(bytes, *north, *south, *west, *east, true)?;
+        let wet = crate::radar::overlay_is_wet(&img, lat, lon)?;
+        Some((ts, if wet { 10 } else { 0 }))
+    }).collect();
+    if samples.is_empty() {
+        return None;
+    }
+    samples.sort_by_key(|(ts, _)| *ts);
+    // The extrapolation covers one hour only; the shared "dry for two hours"
+    // wording would overstate it, so dry weather keeps the line hidden.
+    match crate::radar::nowcast_from_samples(samples, now) {
+        Some(Nowcast::Raining { ends_at }) => Some(Nowcast::Raining { ends_at }),
+        Some(Nowcast::Starting { starts_in_min, ends_at }) => Some(Nowcast::Starting { starts_in_min, ends_at }),
+        Some(Nowcast::Dry) | None => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn radar_nowcast_reads_wet_pixels_from_the_fixture() {
+        let bytes = include_bytes!("../../../../tests/fixtures/eccc_radar_frame.png").to_vec();
+        let (north, south, west, east) = crate::radar::mercator_m_bbox_to_latlon(
+            -9_113_296.287742589, 5_135_478.077861387, -8_560_453.987542279, 5_688_320.378061695,
+        );
+        let now = crate::api::parse_ts("2026-12-14T21:00:00Z").unwrap().with_timezone(&Utc);
+        let frame = |minutes: i64| {
+            let ts = crate::provider::to_local_rfc3339(
+                &(now + Duration::minutes(minutes)).to_rfc3339(), ProviderId::Eccc, 43.65, -79.38,
+            );
+            (ts, RadarFrameData::Png { bytes: bytes.clone(), north, south, west, east })
+        };
+        let frames = vec![frame(-12), frame(-6), frame(0), frame(6), frame(12)];
+        let rainy = nowcast_from_frames(&frames, 43.64949, -79.37815, now);
+        assert!(matches!(rainy, Some(Nowcast::Raining { .. })), "{rainy:?}");
+        // A transparent point stays quiet: one hour of extrapolation must not
+        // claim the shared two-hour dry wording.
+        assert_eq!(nowcast_from_frames(&frames, 43.40334, -80.08623, now), None);
+    }
 
     #[test]
     fn parses_citypage_fixture() {
@@ -664,6 +802,28 @@ mod tests {
     }
 
     #[test]
+    fn polygonless_alerts_are_skipped() {
+        let v: Value = serde_json::from_str(include_str!("../../../../tests/fixtures/eccc_alerts.json")).unwrap();
+        let with_poly = v["features"][0].clone();
+        let mut polygonless = with_poly.clone();
+        polygonless["geometry"] = Value::Null;
+        let features = vec![with_poly.clone(), polygonless];
+        let polygons = crate::warning_map::geojson_polygons(&with_poly);
+        assert!(!polygons.is_empty());
+        // Inside the polygon: only the polygon-bearing alert survives.
+        let inside = polygons[0].bbox;
+        let (lat, lon) = ((inside.0 + inside.1) / 2.0, (inside.2 + inside.3) / 2.0);
+        let alerts = alerts_from_features(&features, lat, lon);
+        assert_eq!(alerts.len(), 1);
+        // Far away: the polygon-less alert must not appear either.
+        assert!(alerts_from_features(&features, 0.0, 0.0).is_empty());
+        // An alert without a provider id cannot be deduplicated; skip it.
+        let mut no_id = with_poly.clone();
+        no_id["properties"].as_object_mut().unwrap().remove("feature_id");
+        assert!(alert_from_feature(&no_id, lat, lon).is_none());
+    }
+
+    #[test]
     fn uv_days_use_local_dates() {
         let v: Value = serde_json::from_str(include_str!("../../../../tests/fixtures/eccc_citypage.json")).unwrap();
         let report = uv_from_feature(&v["features"][0], 43.65, -79.38).expect("UV report");
@@ -678,5 +838,35 @@ mod tests {
         assert_eq!(icon_from_text("Chance of showers", true).0, "rain");
         assert_eq!(icon_from_text("Mainly sunny", false).1, "partly-cloudy-night");
         assert_eq!(icon_from_text("Blowing snow", true).0, "snow");
+        // French citypage texts (UI language French).
+        assert_eq!(icon_from_text("Possibilité d'averses", true).0, "rain");
+        assert_eq!(icon_from_text("Neige", true).0, "snow");
+        assert_eq!(icon_from_text("Orage", true).0, "thunderstorm");
+        assert_eq!(icon_from_text("Ensoleillé", true).1, "clear-day");
+        assert_eq!(icon_from_text("Généralement nuageux", true).1, "cloudy");
+        assert_eq!(icon_from_text("Nuageux avec éclaircies", true).1, "partly-cloudy-day");
+        assert_eq!(icon_from_text("Ensoleillé avec quelques éclaircies", true).1, "partly-cloudy-day");
+        assert_eq!(icon_from_text("Ciel dégagé", false).1, "clear-night");
+    }
+
+    #[test]
+    fn french_selection_uses_fr_wrappers_and_alert_fields() {
+        let v: Value = serde_json::from_str(include_str!("../../../../tests/fixtures/eccc_citypage.json")).unwrap();
+        let feature = &v["features"][0];
+        let fr_text = txt_lang(&feature["properties"]["name"], true);
+        let en_text = txt_lang(&feature["properties"]["name"], false);
+        assert!(fr_text.is_some() && en_text.is_some());
+        let alerts: Value = serde_json::from_str(include_str!("../../../../tests/fixtures/eccc_alerts.json")).unwrap();
+        let en = alert_from_feature_lang(&alerts["features"][0], 43.65, -79.38, false).unwrap();
+        let fr = alert_from_feature_lang(&alerts["features"][0], 43.65, -79.38, true).unwrap();
+        assert_eq!(en.event_en.as_deref(), Some("special weather statement"));
+        assert_eq!(fr.event_en.as_deref(), Some("bulletin météorologique spécial"));
+        assert!(fr.description_en.as_deref().is_some_and(|t| t.contains("Beaucoup de pluie")));
+        assert_eq!(fr.headline_en.as_deref(), Some("Météorologique spécial"));
+        assert_eq!(fr.area_desc.as_deref(), Some("Burgeo - Ramea"));
+        let map_en = warning_map_from_features(alerts["features"].as_array().unwrap(), 43.65, -79.38, false);
+        let map_fr = warning_map_from_features(alerts["features"].as_array().unwrap(), 43.65, -79.38, true);
+        assert_eq!(map_en.areas[0].event, "special weather statement");
+        assert_eq!(map_fr.areas[0].event, "bulletin météorologique spécial");
     }
 }

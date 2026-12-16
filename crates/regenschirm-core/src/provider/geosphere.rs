@@ -96,7 +96,7 @@ fn derive_icon(precip: Option<f64>, snow: Option<f64>, cape: Option<f64>, cloud:
 
 // ---- forecast (AROME NWP, 61 h hourly) ----
 
-const NWP_PARAMS: &str = "2t,rain,sf,tp,10u,10v,10fg,2r,tcc,msl,ssrd,sund,cape";
+const NWP_PARAMS: &str = "2t,rain,sf,tp,10u,10v,10fg,2r,tcc,ssrd,sund,cape";
 
 fn parse_nwp(body: &str, lat: f64, lon: f64) -> ApiResult<Vec<WeatherRecord>> {
     let resp: TsResp = serde_json::from_str(body).map_err(|e| format!("parse failed: {e}"))?;
@@ -154,7 +154,7 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
         BODY_LIMIT,
     )?;
     let text = String::from_utf8_lossy(&body).into_owned();
-    Ok(WeatherResponse { weather: parse_nwp(&text, lat, lon)?, fallback: false })
+    Ok(WeatherResponse { weather: parse_nwp(&text, lat, lon)?, fallback: false, days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false, })
 }
 
 // ---- current weather from the nearest TAWES station ----
@@ -262,14 +262,7 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     )?;
     let temp = at(param(&resp, "TL"), 0);
     let rh = at(param(&resp, "RF"), 0);
-    let dew_point = match (temp, rh) {
-        (Some(t), Some(r)) if r > 0.0 => {
-            // Magnus formula.
-            let a = (r / 100.0).ln() + 17.27 * t / (237.7 + t);
-            Some(237.7 * a / (17.27 - a))
-        }
-        _ => None,
-    };
+    let dew_point = super::dew_point_c(temp, rh);
     let dist_m = distance_km(lat, lon, station.lat, station.lon) * 1000.0;
     let precip = at(param(&resp, "RR"), 0);
     let (condition, icon) = crate::provider::current_icon(
@@ -345,12 +338,14 @@ fn nowcast_from_series(series: &[(String, f64)], lat: f64, lon: f64, now: DateTi
     // INCA `rr` is the precipitation sum per 15-minute interval (kg/m² = mm).
     let mut samples: Vec<(DateTime<chrono::FixedOffset>, i16)> = Vec::new();
     for (ts, amount) in series {
-        let parsed = crate::api::parse_ts(ts)
-            .map(|p| crate::provider::to_local_dt(p.with_timezone(&Utc), ProviderId::GeoSphere, lat, lon))?;
+        let Some(parsed) = crate::api::parse_ts(ts)
+            .map(|p| crate::provider::to_local_dt(p.with_timezone(&Utc), ProviderId::GeoSphere, lat, lon)) else {
+            continue;
+        };
         if parsed.with_timezone(&Utc) < now - chrono::Duration::minutes(30) {
             continue;
         }
-        samples.push((parsed, (amount * 100.0).round() as i16));
+        samples.push((parsed, (amount * 100.0 / 3.0).round() as i16));
     }
     if samples.len() < 2 {
         return None;
@@ -360,21 +355,45 @@ fn nowcast_from_series(series: &[(String, f64)], lat: f64, lon: f64, now: DateTi
 
 // ---- ZAMG warnings (EPSG:31287 polygons) ----
 
+/// Per-coordinate warnings: carries the localized text for the alerts list.
 #[derive(Debug, Deserialize)]
 struct ZamgResp {
-    #[serde(default)]
-    geometry: Option<ZamgGeom>,
     #[serde(default)]
     properties: ZamgProps,
 }
 
+/// National current warning status: one feature per warning with the merged
+/// municipality MultiPolygon, but no text (only type/level/validity).
 #[derive(Debug, Default, Deserialize)]
-struct ZamgGeom {
-    #[serde(default, rename = "type")]
-    kind: String,
+struct WarnstatusResp {
     #[serde(default)]
-    coordinates: serde_json::Value,
+    features: Vec<WarnstatusFeature>,
 }
+
+#[derive(Debug, Default, Deserialize)]
+struct WarnstatusFeature {
+    #[serde(default)]
+    geometry: Option<serde_json::Value>,
+    #[serde(default)]
+    properties: WarnstatusProps,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct WarnstatusProps {
+    #[serde(default)]
+    warnid: String,
+    #[serde(default)]
+    wtype: Option<i64>,
+    #[serde(default)]
+    wlevel: Option<i64>,
+    // The OpenAPI documents epoch seconds as strings, the live feed sends
+    // numbers; accept both.
+    #[serde(default)]
+    end: Option<serde_json::Value>,
+}
+
+const WARNSTATUS_URL: &str = "https://warnungen.zamg.at/wsapp/api/getWarnstatus";
+const WARNSTATUS_BODY_LIMIT: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, Default, Deserialize)]
 struct ZamgProps {
@@ -426,11 +445,15 @@ struct ZamgRaw {
     end: Option<String>,
 }
 
-fn zamg_lang() -> &'static str {
-    match crate::i18n::lang() {
+fn zamg_lang_for(lang: crate::i18n::Lang) -> &'static str {
+    match lang {
         crate::i18n::Lang::De => "de",
         _ => "en",
     }
+}
+
+fn zamg_lang() -> &'static str {
+    zamg_lang_for(crate::i18n::lang())
 }
 
 fn fetch_zamg(lat: f64, lon: f64) -> ApiResult<ZamgResp> {
@@ -448,9 +471,42 @@ fn fetch_zamg(lat: f64, lon: f64) -> ApiResult<ZamgResp> {
     serde_json::from_slice(&body).map_err(|e| format!("parse failed: {e}"))
 }
 
-fn epoch_rfc3339(epoch_str: &str) -> Option<String> {
-    let secs: i64 = epoch_str.trim().parse().ok()?;
+fn epoch_secs_rfc3339(secs: i64) -> Option<String> {
     DateTime::<Utc>::from_timestamp(secs, 0).map(|d| d.to_rfc3339())
+}
+
+fn epoch_rfc3339(epoch_str: &str) -> Option<String> {
+    epoch_str.trim().parse::<i64>().ok().and_then(epoch_secs_rfc3339)
+}
+
+/// Epoch seconds carried as a JSON number (live feed) or string (docs example).
+fn epoch_value(value: &serde_json::Value) -> Option<i64> {
+    value.as_i64().or_else(|| value.as_str()?.trim().parse().ok())
+}
+
+/// WarnAPI `WarnLevel`: 1=yellow, 2=orange, 3=red (4 kept for older feeds).
+fn severity_for_level(level: Option<i64>) -> &'static str {
+    match level.unwrap_or(1) {
+        4 => "extreme",
+        3 => "severe",
+        2 => "moderate",
+        _ => "minor",
+    }
+}
+
+/// WarnAPI `WarnType`: 1=storm, 2=rain, 3=snow, 4=black ice,
+/// 5=thunderstorm, 6=heat, 7=cold.
+fn warn_type_label(wtype: Option<i64>) -> String {
+    match wtype {
+        Some(1) => crate::i18n::tr("Storm"),
+        Some(2) => crate::i18n::tr("Rain"),
+        Some(3) => crate::i18n::tr("Snow"),
+        Some(4) => crate::i18n::tr("Black ice"),
+        Some(5) => crate::i18n::tr("Thunderstorm"),
+        Some(6) => crate::i18n::tr("Heat"),
+        Some(7) => crate::i18n::tr("Cold"),
+        _ => crate::i18n::tr("Weather warning"),
+    }
 }
 
 pub fn alerts(lat: f64, lon: f64) -> ApiResult<crate::api::AlertsResponse> {
@@ -460,13 +516,11 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<crate::api::AlertsResponse> {
     let mut alerts = Vec::new();
     for item in &resp.properties.warnings {
         let w = &item.properties;
-        let severity = match w.warnstufeid.unwrap_or(1) {
-            4 => "extreme",
-            3 => "severe",
-            2 => "moderate",
-            _ => "minor",
+        // Without a provider id two alerts collapse into one notification key.
+        if w.warnid == 0 {
+            continue;
         }
-        .to_string();
+        let severity = severity_for_level(w.warnstufeid).to_string();
         let (onset, expires) = match &w.rawinfo {
             Some(raw) => (
                 raw.start.as_deref()
@@ -509,122 +563,94 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<crate::api::AlertsResponse> {
     })
 }
 
-/// EPSG:31287 (MGI / Austria Lambert) inverse, Bessel ellipsoid.
-fn lcc31287_inverse(x: f64, y: f64) -> (f64, f64) {
-    let a: f64 = 6377397.155;
-    let f: f64 = 1.0 / 299.1528128;
-    let e2: f64 = f * (2.0 - f);
-    let e: f64 = e2.sqrt();
-    let lat1 = 46.0f64.to_radians();
-    let lat2 = 49.0f64.to_radians();
-    let lat0 = 47.5f64.to_radians();
-    // Central meridian 31° Ferro = 13.3333° Greenwich.
-    let lon0: f64 = (31.0f64 - 17.6666666667f64).to_radians();
-    let (x0, y0) = (400_000.0, 400_000.0);
-    let m = |phi: f64| phi.cos() / (1.0 - e2 * phi.sin().powi(2)).sqrt();
-    let t = |phi: f64| {
-        (std::f64::consts::FRAC_PI_4 - phi / 2.0).tan()
-            / ((1.0 - e * phi.sin()) / (1.0 + e * phi.sin())).powf(e / 2.0)
-    };
-    let n = (m(lat1) / m(lat2)).ln() / (t(lat1) / t(lat2)).ln();
-    let big_f = m(lat1) / (n * t(lat1).powf(n));
-    let rho0 = a * big_f * t(lat0).powf(n);
-    let rho = ((x - x0).powi(2) + (rho0 - (y - y0)).powi(2)).sqrt();
-    let theta = (x - x0).atan2(rho0 - (y - y0));
-    let tt = (rho / (a * big_f)).powf(1.0 / n);
-    let mut phi = std::f64::consts::FRAC_PI_2 - 2.0 * tt.atan();
-    for _ in 0..12 {
-        phi = std::f64::consts::FRAC_PI_2
-            - 2.0 * (tt * ((1.0 - e * phi.sin()) / (1.0 + e * phi.sin())).powf(e / 2.0)).atan();
-    }
-    (phi.to_degrees(), (lon0 + theta / n).to_degrees())
-}
-
-fn convert_ring(coords: &serde_json::Value) -> Option<Vec<(f64, f64)>> {
+fn project_ring(coords: &serde_json::Value) -> Option<Vec<(f64, f64)>> {
     let pts = coords.as_array()?;
     let mut ring = Vec::with_capacity(pts.len());
     for p in pts {
         let xy = p.as_array()?;
         let (x, y) = (xy.first()?.as_f64()?, xy.get(1)?.as_f64()?);
-        ring.push(lcc31287_inverse(x, y));
+        ring.push(crate::provider::projection::lcc31287_inverse(x, y));
     }
     (ring.len() >= 3).then_some(ring)
 }
 
-fn zamg_polygons(resp: &ZamgResp) -> Vec<WarningPoly> {
-    let Some(geom) = &resp.geometry else { return Vec::new() };
-    let mut polys = Vec::new();
-    let mut add_rings = |coords: &serde_json::Value| {
-        if let Some(arr) = coords.as_array() {
-            for poly in arr {
-                if let Some(rings_arr) = poly.as_array() {
-                    // rings_arr[0] is the exterior ring.
-                    if let Some(outer) = rings_arr.first().and_then(convert_ring) {
-                        let mut rings = vec![outer];
-                        for hole in rings_arr.iter().skip(1) {
-                            if let Some(r) = convert_ring(hole) {
-                                rings.push(r);
-                            }
-                        }
-                        if let Some(first) = rings.first() {
-                            let (mut min_lat, mut max_lat) = (f64::INFINITY, f64::NEG_INFINITY);
-                            let (mut min_lon, mut max_lon) = (f64::INFINITY, f64::NEG_INFINITY);
-                            for &(la, lo) in first {
-                                min_lat = min_lat.min(la);
-                                max_lat = max_lat.max(la);
-                                min_lon = min_lon.min(lo);
-                                max_lon = max_lon.max(lo);
-                            }
-                            polys.push(WarningPoly {
-                                bbox: (min_lat, max_lat, min_lon, max_lon),
-                                rings,
-                            });
-                        }
-                    }
-                }
-            }
+fn project_rings(coords: &serde_json::Value) -> Option<Vec<Vec<(f64, f64)>>> {
+    let rings_arr = coords.as_array()?;
+    let mut rings = vec![project_ring(rings_arr.first()?)?];
+    for hole in rings_arr.iter().skip(1) {
+        if let Some(r) = project_ring(hole) {
+            rings.push(r);
         }
-    };
-    match geom.kind.as_str() {
-        "MultiPolygon" => add_rings(&geom.coordinates),
-        "Polygon" => {
-            // Wrap a single polygon as a one-element multipolygon.
-            let wrapped = serde_json::json!([geom.coordinates.clone()]);
-            add_rings(&wrapped);
-        }
-        _ => {}
     }
-    polys
+    Some(rings)
+}
+
+/// Project a WarnAPI MultiPolygon/Polygon from EPSG:31287 to WGS84.
+fn projected_polygons(geometry: &serde_json::Value) -> Vec<WarningPoly> {
+    let kind = geometry.get("type").and_then(|t| t.as_str()).unwrap_or("");
+    let Some(coords) = geometry.get("coordinates") else { return Vec::new() };
+    let polygons: Vec<Vec<Vec<(f64, f64)>>> = match kind {
+        "Polygon" => project_rings(coords).into_iter().collect(),
+        "MultiPolygon" => coords
+            .as_array()
+            .map(|arr| arr.iter().filter_map(project_rings).collect())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    polygons
+        .into_iter()
+        .filter_map(|rings| {
+            let first = rings.first()?;
+            let (mut min_lat, mut max_lat) = (f64::INFINITY, f64::NEG_INFINITY);
+            let (mut min_lon, mut max_lon) = (f64::INFINITY, f64::NEG_INFINITY);
+            for &(la, lo) in first {
+                min_lat = min_lat.min(la);
+                max_lat = max_lat.max(la);
+                min_lon = min_lon.min(lo);
+                max_lon = max_lon.max(lo);
+            }
+            Some(WarningPoly { bbox: (min_lat, max_lat, min_lon, max_lon), rings })
+        })
+        .collect()
+}
+
+fn fetch_warnstatus() -> ApiResult<WarnstatusResp> {
+    let body = crate::provider::http_cache::revalidating_get(
+        WARNSTATUS_URL,
+        WARNSTATUS_BODY_LIMIT,
+    )?;
+    serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}"))
 }
 
 pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
-    let resp = fetch_zamg(lat, lon)?;
-    let polys = zamg_polygons(&resp);
-    if polys.is_empty() {
-        return Ok(WarningMap::default());
-    }
+    let resp = fetch_warnstatus()?;
     let mut areas = Vec::new();
-    for item in &resp.properties.warnings {
-        let w = &item.properties;
-        let severity = match w.warnstufeid.unwrap_or(1) {
-            4 => "extreme",
-            3 => "severe",
-            2 => "moderate",
-            _ => "minor",
-        };
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for feature in &resp.features {
+        let p = &feature.properties;
+        if p.warnid.is_empty() || !seen.insert(p.warnid.clone()) {
+            continue;
+        }
+        let Some(geometry) = &feature.geometry else { continue };
+        let polys = projected_polygons(geometry);
+        if polys.is_empty() {
+            continue;
+        }
+        let severity = severity_for_level(p.wlevel);
         let (r, g, b) = crate::alerts::severity_color(Some(severity));
+        let label = warn_type_label(p.wtype);
         areas.push(WarningArea {
-            event: w.text.clone(),
+            event: label.clone(),
             severity: severity.to_string(),
             color: (r, g, b),
-            headline: w.text.clone(),
-            description: w.auswirkungen.clone().unwrap_or_default(),
-            instruction: w.empfehlungen.clone(),
-            expires: w.rawinfo.as_ref()
-                .and_then(|raw| raw.end.as_deref())
-                .and_then(epoch_rfc3339)
+            headline: label,
+            description: String::new(),
+            instruction: None,
+            expires: p.end.as_ref()
+                .and_then(epoch_value)
+                .and_then(epoch_secs_rfc3339)
                 .map(|s| crate::provider::to_local_rfc3339(&s, ProviderId::GeoSphere, lat, lon)),
-            polygons: polys.clone(),
+            polygons: polys,
         });
     }
     areas.sort_by_key(|a| crate::alerts::severity_rank(Some(&a.severity)));
@@ -673,6 +699,7 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
             rec(15, tx, at(param(&resp, "RR"), 0), None),
         ],
         fallback: false,
+        days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false,
     }))
 }
 
@@ -708,15 +735,38 @@ mod tests {
             nowcast_from_series(&series, 48.21, 16.37, now),
             Some(Nowcast::Starting { .. })
         ));
+        // One unparseable timestamp must not kill the whole nowcast.
+        let mut broken = series.clone();
+        broken.insert(1, ("not-a-date".to_string(), 1.0));
+        assert!(matches!(
+            nowcast_from_series(&broken, 48.21, 16.37, now),
+            Some(Nowcast::Starting { .. })
+        ));
         // A regular dry quarter-hour series is covered for the whole window.
         let dry: Vec<(String, f64)> = (0..=8)
             .map(|i| ((now + chrono::Duration::minutes(15 * i)).to_rfc3339(), 0.0))
             .collect();
         assert_eq!(nowcast_from_series(&dry, 48.21, 16.37, now), Some(Nowcast::Dry));
+        // 0.02 mm per 15 minutes is 0.08 mm/h: below the 0.24 mm/h rain
+        // threshold, so it must stay dry instead of being treated as 3x.
+        let drizzle: Vec<(String, f64)> = (0..=8)
+            .map(|i| ((now + chrono::Duration::minutes(15 * i)).to_rfc3339(), 0.02))
+            .collect();
+        assert_eq!(nowcast_from_series(&drizzle, 48.21, 16.37, now), Some(Nowcast::Dry));
     }
 
     #[test]
-    fn zamg_warnings_convert_to_wien() {
+    fn provider_language_follows_the_ui() {
+        use crate::i18n::Lang;
+        assert_eq!(zamg_lang_for(Lang::De), "de");
+        assert_eq!(zamg_lang_for(Lang::En), "en");
+        assert_eq!(zamg_lang_for(Lang::Fr), "en");
+        assert_eq!(zamg_lang_for(Lang::Fi), "en");
+        assert_eq!(zamg_lang_for(Lang::Pl), "en");
+    }
+
+    #[test]
+    fn zamg_coordinate_warnings_parse_text() {
         let body = include_str!("../../../../tests/fixtures/zamg_warnings.json");
         let resp: ZamgResp = serde_json::from_str(body).unwrap();
         assert!(!resp.properties.warnings.is_empty());
@@ -725,19 +775,35 @@ mod tests {
         assert!(!w.text.is_empty());
         assert!(w.auswirkungen.is_some());
         assert!(w.rawinfo.as_ref().and_then(|r| r.start.as_deref()).is_some());
-        let polys = zamg_polygons(&resp);
-        assert!(!polys.is_empty());
-        let (min_lat, max_lat, min_lon, max_lon) = polys[0].bbox;
-        // Stephansdom, Vienna: must fall inside the Innere Stadt polygon.
-        assert!(min_lat < 48.21 && 48.21 < max_lat, "lat bbox {min_lat}..{max_lat}");
-        assert!(min_lon < 16.373 && 16.373 < max_lon, "lon bbox {min_lon}..{max_lon}");
     }
 
     #[test]
-    fn lcc31287_roundtrip_wien() {
-        let (lat, lon) = lcc31287_inverse(625350.0, 482209.0);
-        assert!((lat - 48.200).abs() < 0.01, "lat={lat}");
-        assert!((lon - 16.367).abs() < 0.01, "lon={lon}");
+    fn warnstatus_fixture_projects_municipality_polygons() {
+        let body = include_str!("../../../../tests/fixtures/zamg_warnstatus.json");
+        let resp: WarnstatusResp = serde_json::from_str(body).unwrap();
+        assert_eq!(resp.features.len(), 2);
+        let first = &resp.features[0];
+        assert_eq!(first.properties.warnid, "w4893c2v1");
+        assert_eq!(first.properties.wtype, Some(3));
+        assert_eq!(first.properties.wlevel, Some(1));
+        assert_eq!(first.properties.end.as_ref().and_then(epoch_value), Some(1_797_318_000));
+        let polys = projected_polygons(first.geometry.as_ref().unwrap());
+        assert!(!polys.is_empty());
+        let (min_lat, max_lat, min_lon, max_lon) = polys[0].bbox;
+        // Snow warning over western Austria: WGS84 and inside the country.
+        assert!((46.3..=49.1).contains(&min_lat) && (46.3..=49.1).contains(&max_lat),
+            "lat bbox {min_lat}..{max_lat}");
+        assert!((9.4..=17.2).contains(&min_lon) && (9.4..=17.2).contains(&max_lon),
+            "lon bbox {min_lon}..{max_lon}");
+    }
+
+    #[test]
+    fn warnstatus_epochs_accept_numbers_and_strings() {
+        assert_eq!(epoch_value(&serde_json::json!(1_679_889_600)), Some(1_679_889_600));
+        assert_eq!(epoch_value(&serde_json::json!("1679889600")), Some(1_679_889_600));
+        assert_eq!(epoch_value(&serde_json::json!(null)), None);
+        assert_eq!(severity_for_level(Some(3)), "severe");
+        assert_eq!(severity_for_level(Some(1)), "minor");
     }
 
     #[test]

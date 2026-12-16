@@ -46,6 +46,13 @@ class WearFormattingTest {
     }
 
     @Test
+    fun compactShortTextFitsTheSmallSlot() {
+        assertEquals("UV 7", compactShortText("UV 7"))
+        assertEquals("Birch", compactShortText("Birch: high"))
+        assertEquals("Regen", compactShortText("Regen: hoch"))
+    }
+
+    @Test
     fun wearPagesKeepNavigationOrder() {
         assertEquals(
             listOf(

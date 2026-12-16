@@ -148,7 +148,7 @@ class RegenschirmSection extends St.Button {
         this._gclue = null;
         this._gclueSignalId = 0;
         this._gclueStarting = false;
-        this._ipAttempted = false;
+        this._ipNextTry = 0;
         this._monitors = [];
         this._reloadTimerId = 0;
         this._refreshTimerId = 0;
@@ -652,25 +652,23 @@ class RegenschirmSection extends St.Button {
     }
 
     async _tryIpLocation() {
-        if (this._destroyed || this._ipAttempted)
+        if (this._destroyed || Date.now() < this._ipNextTry)
             return;
-        this._ipAttempted = true;
+        // Offline or without a usable answer: try again in 10 minutes, not every minute.
+        this._ipNextTry = Date.now() + 10 * 60 * 1000;
         try {
             const r = await this._getJson('https://ipwho.is/', {}, this._fetchGen);
             if (this._destroyed)
                 return;
             if (!r?.success || !validCoords(r.latitude, r.longitude)) {
-                this._ipAttempted = false;
                 this._render();
                 return;
             }
             if (!this._location) {
                 this._setLocation(r.latitude, r.longitude, r.city || '', 'ip');
-            } else {
-                this._ipAttempted = false;
+                this._ipNextTry = 0;
             }
         } catch {
-            this._ipAttempted = false;
             if (!this._destroyed)
                 this._render();
         }
@@ -1396,6 +1394,10 @@ export default class RegenschirmExtension extends Extension {
         if (!parent)
             return;
 
+        // Construct the replacement before touching the built-in widget: if
+        // construction throws, enable() fails without leaving GNOME's weather hidden.
+        this._widget = new RegenschirmSection(this.path);
+
         if (this._origWeather) {
             this._origWeather.hide();
             // GNOME Shell's WeatherSection._sync() flips visible back to true on updates.
@@ -1403,13 +1405,10 @@ export default class RegenschirmExtension extends Extension {
                 if (this._origWeather?.visible)
                     this._origWeather.hide();
             });
-        }
-
-        this._widget = new RegenschirmSection(this.path);
-        if (this._origWeather)
             parent.insert_child_above(this._widget, this._origWeather);
-        else
+        } else {
             parent.add_child(this._widget);
+        }
     }
 
     disable() {

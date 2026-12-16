@@ -106,11 +106,13 @@ pub fn fetch_for_ars(ars: &str) -> ApiResult<Vec<Alert>> {
     let mut usable = usable_items(dashboard);
     // Active warnings first so cancellations cannot crowd them out of the cap.
     usable.sort_by_key(|item| item.msg_type().is_some_and(|m| m.eq_ignore_ascii_case("cancel")));
-    let selected: Vec<DashboardItem> = usable.into_iter().take(MAX_DETAIL_FETCHES).collect();
 
+    // Only the first details are fetched; every warning beyond that still
+    // becomes an alert with its dashboard headline instead of disappearing.
     let details: Vec<Option<Warning>> = std::thread::scope(|scope| {
-        selected
+        usable
             .iter()
+            .take(MAX_DETAIL_FETCHES)
             .map(|item| {
                 let id = item.id.clone();
                 scope.spawn(move || {
@@ -128,13 +130,19 @@ pub fn fetch_for_ars(ars: &str) -> ApiResult<Vec<Alert>> {
             .collect()
     });
 
-    let mut alerts = Vec::new();
-    for (item, detail) in selected.iter().zip(details.iter()) {
-        if let Some(alert) = alert_from(item, detail.as_ref()) {
-            alerts.push(alert);
-        }
-    }
-    Ok(alerts)
+    Ok(assemble_alerts(usable, details))
+}
+
+/// One alert per usable dashboard item; `details[i]` may be missing when the
+/// detail cap or a failed request left only the headline.
+fn assemble_alerts(items: Vec<DashboardItem>, details: Vec<Option<Warning>>) -> Vec<Alert> {
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            alert_from(item, details.get(index).and_then(|detail| detail.as_ref()))
+        })
+        .collect()
 }
 
 fn usable_items(items: Vec<DashboardItem>) -> Vec<DashboardItem> {
@@ -443,6 +451,25 @@ mod tests {
     fn clean_html_decodes_ampersand_last() {
         assert_eq!(clean_html("a &amp;lt; b"), "a &lt; b");
         assert_eq!(clean_html("a &amp; b"), "a & b");
+    }
+
+    #[test]
+    fn warnings_beyond_the_detail_cap_stay_visible() {
+        let items: Vec<DashboardItem> = serde_json::from_value(serde_json::json!(
+            (0..8).map(|index| serde_json::json!({
+                "id": format!("mowas.{index}"),
+                "provider": "MOWAS",
+                "severity": "minor",
+                "headline": format!("Headline {index}"),
+                "sent": "2026-12-13T10:00:00+01:00",
+            })).collect::<Vec<_>>()
+        ))
+        .unwrap();
+        let details: Vec<Option<Warning>> = (0..MAX_DETAIL_FETCHES).map(|_| None).collect();
+        let alerts = assemble_alerts(items, details);
+        assert_eq!(alerts.len(), 8);
+        assert_eq!(alerts[7].headline(true), "Headline 7");
+        assert!(alerts[7].description(true).is_empty());
     }
 
     #[test]

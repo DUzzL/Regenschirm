@@ -111,6 +111,16 @@
       <default>false</default>
       <summary>Start the radar loop automatically</summary>
     </key>
+    <key name="confidence-band" type="b">
+      <default>false</default>
+      <summary>Show the ensemble confidence band</summary>
+      <description>Opt-in 10–90 % temperature band from the Open-Meteo Ensemble API in the 48-hour chart. Credited separately as an optional source.</description>
+    </key>
+    <key name="horizon-extend" type="b">
+      <default>true</default>
+      <summary>Extend short forecast horizons</summary>
+      <description>Fill days 4-10 of the outlook from Open-Meteo where the national service publishes only about three days (Austria, Denmark). Enabled by default; the extended tail is labelled and credited separately.</description>
+    </key>
     <key name="radar-coverage" type="s">
       <choices>
         <choice value="100km"/>
@@ -149,6 +159,10 @@
       <default>false</default>
       <summary>Notify on high pollen load</summary>
     </key>
+    <key name="notify-aurora" type="b">
+      <default>false</default>
+      <summary>Notify when aurora may be visible</summary>
+    </key>
     <key name="pollen-filter" type="as">
       <default>[]</default>
       <summary>Selected pollen types (empty means all types)</summary>
@@ -184,6 +198,10 @@
     <key name="last-pollen-notify-date" type="s">
       <default>""</default>
       <summary>Local date of the last pollen notification</summary>
+    </key>
+    <key name="last-aurora-notify" type="x">
+      <default>0</default>
+      <summary>Unix time of the last aurora notification</summary>
     </key>
     <key name="shell-widget" type="b">
       <default>false</default>

@@ -38,6 +38,8 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import io.github.bartkrauler.regenschirm.MainActivity
 import io.github.bartkrauler.regenschirm.core.fetchWidgetSnapshot
+import io.github.bartkrauler.regenschirm.core.invalidateWidgetSnapshotCache
+import io.github.bartkrauler.regenschirm.core.snapshotExpired
 import io.github.bartkrauler.regenschirm.ui.theme.FallbackDarkScheme
 import io.github.bartkrauler.regenschirm.ui.theme.FallbackLightScheme
 import io.github.bartkrauler.regenschirm.ui.theme.backdropForIcon
@@ -227,11 +229,47 @@ fun shortPlace(place: String?): String {
     return short.ifEmpty { place?.trim().orEmpty() }
 }
 
+/**
+ * Formatted local date and time when the snapshot's current data is older
+ * than 2 hours, else null: an offline widget must not pass stale numbers
+ * off as live.
+ */
+fun staleAsOfLabel(
+    snapshot: FfiWidgetSnapshot,
+    nowMs: Long = System.currentTimeMillis(),
+    context: android.content.Context? = null,
+): String? {
+    val savedMs = snapshot.currentSavedAt * 1000L
+    if (savedMs <= 0L || nowMs - savedMs <= 2 * 60 * 60 * 1000L) return null
+    val date = java.util.Date(savedMs)
+    return if (context != null) {
+        val day = android.text.format.DateFormat.getDateFormat(context).format(date)
+        val time = android.text.format.DateFormat.getTimeFormat(context).format(date)
+        "$day $time"
+    } else {
+        java.text.DateFormat.getDateTimeInstance(
+            java.text.DateFormat.SHORT,
+            java.text.DateFormat.SHORT,
+            java.util.Locale.getDefault(),
+        ).format(date)
+    }
+}
+
+@Composable
+fun StaleNote(snapshot: FfiWidgetSnapshot, color: ColorProvider) {
+    val context = LocalContext.current
+    staleAsOfLabel(snapshot, context = context)?.let { label ->
+        WidgetText(label, civilAlert = false, style = widgetLabelStyle(10), color = color)
+    }
+}
+
+private val SHORT_TEMP = Regex("""^(-?[0-9]+(?:[.,][0-9]+)?)\s*(.*)$""")
+
 /** Compact whole-degree temperature ("12,5 °C" -> "13°", "277,6 K" -> "278 K") for narrow widget columns. */
 fun shortTemp(tempText: String?): String {
     val text = tempText?.trim().orEmpty()
     if (text.isEmpty() || text == "–") return "–"
-    val match = Regex("""^(-?[0-9]+(?:[.,][0-9]+)?)\s*(.*)$""").find(text) ?: return text
+    val match = SHORT_TEMP.find(text) ?: return text
     val value = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return text
     val suffix = match.groupValues[2].trim()
     val rounded = value.roundToInt()
@@ -287,6 +325,7 @@ object WidgetDataCache {
             cachedAt = 0L
             cachedHasRadar = false
         }
+        invalidateWidgetSnapshotCache()
     }
 
     /**
@@ -319,12 +358,16 @@ object WidgetDataCache {
             val fresh = fetcher(includeRadarImage)
             synchronized(lock) {
                 if (startGen == generation.get()) {
-                    if (fresh != null) {
-                        cached = fresh
+                    // An offline snapshot older than a day is hidden, not shown
+                    // as if it were live — and never cached as if it were fresh.
+                    val usableFresh = fresh?.takeUnless { snapshotExpired(it) }
+                    if (usableFresh != null) {
+                        cached = usableFresh
                         cachedAt = nowMs()
                         cachedHasRadar = includeRadarImage
                     }
-                    return@withLock fresh ?: cached
+                    return@withLock usableFresh
+                        ?: cached?.takeUnless { snapshotExpired(it) }
                 }
             }
         }

@@ -166,7 +166,10 @@ private fun RegenschirmApp(
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(state.error) {
-        state.error?.let { snackbarHostState.showSnackbar(it) }
+        state.error?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearError()
+        }
     }
     val focusRadar: () -> Unit = {
         radarFocusToken++
@@ -361,7 +364,11 @@ private fun RegenschirmApp(
                         }
                         val radarSection: @Composable () -> Unit = {
                             Column {
-                                SectionTitle(viewModel.tr("Precipitation radar"))
+                                SectionTitle(
+                                    viewModel.tr(
+                                        if (snapshot.capabilities.radar) "Precipitation radar" else "Weather map",
+                                    ),
+                                )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 val darkTheme = when (settings?.colorScheme) {
                                     "dark" -> true
@@ -378,7 +385,10 @@ private fun RegenschirmApp(
                                     dark = darkTheme,
                                     autoplay = settings?.autoplay ?: false,
                                     mapShowWarnings = settings?.mapShowWarnings ?: true,
+                                    hasRadar = snapshot.capabilities.radar,
                                     hasStorms = snapshot.capabilities.storms,
+                                    hasWarnings = snapshot.capabilities.warningMap,
+                                    hasSatellite = snapshot.capabilities.mapLayers,
                                     radarVersion = state.radarVersion,
                                     focusToken = radarFocusToken,
                                     dataVersion = state.dataVersion,
@@ -394,6 +404,7 @@ private fun RegenschirmApp(
                                 DailyCard(
                                     daily = snapshot.daily,
                                     tr = viewModel::tr,
+                                    extended = snapshot.outlookExtended,
                                 )
                             }
                         }
@@ -461,7 +472,7 @@ private fun RegenschirmApp(
                                             modifier = Modifier.weight(1f),
                                             verticalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
-                                            if (snapshot.capabilities.radar) {
+                                            if (snapshot.capabilities.hasMap) {
                                                 radarSection()
                                             }
                                         }
@@ -481,7 +492,7 @@ private fun RegenschirmApp(
                                     heroItem()
                                     if (snapshot.alerts.isNotEmpty()) alertsItem()
                                     hourlySection()
-                                    if (snapshot.capabilities.radar) {
+                                    if (snapshot.capabilities.hasMap) {
                                         radarSection()
                                     }
                                     dailyItem()

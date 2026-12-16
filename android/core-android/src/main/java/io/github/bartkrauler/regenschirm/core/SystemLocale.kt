@@ -1,7 +1,6 @@
 package io.github.bartkrauler.regenschirm.core
 
 import android.content.Context
-import android.os.Build
 import android.text.format.DateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -11,16 +10,9 @@ object SystemLocale {
     /** ISO language code of the first system locale (e.g. "de", "fr", "nb"). */
     fun systemLanguage(context: Context): String = currentLanguage(context)
 
-    fun systemIsGerman(context: Context): Boolean = currentLanguage(context) == "de"
-
     private fun currentLanguage(context: Context): String {
         val config = context.resources.configuration
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            config.locales.get(0)?.language ?: Locale.getDefault().language
-        } else {
-            @Suppress("DEPRECATION")
-            config.locale.language
-        }
+        return config.locales.get(0)?.language ?: Locale.getDefault().language
     }
 
     fun isClock12h(context: Context): Boolean = !DateFormat.is24HourFormat(context)

@@ -83,6 +83,16 @@ impl Units {
         }
     }
 
+    /// Unsigned temperature *difference* (no 32° offset for Fahrenheit).
+    pub fn temperature_delta(&self, c: f64) -> String {
+        let value = c.abs();
+        match self.temp {
+            TempUnit::C => format!("{} °C", self.number(value, 1)),
+            TempUnit::F => format!("{} °F", self.number(value * 9.0 / 5.0, 1)),
+            TempUnit::K => format!("{} K", self.number(value, 1)),
+        }
+    }
+
     pub fn temperature_suffix(&self) -> &'static str {
         match self.temp { TempUnit::C => "°C", TempUnit::F => "°F", TempUnit::K => "K" }
     }

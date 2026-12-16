@@ -48,11 +48,6 @@ fn system_lang() -> Lang {
     }
 }
 
-/// Is the UI German? Kept for callers that only need the DWD alert language.
-/// Reads only GSettings and the environment, never the Settings portal.
-pub fn is_german(s: &crate::settings::Settings) -> bool {
-    resolved_lang(s).is_german()
-}
 
 /// Translate a message id.
 pub fn tr(msgid: &str) -> String {

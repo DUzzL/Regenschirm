@@ -791,8 +791,8 @@ msgstr "{from} – < {to} t"
 msgid "≥ {hours} h"
 msgstr "≥ {hours} t"
 
-msgid "Thunderstorm cell"
-msgstr "Tordenvejrcelle"
+msgid "Lightning"
+msgstr "Lyn"
 
 msgid "Lightning area"
 msgstr "Lynområde"
@@ -1051,9 +1051,6 @@ msgstr "Positiv påvirkning"
 
 msgid "Recommendations"
 msgstr "Anbefalinger"
-
-msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms and pollen depend on the national service covering your location."
-msgstr "Regenschirm kontrollerer med 15 minutters mellemrum, mens appen kører i baggrunden. Advarsler, radar, tordenvejr og pollen afhænger af den nationale tjeneste, der dækker din placering."
 
 msgid "Rheumatism"
 msgstr "Gigt"
@@ -1489,3 +1486,156 @@ msgstr "Fastgjort"
 
 msgid "Jump to now"
 msgstr "Gå til nu"
+
+msgid "Weather map"
+msgstr "Vejrkort"
+
+msgid "Storm"
+msgstr "Storm"
+
+msgid "Black ice"
+msgstr "Glatføre"
+
+msgid "Heat"
+msgstr "Varme"
+
+msgid "Cold"
+msgstr "Kulde"
+
+msgid "Days 4–10 · Open-Meteo/ECMWF"
+msgstr "Dag 4–10 · Open-Meteo/ECMWF"
+
+msgid "Extend short outlooks"
+msgstr "Forlæng korte prognoser"
+
+msgid "Fill days 4–10 from Open-Meteo where the national horizon is short"
+msgstr "Udfyld dag 4–10 fra Open-Meteo, hvor den nationale horisont er kort"
+
+msgid "Satellite"
+msgstr "Satellit"
+
+msgid "Satellite imagery from DWD GeoServer"
+msgstr "Satellitbilleder fra DWD GeoServer"
+
+msgid "River level"
+msgstr "Vandstand"
+
+msgid "Only appears when the nearest gauge reports high water."
+msgstr "Vises kun, når den nærmeste målestation melder højvande."
+
+msgid "River gauge"
+msgstr "Målestation"
+
+msgid "Station"
+msgstr "Station"
+
+msgid "Level"
+msgstr "Niveau"
+
+msgid "Updated"
+msgstr "Opdateret"
+
+msgid "The nearest PEGELONLINE river gauge, shown only while the water level is above the mean high-water mark. The value is the water level at the gauge, not a forecast."
+msgstr "Den nærmeste PEGELONLINE-målestation, vises kun mens vandstanden er over den gennemsnitlige højvandslinje. Værdien er vandstanden ved målestationen, ikke en prognose."
+
+msgid "Above the mean high-water mark is not an official flood report level. State flood centres publish warnings and report levels; follow them in an emergency."
+msgstr "Over den gennemsnitlige højvandslinje er ikke et officielt varselniveau for oversvømmelse. Myndighederne udgiver advarsler og niveauer; følg dem i en nødsituation."
+
+msgid "Beech"
+msgstr "Bøg"
+
+msgid "Oak"
+msgstr "Eg"
+
+msgid "The MeteoSwiss pollen stations measure airborne pollen concentrations for seven species. The tile maps the latest daily average to a load class; it is an orientation, not a medical diagnosis."
+msgstr "MeteoSwiss pollenstationer måler luftbårne pollenkoncentrationer for syv arter. Flisen mapper det seneste døgnmiddel til en belastningsklasse; det er en orientering, ikke en medicinsk diagnose."
+
+msgid "Tonight"
+msgstr "I nat"
+
+msgid "The nearest IMGW-PIB river gauge, shown only while the water level reaches the official warning threshold. The value is the water level at the gauge, not a forecast."
+msgstr "Den nærmeste IMGW-PIB-målestation, vises kun mens vandstanden når den officielle advarselsgrænse. Værdien er vandstanden ved målestationen, ikke en prognose."
+
+msgid "IMGW-PIB warning and alarm thresholds are official hydrological thresholds. Follow regional flood warnings and instructions in an emergency."
+msgstr "IMGW-PIB's advarsels- og alarmgrænser er officielle hydrologiske tærskelværdier. Følg regionale oversvømmelsesadvarsler og instruktioner i en nødsituation."
+
+msgid "Aurora"
+msgstr "Nordlys"
+
+msgid "Only appears when aurora may be visible."
+msgstr "Vises kun, når nordlys kan være synligt."
+
+msgid "The aurora score combines NOAA's OVATION probability (or the Kp index) with darkness at your location and the expected cloud cover. It is an orientation for spotting aurora, not a guarantee."
+msgstr "Nordlysscoren kombinerer NOAAs OVATION-sandsynlighed (eller Kp-indekset) med mørket på din placering og det forventede skydække. Det er en vejledning til at se nordlys, ikke en garanti."
+
+msgid "Aurora needs a dark sky and a clear view towards the pole. City lights and a bright moon can still hide a display even when the score is high."
+msgstr "Nordlys kræver en mørk himmel og frit udsyn mod polen. Bylys og en klar måne kan stadig skjule et nordlys, selv når scoren er høj."
+
+msgid "Aurora score"
+msgstr "Nordlysscore"
+
+msgid "OVATION probability"
+msgstr "OVATION-sandsynlighed"
+
+msgid "Kp index"
+msgstr "Kp-indeks"
+
+msgid "Kp forecast"
+msgstr "Kp-prognose"
+
+msgid "Aurora possible now"
+msgstr "Nordlys muligt nu"
+
+msgid "Chance {chance} · Kp {kp}"
+msgstr "Chance {chance} · Kp {kp}"
+
+msgid "Close to the 1991–2020 average"
+msgstr "Tæt på gennemsnittet 1991–2020"
+
+msgid "{delta} warmer than the 1991–2020 average"
+msgstr "{delta} varmere end gennemsnittet 1991–2020"
+
+msgid "{delta} cooler than the 1991–2020 average"
+msgstr "{delta} koldere end gennemsnittet 1991–2020"
+
+msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart (Open-Meteo)"
+msgstr "Viser ensemblets temperaturområde 10–90 % i 48-timersdiagrammet (Open-Meteo)"
+
+msgid "Confidence band"
+msgstr "Konfidensbånd"
+
+msgid "Forecast"
+msgstr "Prognose"
+
+msgid "Notify me when aurora may be visible"
+msgstr "Underret mig, når nordlys kan være synligt"
+
+msgid "Shaded band: 10–90 % ensemble range"
+msgstr "Skygget bånd: ensembleområde 10–90 %"
+
+msgid "Precipitation range"
+msgstr "Nedbørsinterval"
+
+msgid "Good chance of aurora at a dark, clear spot."
+msgstr "God chance for nordlys på et mørkt, klart sted."
+
+msgid "Aurora may be visible if the sky stays clear."
+msgstr "Nordlys kan være synligt, hvis himlen forbliver klar."
+
+msgid "Only a small chance of aurora right now."
+msgstr "Kun en lille chance for nordlys lige nu."
+
+msgid "No aurora expected right now."
+msgstr "Intet nordlys forventes lige nu."
+
+msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location."
+msgstr "Regenschirm tjekker hvert 15. minut, mens det kører i baggrunden. Advarsler, radar, tordenvejr, nordlys og pollen afhænger af den nationale tjeneste, der dækker din placering."
+
+msgid "Compare places"
+msgstr "Sammenlign steder"
+
+msgid "No saved places"
+msgstr "Ingen gemte steder"
+
+msgid "Notifications are blocked in system settings"
+msgstr "Notifikationer er blokeret i systemindstillingerne"

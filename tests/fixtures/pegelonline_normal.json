@@ -1,0 +1,27 @@
+[
+  {
+    "uuid": "x",
+    "shortname": "DRESDEN",
+    "longname": "DRESDEN",
+    "latitude": 51.05446,
+    "longitude": 13.738832,
+    "water": {
+      "shortname": "ELBE",
+      "longname": "ELBE"
+    },
+    "timeseries": [
+      {
+        "shortname": "W",
+        "longname": "WASSERSTAND ROHDATEN",
+        "unit": "cm",
+        "equidistance": 15,
+        "currentMeasurement": {
+          "timestamp": "2026-12-14T22:30:00+01:00",
+          "value": 161.0,
+          "stateMnwMhw": "normal",
+          "stateNswHsw": "normal"
+        }
+      }
+    ]
+  }
+]

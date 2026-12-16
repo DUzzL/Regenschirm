@@ -1,0 +1,22 @@
+<observations time="2026-12-15T15:00:00+00:00" >
+<station name="Athenry">
+<temp unit="C">9</temp>
+<symbol>drizzle.png</symbol>
+<weather_text>LIGHT DRIZZLE</weather_text>
+<wind_speed unit="kts">04 </wind_speed>
+<wind_direction> S </wind_direction>
+<humidity unit="%"> 96 </humidity>
+<rainfall unit="mm/h"> 0.2 </rainfall>
+<pressure unit="hPa">1012</pressure>
+</station>
+<station name="Ballyhaise">
+<temp unit="C">9</temp>
+<symbol>medium_rain_showers.png</symbol>
+<weather_text>RAIN SHOWER</weather_text>
+<wind_speed unit="kts">07 </wind_speed>
+<wind_direction> SW </wind_direction>
+<humidity unit="%"> 93 </humidity>
+<rainfall unit="mm/h"> 0.2 </rainfall>
+<pressure unit="hPa">1011</pressure>
+</station>
+</observations>

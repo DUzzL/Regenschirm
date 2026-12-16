@@ -18,4 +18,6 @@ fun FfiMetricKind.storageKey(): String = when (this) {
     FfiMetricKind.POLLEN -> "pollen"
     FfiMetricKind.BIOWETTER -> "biowetter"
     FfiMetricKind.FIRE_DANGER -> "fire-danger"
+    FfiMetricKind.FLOOD -> "flood"
+    FfiMetricKind.AURORA -> "aurora"
 }

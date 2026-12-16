@@ -83,6 +83,11 @@
   </supports>
 
   <releases>
+    <release version="1.7.0" date="2026-12-16">
+      <description>
+        <p>Add national providers for Switzerland (MeteoSwiss), Ireland (Met Éireann) and Poland (IMGW-PIB), MeteoAlarm warnings across Europe, warning polygons for Austria, Norway, Finland, Switzerland and Ireland, an aurora tile with notifications, forecast confidence bands and 1991–2020 climate normals, river-level tiles from PEGELONLINE and IMGW, a DWD satellite map layer, lightning map layers, side-by-side place comparison and a GNOME Shell search provider. Improve widgets, localization, reliability and error handling across Linux, Android and Wear OS.</p>
+      </description>
+    </release>
     <release version="1.6.0" date="2026-12-14">
       <description>
         <p>Add Spanish, French, Swedish, Norwegian (Bokmål), Danish, Finnish and Polish translations on Linux, Android, Wear OS and in the GNOME Shell widget. Resolve the automatic place name via Nominatim reverse geocoding so the main city is shown reliably in every country and during provider fallbacks, add Show country and Show state or region display options for all countries, and make Bright Sky outages fail faster with Open-Meteo takeover and recovery checks.</p>

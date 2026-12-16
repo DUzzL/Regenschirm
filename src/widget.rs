@@ -128,7 +128,9 @@ pub fn write_config(settings: &Settings, last_auto: Option<(f64, f64, &str)>) {
     };
     let cfg = build_config(&input, last_auto, existing.as_ref());
     if let Ok(json) = serde_json::to_string_pretty(&cfg) {
-        let _ = crate::cache::write_atomic(&path, json.as_bytes());
+        if let Err(error) = crate::cache::write_atomic(&path, json.as_bytes()) {
+            eprintln!("regenschirm: could not write widget config {}: {error}", path.display());
+        }
     }
 }
 

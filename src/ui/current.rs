@@ -40,6 +40,7 @@ pub struct CurrentSection {
     condition: gtk::Label,
     high_low: gtk::Label,
     feels_like: gtk::Label,
+    climate_line: gtk::Label,
     briefing_btn: gtk::Button,
     briefing_label: gtk::Label,
     briefing_target: Rc<Cell<Option<BriefingTarget>>>,
@@ -112,10 +113,16 @@ impl CurrentSection {
         feels_like.add_css_class("caption");
         feels_like.add_css_class("dim-label");
         feels_like.set_visible(false);
+        let climate_line = gtk::Label::new(None);
+        climate_line.set_halign(gtk::Align::Start);
+        climate_line.add_css_class("caption");
+        climate_line.add_css_class("dim-label");
+        climate_line.set_visible(false);
         hero_text.append(&temp_row);
         hero_text.append(&condition);
         hero_text.append(&high_low);
         hero_text.append(&feels_like);
+        hero_text.append(&climate_line);
         hero.append(&hero_text);
         left.append(&hero);
 
@@ -167,7 +174,7 @@ impl CurrentSection {
 
         Self {
             section, hero_columns, stamp, station, temp, temp_unit, icon, condition,
-            high_low, feels_like, briefing_btn, briefing_label,
+            high_low, feels_like, climate_line, briefing_btn, briefing_label,
             briefing_target: Rc::new(Cell::new(None)),
             metric_details: Rc::new(RefCell::new(HashMap::new())),
             provider: Rc::new(Cell::new(None)),
@@ -180,13 +187,18 @@ impl CurrentSection {
         self.provider.set(id);
     }
 
-    pub fn connect_briefing_clicked(&self, f: impl Fn(BriefingTarget) + 'static) {
+    pub fn connect_briefing_clicked(&self, f: impl Fn(BriefingTarget) + 'static) -> glib::SignalHandlerId {
         let target = self.briefing_target.clone();
         self.briefing_btn.connect_clicked(move |_| {
             if let Some(target) = target.get() {
                 f(target);
             }
-        });
+        })
+    }
+
+    /// Let the window's destroy handler break the button -> Ctx cycle.
+    pub fn disconnect_briefing(&self, id: glib::SignalHandlerId) {
+        self.briefing_btn.disconnect(id);
     }
 
     fn set_briefing(&self, model: Option<&BriefingModel>) {
@@ -248,6 +260,9 @@ impl CurrentSection {
         pollen_report: Option<&crate::pollen::PollenReport>,
         bio: Option<&BiowetterReport>,
         fire: Option<&FireDangerReport>,
+        flood: Option<&crate::flood::FloodReport>,
+        aurora: Option<&regenschirm_core::aurora::AuroraReport>,
+        climate_line: Option<&str>,
         today: Option<(f64, f64)>,
         pollen_filter: &[PollenKind],
         alerts: Option<&api::AlertsResponse>,
@@ -263,7 +278,7 @@ impl CurrentSection {
         let w = &resp.weather;
         let solar_wm2 = w.solar_60.filter(|v| v.is_finite() && *v >= 0.0).map(|kwh| kwh * 1000.0);
         let (today_local, uv_peak_val, uv_peak_time) =
-            self.update_hero(resp, air, dwd_uv, today, units);
+            self.update_hero(resp, air, dwd_uv, today, units, climate_line);
         let now_local = chrono::Local::now();
         let parent = self.parent.upgrade();
         let filter_keys: Vec<String> = pollen_filter.iter().map(|kind| kind.as_key().to_string()).collect();
@@ -308,6 +323,8 @@ impl CurrentSection {
                 uv_peak_time: (kind == MetricKind::UvIndex).then(|| uv_peak_time.clone()).flatten(),
                 biowetter: (kind == MetricKind::Biowetter).then(|| bio.cloned()).flatten(),
                 fire_danger: (kind == MetricKind::FireDanger).then(|| fire.cloned()).flatten(),
+                flood: (kind == MetricKind::Flood).then(|| flood.cloned()).flatten(),
+                aurora: (kind == MetricKind::Aurora).then(|| aurora.cloned()).flatten(),
                 provider: self.provider.get(),
                 settings: Some(settings.clone()),
             };
@@ -642,6 +659,50 @@ impl CurrentSection {
             }
         }
 
+        // River level: only present while the nearest gauge is high.
+        if let Some(report) = flood {
+            let text = format!("{:.0} {}", report.level, report.unit);
+            let chip_text = format!("{} · {}", report.station, report.water);
+            let detail = make_detail(MetricKind::Flood, text.clone(), Some(report.level));
+            let chip = chip_text.clone();
+            pin_or_place(MetricKind::Flood, &chip_text, detail, &move |parent, detail, units| {
+                let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                body.append(&value_column(&detail.value, None));
+                let caption = gtk::Label::new(Some(&chip));
+                caption.add_css_class("caption");
+                caption.add_css_class("dim-label");
+                body.append(&caption);
+                bento_card(MetricKind::Flood, Some(regenschirm_core::tone::ORANGE), &body, parent, detail, units)
+            });
+        }
+
+        // Aurora: contextual, only visible when the combined score is relevant.
+        if let Some(report) = aurora.filter(|r| r.relevant()) {
+            let value = units.percent(report.score as f64);
+            let sub = report
+                .kp_now
+                .map(|k| format!("Kp {:.1}", k))
+                .or_else(|| report.probability.map(|p| units.percent(p)));
+            let detail = make_detail(MetricKind::Aurora, value.clone(), Some(report.score as f64));
+            pin_or_place(MetricKind::Aurora, &value, detail, &|parent, detail, units| {
+                let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                body.append(&value_column(&detail.value, sub.as_deref()));
+                body.append(&gauges::horizontal_meter(
+                    report.score as f64 / 100.0,
+                    (0.55, 0.36, 0.96),
+                    None,
+                ));
+                bento_card(
+                    MetricKind::Aurora,
+                    regenschirm_core::tone::aurora(report.score),
+                    &body,
+                    parent,
+                    detail,
+                    units,
+                )
+            });
+        }
+
         // Moon last.
         if sun_resp.map(|s| s.moon_phase.is_some() || s.moon_illumination.is_some()).unwrap_or(false) {
             let parts = moon_parts(sun_resp, units);
@@ -665,6 +726,7 @@ impl CurrentSection {
         dwd_uv: Option<&DwdUvReport>,
         today: Option<(f64, f64)>,
         units: &Units,
+        climate_line: Option<&str>,
     ) -> (chrono::NaiveDate, Option<u8>, Option<String>) {
         let w = &resp.weather;
         if let Some(ts) = api::parse_ts(&w.timestamp) {
@@ -712,6 +774,13 @@ impl CurrentSection {
                 self.feels_like.set_visible(true);
             }
             None => self.feels_like.set_visible(false),
+        }
+        match climate_line.filter(|line| !line.is_empty()) {
+            Some(line) => {
+                self.climate_line.set_text(line);
+                self.climate_line.set_visible(true);
+            }
+            None => self.climate_line.set_visible(false),
         }
 
         let today_local = chrono::Local::now().date_naive();
@@ -896,6 +965,8 @@ fn moon_detail(parts: &MoonParts, settings: &Settings) -> MetricDetail {
         uv_peak_time: None,
         biowetter: None,
         fire_danger: None,
+        flood: None,
+        aurora: None,
         provider: None,
         settings: Some(settings.clone()),
     }
@@ -957,9 +1028,12 @@ fn moon_tile(
 fn attach_pin_menu(widget: &impl IsA<gtk::Widget>, kind: MetricKind, settings: &Settings) {
     let gesture = gtk::GestureClick::new();
     gesture.set_button(3);
-    let target = widget.clone().upcast::<gtk::Widget>();
+    // Weak target: the gesture belongs to the tile, so a strong capture would
+    // make every rebuild keep the old tile subtree alive forever.
+    let target = widget.clone().upcast::<gtk::Widget>().downgrade();
     let settings = settings.clone();
     gesture.connect_pressed(move |_, _, x, y| {
+        let Some(target) = target.upgrade() else { return };
         let pinned = settings.strv("pinned-tiles").iter().any(|k| k == kind.as_key());
         let popover = Rc::new(gtk::Popover::new());
         popover.set_parent(&target);
@@ -977,9 +1051,10 @@ fn attach_pin_menu(widget: &impl IsA<gtk::Widget>, kind: MetricKind, settings: &
         btn.set_child(Some(&row));
         popover.set_child(Some(&btn));
         btn.connect_clicked({
-            let popover = popover.clone();
+            let popover = Rc::downgrade(&popover);
             let settings = settings.clone();
             move |_| {
+                let Some(popover) = popover.upgrade() else { return };
                 popover.popdown();
                 if popover.parent().is_some() {
                     popover.unparent();

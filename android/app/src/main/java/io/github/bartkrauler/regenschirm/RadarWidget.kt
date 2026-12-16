@@ -41,6 +41,7 @@ import io.github.bartkrauler.regenschirm.widget.WidgetDataCache
 import io.github.bartkrauler.regenschirm.widget.WidgetOnSkyBlue
 import io.github.bartkrauler.regenschirm.widget.WidgetPill
 import io.github.bartkrauler.regenschirm.widget.WidgetSkyBlue
+import io.github.bartkrauler.regenschirm.widget.StaleNote
 import io.github.bartkrauler.regenschirm.widget.WidgetText
 import io.github.bartkrauler.regenschirm.widget.openAppAction
 import io.github.bartkrauler.regenschirm.widget.shortPlace
@@ -162,12 +163,14 @@ private fun RadarWidgetContent(snapshot: FfiWidgetSnapshot?) {
                     style = widgetLabelStyle(14, FontWeight.Medium),
                     color = widePalette.onSurface,
                 )
+                val radiusKm = WidgetRadarRenderer.scopeRadiusKm(snapshot.radarNow)
                 WidgetText(
-                    "$description · 50 km",
+                    "$description · $radiusKm km",
                     civilAlert = civil,
                     style = widgetLabelStyle(11),
                     color = widePalette.onMuted,
                 )
+                StaleNote(snapshot, widePalette.onMuted)
                 Spacer(GlanceModifier.height(8.dp))
                 if (!snapshot.rainNowcast.isNullOrBlank()) {
                     WidgetPill(
@@ -239,16 +242,20 @@ private fun radarRemoteViews(
         R.id.radar_frame_3, R.id.radar_frame_4, R.id.radar_frame_5,
     )
     val frames = snapshot.radarFrames
-    frameIds.forEachIndexed { slot, id ->
-        val frame = frames[slot % frames.size]
-        views.setImageViewIcon(
-            id,
-            WidgetRadarRenderer.toPngIcon(
-                WidgetRadarRenderer.renderRainFrame(
-                    frame.image, frame.label, dark, WidgetRadarRenderer.FRAME_PX,
+    if (frames.isNotEmpty()) {
+        frameIds.forEachIndexed { slot, id ->
+            // Extra slots repeat the newest frame instead of the oldest, so
+            // the loop ends on "now" rather than jumping back in time.
+            val frame = frames[if (slot < frames.size) slot else frames.lastIndex]
+            views.setImageViewIcon(
+                id,
+                WidgetRadarRenderer.toPngIcon(
+                    WidgetRadarRenderer.renderRainFrame(
+                        frame.image, frame.label, dark, WidgetRadarRenderer.FRAME_PX,
+                    ),
                 ),
-            ),
-        )
+            )
+        }
     }
     views.setImageViewIcon(
         R.id.radar_foreground,

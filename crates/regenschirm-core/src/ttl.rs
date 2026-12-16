@@ -5,6 +5,7 @@ use std::time::SystemTime;
 
 pub const CURRENT_TTL_SECS: u64 = 600;
 pub const WEATHER_TTL_SECS: u64 = 1800;
+pub const FLOOD_TTL_SECS: u64 = 900;
 pub const ALERTS_TTL_SECS: u64 = 600;
 pub const RADAR_TTL_SECS: u64 = 300;
 pub const STORMS_TTL_SECS: u64 = 300;
@@ -18,6 +19,9 @@ pub const POLLEN_TTL_SECS: u64 = 10800;
 pub const BIOWETTER_TTL_SECS: u64 = 10800;
 pub const FIRE_DANGER_TTL_SECS: u64 = 21600;
 pub const REPORT_TTL_SECS: u64 = 3600;
+pub const AURORA_TTL_SECS: u64 = 1800;
+/// Climate normals are immutable per place; this only bounds failure retries.
+pub const CLIMATE_TTL_SECS: u64 = 30 * 24 * 3600;
 /// Re-resolve the device location this often while automatic mode is active.
 pub const LOCATION_TTL_SECS: u64 = 300;
 /// A failed fetch retries this much earlier than the full TTL.

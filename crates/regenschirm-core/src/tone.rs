@@ -93,6 +93,20 @@ pub fn fire_danger(level: u8) -> Option<&'static str> {
     }
 }
 
+/// Aurora chance score (0..100): subtle blue for low, violet for a strong chance.
+pub fn aurora(score: u8) -> Option<&'static str> {
+    if score < crate::aurora::MIN_SCORE {
+        return None;
+    }
+    Some(if score >= 60 {
+        VIOLET
+    } else if score >= 30 {
+        BLUE
+    } else {
+        "tint-blue-1"
+    })
+}
+
 /// Wind speed and gusts in km/h, as an everyday orientation rather than an
 /// official warning scale.
 pub fn wind(kmh: f64) -> Option<&'static str> {
@@ -299,6 +313,14 @@ mod tests {
         assert_eq!(fire_danger(3), Some(YELLOW));
         assert_eq!(fire_danger(4), Some(ORANGE));
         assert_eq!(fire_danger(5), Some(RED));
+    }
+
+    #[test]
+    fn aurora_tints_follow_the_score() {
+        assert_eq!(aurora(5), None);
+        assert_eq!(aurora(10), Some("tint-blue-1"));
+        assert_eq!(aurora(30), Some(BLUE));
+        assert_eq!(aurora(60), Some(VIOLET));
     }
 }
 

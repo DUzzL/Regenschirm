@@ -9,7 +9,7 @@ use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_bytes_url, get_json_url_limited,
 };
-use crate::provider::ProviderId;
+use crate::provider::{ProviderId, trusted_provider_url, valid_path_id};
 use crate::radar::{RadarFrameData, RadarFrames};
 use crate::report::TextReport;
 use crate::warning_map::{WarningArea, WarningMap};
@@ -21,6 +21,9 @@ use std::time::Instant;
 
 const BASE: &str = "https://api.weather.gov";
 const BODY_LIMIT: u64 = 12 * 1024 * 1024;
+/// Upper bound for one expanded grid series (hours), so a crafted answer with
+/// many long durations cannot exhaust memory.
+const MAX_EXPANDED_HOURS: usize = 100_000;
 
 // ---- /points lookup (cached per rounded coordinate) ----
 
@@ -48,6 +51,23 @@ struct PointsResp {
 
 static POINTS_CACHE: OnceLock<Mutex<HashMap<(i64, i64), (Instant, PointsProps)>>> = OnceLock::new();
 
+/// Reject an all-default answer (200 with a changed shape) before it poisons
+/// the cache for a day; the error lets the Open-Meteo fallback engage.
+/// Provider-supplied URLs and the grid path id are also validated here so a
+/// malformed answer cannot steer requests to another host or path.
+fn checked_points(resp: PointsResp) -> ApiResult<PointsProps> {
+    let p = resp.properties;
+    if p.grid_id.is_empty() || !valid_path_id(&p.grid_id) {
+        return Err("NWS points answer has no grid".to_string());
+    }
+    for url in [&p.obs_stations, &p.forecast_hourly, &p.forecast_grid] {
+        if !url.is_empty() && !trusted_provider_url(BASE, url) {
+            return Err("NWS points answer has an untrusted URL".to_string());
+        }
+    }
+    Ok(p)
+}
+
 fn points(lat: f64, lon: f64) -> ApiResult<PointsProps> {
     let key = ((lat * 100.0).round() as i64, (lon * 100.0).round() as i64);
     let cell = POINTS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -61,10 +81,17 @@ fn points(lat: f64, lon: f64) -> ApiResult<PointsProps> {
         &[],
         BODY_LIMIT,
     )?;
-    let p = resp.properties;
+    let p = checked_points(resp)?;
     let mut map = cell.lock().unwrap();
     if map.len() >= 64 {
-        map.clear();
+        // Drop expired entries first; only then the single oldest one. A full
+        // clear would evict the current location and refetch it every call.
+        map.retain(|_, (at, _)| at.elapsed().as_secs() < 24 * 3600);
+        if map.len() >= 64 {
+            if let Some(oldest) = map.iter().min_by_key(|(_, (at, _))| *at).map(|(key, _)| *key) {
+                map.remove(&oldest);
+            }
+        }
     }
     map.insert(key, (Instant::now(), p.clone()));
     Ok(p)
@@ -75,12 +102,15 @@ fn points(lat: f64, lon: f64) -> ApiResult<PointsProps> {
 fn icon_code_from_url(url: &str) -> (String, bool) {
     // .../icons/land/{day|night}/{code}?size=...  (also land/{day}/{code}/{prob})
     let path = url.split('?').next().unwrap_or(url);
-    let day = path.contains("/day/");
-    let code = path
-        .split('/')
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let day = segments.contains(&"day");
+    // NWS appends a probability: snow,30 / rain,70 — keep the code before the comma.
+    let code = segments
+        .iter()
+        .position(|s| *s == "day" || *s == "night")
+        .and_then(|i| segments.get(i + 1))
+        .map(|s| s.split(',').next().unwrap_or(s))
         .filter(|s| !s.is_empty())
-        .rev()
-        .find(|s| s.chars().all(|c| c.is_ascii_alphabetic()))
         .unwrap_or("ovc")
         .to_string();
     (code, day)
@@ -98,6 +128,7 @@ fn nws_icon(url: &str) -> (String, String) {
             if code == "fzra" { ("sleet", "sleet".into()) } else { ("rain", "rain".into()) }
         }
         "snow" | "sn" | "blizzard" => ("snow", "snow".into()),
+        "rain_snow" | "snow_rain" | "sleet" => ("sleet", "sleet".into()),
         "tsra" | "tshra" => ("thunderstorm", "thunderstorm".into()),
         "hail" => ("hail", "hail".into()),
         _ if code.contains("ts") => ("thunderstorm", "thunderstorm".into()),
@@ -136,13 +167,21 @@ fn compass_deg(s: &str) -> Option<f64> {
 
 fn parse_wind_string(s: &str) -> Option<f64> {
     let parts: Vec<&str> = s.split_whitespace().collect();
-    let v: f64 = parts.first()?.parse().ok()?;
-    let unit = parts.get(1).copied().unwrap_or("");
-    Some(match unit {
-        "mph" => v * 1.609344,
-        "m/s" => v * 3.6,
-        _ => v, // km/h assumed
-    })
+    let unit = *parts.last()?;
+    // Period forecasts read "5 to 10 mph"; take the upper bound.
+    let value = if parts.len() >= 3 && parts[1].eq_ignore_ascii_case("to") {
+        parts[2].parse().ok()?
+    } else {
+        parts[0].parse().ok()?
+    };
+    let kmh = match unit {
+        "mph" => value * 1.609344,
+        "m/s" => value * 3.6,
+        "km/h" => value,
+        "kt" | "knots" => value * 1.852,
+        _ => return None,
+    };
+    Some(kmh)
 }
 
 // ---- current weather from the nearest observation station ----
@@ -271,6 +310,9 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
         let Some(id) = f.get("properties").and_then(|p| p.get("stationIdentifier")).and_then(|v| v.as_str()) else {
             continue;
         };
+        if !valid_path_id(id) {
+            continue;
+        }
         match get_json_url_limited::<ObsResp>(
             &format!("{BASE}/stations/{id}/observations/latest"),
             &[],
@@ -399,10 +441,17 @@ fn expand_series(series: &GridSeries, split_across_hours: bool) -> BTreeMap<i64,
         let Some(val) = v.value else { continue };
         let Some((start, dur)) = v.valid_time.split_once('/') else { continue };
         let Some(t0) = crate::api::parse_ts(start) else { continue };
-        let hours = parse_duration_hours(dur).unwrap_or(1.0);
+        let Some(hours) = parse_duration_hours(dur).filter(|h| *h > 0.0 && *h <= 744.0) else {
+            continue;
+        };
         let steps = hours.max(1.0) as usize;
         let per_hour = if split_across_hours { val / steps as f64 } else { val };
         for h in 0..steps {
+            // Bound the total map too: the per-value cap alone still allows
+            // 100k values × 744 hours.
+            if out.len() >= MAX_EXPANDED_HOURS {
+                break;
+            }
             let key = t0.timestamp() + h as i64 * 3600;
             out.entry(key).or_insert(per_hour);
         }
@@ -412,9 +461,18 @@ fn expand_series(series: &GridSeries, split_across_hours: bool) -> BTreeMap<i64,
 
 fn parse_hourly(body: &str, grid_body: Option<&str>, lat: f64, lon: f64) -> ApiResult<Vec<WeatherRecord>> {
     let resp: HourlyResp = serde_json::from_str(body).map_err(|e| format!("parse failed: {e}"))?;
-    let grid: Option<GridProps> = grid_body
-        .and_then(|b| serde_json::from_str::<GridResp>(b).ok())
-        .map(|g| g.properties);
+    let grid: Option<GridProps> = match grid_body {
+        Some(body) => match serde_json::from_str::<GridResp>(body) {
+            Ok(grid) => Some(grid.properties),
+            Err(error) => {
+                // The hourly periods still carry wind/values; a changed or
+                // broken grid payload must be visible in the logs, not silent.
+                eprintln!("NWS grid parse failed: {error}");
+                None
+            }
+        },
+        None => None,
+    };
     let exp = |s: &Option<GridSeries>| s.as_ref().map(|s| expand_series(s, false)).unwrap_or_default();
     let (m_temp, m_rh, m_wind, m_gust, m_dir, m_pop) = match &grid {
         Some(g) => (
@@ -496,7 +554,7 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let grid_text = get_bytes_url(&grid_url, &[], BODY_LIMIT)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .ok();
-    Ok(WeatherResponse { weather: parse_hourly(&hourly_text, grid_text.as_deref(), lat, lon)?, fallback: false })
+    Ok(WeatherResponse { weather: parse_hourly(&hourly_text, grid_text.as_deref(), lat, lon)?, fallback: false, days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false, })
 }
 
 // ---- alerts (CAP via api.weather.gov) ----
@@ -539,7 +597,8 @@ fn alert_from_feature(f: &serde_json::Value, lat: f64, lon: f64) -> Option<crate
     let event = get_str("event").unwrap_or_default();
     let category = get_str("category").unwrap_or_default();
     let civil = is_civil_alert(&event, &category);
-    let id_str = get_str("id").unwrap_or_default();
+    // Without a provider id two alerts collapse into one notification key.
+    let id_str = get_str("id").filter(|s| !s.is_empty())?;
     Some(crate::api::Alert {
         id: crate::provider::fnv1a_id(&id_str),
         severity: Some(severity_of(&get_str("severity").unwrap_or_default())),
@@ -696,28 +755,20 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
     let now = Utc::now();
     let floor10 = now - Duration::minutes(now.minute() as i64 % 10) - Duration::seconds(now.second() as i64);
     let times: Vec<DateTime<Utc>> = (0..12).map(|i| floor10 - Duration::minutes(10 * i)).collect::<Vec<_>>().into_iter().rev().collect();
-    let frames: Vec<(String, RadarFrameData)> = std::thread::scope(|scope| {
-        times.iter().map(|t| {
-            let url = format!(
-                "https://opengeo.ncep.noaa.gov/geoserver/{workspace}/{}?service=WMS&version=1.3.0&request=GetMap&layers={layer}&bbox={min_x},{min_y},{max_x},{max_y}&width=512&height=512&crs=EPSG:3857&format=image/png&transparent=true&TIME={}",
-                "ows", t.format("%Y-%m-%dT%H:%M:%SZ")
-            );
-            scope.spawn(move || {
-                let bytes = crate::provider::cached_get_bytes(
-                    &url, &[], 4 * 1024 * 1024, std::time::Duration::from_secs(300),
-                ).ok()?;
-                Some((crate::provider::to_local_rfc3339(
-                    &t.to_rfc3339(), ProviderId::Nws, lat, lon,
-                ), RadarFrameData::Png {
-                    bytes, north, south, west, east,
-                }))
-            })
-        }).collect::<Vec<_>>()
-        .into_iter()
-        .map(|h| h.join().unwrap_or(None))
-        .flatten()
-        .collect()
-    });
+    let frames: Vec<(String, RadarFrameData)> = crate::provider::map_ordered(&times, 6, |t| {
+        let url = format!(
+            "https://opengeo.ncep.noaa.gov/geoserver/{workspace}/{}?service=WMS&version=1.3.0&request=GetMap&layers={layer}&bbox={min_x},{min_y},{max_x},{max_y}&width=512&height=512&crs=EPSG:3857&format=image/png&transparent=true&TIME={}",
+            "ows", t.format("%Y-%m-%dT%H:%M:%SZ")
+        );
+        let bytes = crate::provider::cached_get_bytes(
+            &url, &[], 4 * 1024 * 1024, std::time::Duration::from_secs(300),
+        ).ok()?;
+        Some((crate::provider::to_local_rfc3339(
+            &t.to_rfc3339(), ProviderId::Nws, lat, lon,
+        ), RadarFrameData::Png {
+            bytes, north, south, west, east,
+        }))
+    }).into_iter().flatten().collect();
     if frames.is_empty() {
         return Err("NWS radar unavailable".into());
     }
@@ -762,6 +813,11 @@ mod tests {
         assert!(is_civil_alert("Evacuation Immediate", "Other"));
         assert_eq!(severity_of("Severe"), "severe");
         assert_eq!(parse_wind_string("5 mph"), Some(5.0 * 1.609344));
+        assert_eq!(parse_wind_string("12 km/h"), Some(12.0));
+        assert_eq!(parse_wind_string("5 to 10 mph"), Some(10.0 * 1.609344));
+        assert_eq!(parse_wind_string("10"), None);
+        assert_eq!(parse_wind_string("10 furlongs"), None);
+        assert_eq!(parse_wind_string("calm"), None);
         assert_eq!(compass_deg("NW"), Some(315.0));
         assert_eq!(
             nws_icon("https://api.weather.gov/icons/land/day/ra?size=small").0,
@@ -771,6 +827,54 @@ mod tests {
             nws_icon("https://api.weather.gov/icons/land/night/skc?size=medium").1,
             "clear-night"
         );
+        // Probability suffixes (as in the nws_hourly fixture) must not hide the code.
+        assert_eq!(
+            nws_icon("https://api.weather.gov/icons/land/day/snow,30?size=small").0,
+            "snow"
+        );
+        assert_eq!(
+            nws_icon("https://api.weather.gov/icons/land/night/rain,70/night/rain,70?size=medium"),
+            ("rain".to_string(), "rain".to_string())
+        );
+        assert_eq!(
+            nws_icon("https://api.weather.gov/icons/land/day/rain_snow?size=small").0,
+            "sleet"
+        );
+        let mut no_id = resp.features[0].clone();
+        no_id["properties"].as_object_mut().unwrap().remove("id");
+        assert!(alert_from_feature(&no_id, 40.0, -74.0).is_none());
+    }
+
+    #[test]
+    fn empty_points_answer_is_rejected() {
+        let empty: PointsResp = serde_json::from_str("{}").unwrap();
+        assert!(checked_points(empty).is_err());
+        let real: PointsResp = serde_json::from_str(r#"{"properties":{"gridId":"OKX","gridX":33,"gridY":35}}"#).unwrap();
+        assert_eq!(checked_points(real).unwrap().grid_id, "OKX");
+    }
+
+    #[test]
+    fn absurd_grid_duration_is_skipped() {
+        let s: GridSeries = serde_json::from_str(
+            r#"{"uom":"wmoUnit:degC","values":[{"validTime":"2026-12-13T06:00:00+00:00/P99999999D","value":1.5}]}"#,
+        )
+        .unwrap();
+        assert!(expand_series(&s, false).is_empty());
+    }
+
+    #[test]
+    fn expanded_series_total_is_capped() {
+        let values: Vec<String> = (0..200)
+            .map(|i| format!(
+                r#"{{"validTime":"{}+00:00/PT744H","value":1.0}}"#,
+                chrono::DateTime::from_timestamp(1_800_000_000 + (i as i64) * 745 * 3600, 0)
+                    .unwrap().format("%Y-%m-%dT%H:%M:%S")
+            ))
+            .collect();
+        let raw = format!(r#"{{"uom":"wmoUnit:degC","values":[{}]}}"#, values.join(","));
+        let s: GridSeries = serde_json::from_str(&raw).unwrap();
+        let map = expand_series(&s, false);
+        assert_eq!(map.len(), MAX_EXPANDED_HOURS);
     }
 
     #[test]

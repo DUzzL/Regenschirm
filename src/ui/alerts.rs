@@ -31,14 +31,12 @@ impl AlertsSection {
         let content = &self.section.content;
         while let Some(child) = content.first_child() { content.remove(&child); }
 
-        let mut alerts = visible_alerts(resp, Utc::now());
+        let alerts = regenschirm_core::alerts::grouped_visible_alerts(resp, Utc::now(), units);
         if alerts.is_empty() {
             self.section.root.set_visible(false);
             return;
         }
-        regenschirm_core::alerts::sort_alerts(&mut alerts);
-
-        for a in alerts {
+        for a in &alerts {
             content.append(&card(a, units));
         }
         self.section.show();

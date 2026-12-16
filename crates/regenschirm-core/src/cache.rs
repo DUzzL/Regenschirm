@@ -52,6 +52,12 @@ impl Cache {
     }
 }
 
+/// Cache name for a forecast: shape changes with the horizon-extension and
+/// confidence-band switches, so keep separate entries and ignore legacy files.
+pub fn weather_key(extend: bool, confidence: bool) -> String {
+    format!("weather_e{}_c{}", u8::from(extend), u8::from(confidence))
+}
+
 /// Coordinates are rounded to about 1 km so small GPS drift still hits the
 /// same cache entry.
 fn path_in(base: &Path, name: &str, lat: f64, lon: f64) -> PathBuf {
@@ -88,8 +94,13 @@ fn prune_dir(dir: &Path, max_age_secs: i64) {
     for entry in entries.flatten() {
         let Ok(meta) = entry.metadata() else { continue; };
         if !meta.is_file() { continue; }
-        // History files (`history_YYYY-MM-DD_...`) hold immutable past days.
-        let limit = if entry.file_name().to_string_lossy().starts_with("history_") {
+        // History files (`history_YYYY-MM-DD_...`) hold immutable past days;
+        // 1991–2020 climate normals (`climate_*`) never change at all.
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("climate_") {
+            continue;
+        }
+        let limit = if name.starts_with("history_") {
             HISTORY_MAX_AGE_SECS
         } else {
             max_age_secs
@@ -113,7 +124,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), seq));
-    std::fs::write(&tmp, bytes)?;
+    std::fs::write(&tmp, bytes).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
     std::fs::rename(&tmp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })
@@ -196,10 +209,12 @@ mod tests {
         let old = dir.join("old.json");
         let fresh = dir.join("fresh.json");
         let history = dir.join("history_2020-01-01_52.52_13.40.json");
+        let climate = dir.join("climate_52.5_13.4.json");
         std::fs::write(&old, b"old").unwrap();
         std::fs::write(&fresh, b"fresh").unwrap();
         std::fs::write(&history, b"history").unwrap();
-        for f in [&old, &history] {
+        std::fs::write(&climate, b"climate").unwrap();
+        for f in [&old, &history, &climate] {
             std::fs::File::options().write(true).open(f).unwrap()
                 .set_times(std::fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(100)))
                 .unwrap();
@@ -207,8 +222,9 @@ mod tests {
         prune_dir(&dir, 60);
         assert!(!old.exists());
         assert!(fresh.exists());
-        // Immutable history survives the short forecast limit.
+        // Immutable history and climate normals survive the short forecast limit.
         assert!(history.exists());
+        assert!(climate.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

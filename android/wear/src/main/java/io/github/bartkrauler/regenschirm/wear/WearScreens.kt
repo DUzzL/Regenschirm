@@ -70,6 +70,7 @@ import androidx.wear.compose.material3.PagerScaffoldDefaults
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SwipeToDismissBox
 import androidx.wear.compose.material3.Text
+import androidx.core.content.ContextCompat
 import androidx.wear.compose.material3.TimeText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -87,6 +88,7 @@ import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.sources.ImageSource
+import uniffi.regenschirm_ffi.FfiAppSettings
 import uniffi.regenschirm_ffi.FfiDashboardSnapshot
 import uniffi.regenschirm_ffi.FfiMetricKind
 import uniffi.regenschirm_ffi.FfiReport
@@ -314,8 +316,6 @@ private fun NowPage(
 private fun HourlyPage(viewModel: WearViewModel, snapshot: FfiDashboardSnapshot?) {
     val listState = rememberScalingLazyListState()
     var selectedHour by remember { mutableStateOf<Int?>(null) }
-    val state by viewModel.state.collectAsState()
-    val hourSummaries = state.hourSummaries
     ScreenScaffold(scrollState = listState) { contentPadding ->
         ScalingLazyColumn(
             state = listState,
@@ -346,7 +346,7 @@ private fun HourlyPage(viewModel: WearViewModel, snapshot: FfiDashboardSnapshot?
                             record.precipProb?.let { Text("${it.toInt()}%") }
                         }
                         if (selectedHour == index) {
-                            val summary = hourSummaries.getOrNull(index).orEmpty()
+                            val summary = record.summary
                             if (summary.isNotBlank()) {
                                 Text(
                                     text = summary,
@@ -424,6 +424,16 @@ private fun DailyPage(viewModel: WearViewModel, snapshot: FfiDashboardSnapshot?)
                             }
                         }
                     }
+                }
+            }
+            if (snapshot?.outlookExtended == true) {
+                item {
+                    Text(
+                        text = viewModel.tr("Days 4–10 · Open-Meteo/ECMWF"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
                 }
             }
             item { Spacer(modifier = Modifier.height(24.dp)) }
@@ -654,6 +664,8 @@ private fun SettingsPage(viewModel: WearViewModel, onBackToStart: () -> Unit) {
     val state by viewModel.state.collectAsState()
     val settings = state.settings
     val results by viewModel.searchResults.collectAsState()
+    val searchFailed by viewModel.searchFailed.collectAsState()
+    val context = LocalContext.current
     val voiceLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -663,12 +675,33 @@ private fun SettingsPage(viewModel: WearViewModel, onBackToStart: () -> Unit) {
             viewModel.searchCity(query)
         }
     }
+    // The switch only turns on after the system prompt was granted.
+    var pendingNotify by remember { mutableStateOf<((FfiAppSettings) -> FfiAppSettings)?>(null) }
+    var promptOpen by remember { mutableStateOf(false) }
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { }
-    val askNotificationPermission = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    ) { granted ->
+        promptOpen = false
+        val apply = pendingNotify
+        pendingNotify = null
+        if (granted && apply != null) viewModel.applySettings(apply)
+    }
+    fun setNotify(on: Boolean, change: (FfiAppSettings) -> FfiAppSettings) {
+        // One system prompt at a time: a second toggle while it is open must
+        // not overwrite the pending change.
+        if (promptOpen) return
+        val needsPermission = on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (needsPermission) {
+            promptOpen = true
+            pendingNotify = change
+            runCatching { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                .onFailure { promptOpen = false; pendingNotify = null }
+        } else {
+            viewModel.applySettings(change)
         }
     }
 
@@ -706,8 +739,20 @@ private fun SettingsPage(viewModel: WearViewModel, onBackToStart: () -> Unit) {
                                 putExtra(RecognizerIntent.EXTRA_PROMPT, viewModel.tr("City"))
                             }
                             runCatching { voiceLauncher.launch(intent) }
+                                .onFailure { viewModel.voiceSearchFailed() }
                         }) {
                             Text(viewModel.tr("Search city (voice)"))
+                        }
+                    }
+                    if (searchFailed) {
+                        item {
+                            Text(
+                                text = viewModel.tr("Search failed. Check your connection."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            )
                         }
                     }
                     items(results) { place ->
@@ -836,41 +881,54 @@ private fun SettingsPage(viewModel: WearViewModel, onBackToStart: () -> Unit) {
                     SwitchRow(
                         title = viewModel.tr("Weather warnings"),
                         checked = settings.notifyWarnings,
-                        onChecked = { on ->
-                            if (on) askNotificationPermission()
-                            viewModel.applySettings { it.copy(notifyWarnings = on) }
-                        },
+                        onChecked = { on -> setNotify(on) { it.copy(notifyWarnings = on) } },
                     )
                 }
                 item {
                     SwitchRow(
                         title = viewModel.tr("Rain in the next hour"),
                         checked = settings.notifyRain,
-                        onChecked = { on ->
-                            if (on) askNotificationPermission()
-                            viewModel.applySettings { it.copy(notifyRain = on) }
-                        },
+                        onChecked = { on -> setNotify(on) { it.copy(notifyRain = on) } },
                     )
                 }
                 item {
                     SwitchRow(
                         title = viewModel.tr("Thunderstorm nearby"),
                         checked = settings.notifyStorms,
-                        onChecked = { on ->
-                            if (on) askNotificationPermission()
-                            viewModel.applySettings { it.copy(notifyStorms = on) }
-                        },
+                        onChecked = { on -> setNotify(on) { it.copy(notifyStorms = on) } },
                     )
                 }
                 item {
                     SwitchRow(
                         title = viewModel.tr("Pollen"),
                         checked = settings.notifyPollen,
-                        onChecked = { on ->
-                            if (on) askNotificationPermission()
-                            viewModel.applySettings { it.copy(notifyPollen = on) }
-                        },
+                        onChecked = { on -> setNotify(on) { it.copy(notifyPollen = on) } },
                     )
+                }
+                item {
+                    SwitchRow(
+                        title = viewModel.tr("Aurora"),
+                        checked = settings.notifyAurora,
+                        onChecked = { on -> setNotify(on) { it.copy(notifyAurora = on) } },
+                    )
+                }
+                val notificationsOn = settings.notifyWarnings || settings.notifyRain ||
+                    settings.notifyStorms || settings.notifyPollen || settings.notifyAurora
+                val permissionMissing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (notificationsOn && permissionMissing) {
+                    item {
+                        Text(
+                            text = viewModel.tr("Notifications are blocked in system settings"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        )
+                    }
                 }
                 item {
                     Card(onClick = onBackToStart, modifier = Modifier.fillMaxWidth()) {
@@ -965,6 +1023,18 @@ private fun WarningsOverlay(
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }
+                                if (alert.instruction.isNullOrBlank().not()) {
+                                    Text(
+                                        text = alert.instruction.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                if (alert.validity.isNotBlank()) {
+                                    Text(
+                                        text = alert.validity,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
                                 alert.senderName?.let { sender ->
                                     Text(text = sender, style = MaterialTheme.typography.labelSmall)
                                 }
@@ -1022,14 +1092,16 @@ private fun initWearMapLibre(context: android.content.Context) {
     synchronized(WearScreensKtLock) {
         if (wearMapLibreInitialized) return
         MapLibre.getInstance(context.applicationContext)
+        val appContext = context.applicationContext
+        val version = runCatching {
+            appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+        }.getOrNull() ?: "1.7.0"
+        val userAgent = "Regenschirm/$version (+https://github.com/bartkrauler/Regenschirm)"
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 chain.proceed(
                     chain.request().newBuilder()
-                        .header(
-                            "User-Agent",
-                            "Regenschirm/1.5.0 (+https://github.com/bartkrauler/Regenschirm)",
-                        )
+                        .header("User-Agent", userAgent)
                         .build(),
                 )
             }
@@ -1187,7 +1259,7 @@ private fun WearRadarMap(
         }
     }
     // Playback at 2 fps would otherwise re-decode and reproject every frame.
-    val bitmapCache = remember(lat, lon, frames) { object : LinkedHashMap<Int, WearRadarFrame>(8, 0.75f, true) {
+    val bitmapCache = remember(lat, lon, frames, dataVersion) { object : LinkedHashMap<Int, WearRadarFrame>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, WearRadarFrame>) = size > 8
     } }
 

@@ -791,8 +791,8 @@ msgstr "{from} – < {to} h"
 msgid "≥ {hours} h"
 msgstr "≥ {hours} h"
 
-msgid "Thunderstorm cell"
-msgstr "Ukkossolu"
+msgid "Lightning"
+msgstr "Salama"
 
 msgid "Lightning area"
 msgstr "Salamointialue"
@@ -1051,9 +1051,6 @@ msgstr "Myönteinen vaikutus"
 
 msgid "Recommendations"
 msgstr "Suositukset"
-
-msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms and pollen depend on the national service covering your location."
-msgstr "Regenschirm tarkistaa 15 minuutin välein sovelluksen toimiessa taustalla. Varoitukset, tutka, ukkoset ja siitepöly riippuvat sijaintisi kattavasta kansallisesta palvelusta."
 
 msgid "Rheumatism"
 msgstr "Reuma"
@@ -1489,3 +1486,156 @@ msgstr "Kiinnitetty"
 
 msgid "Jump to now"
 msgstr "Siirry nykyhetkeen"
+
+msgid "Weather map"
+msgstr "Sääkartta"
+
+msgid "Storm"
+msgstr "Myrsky"
+
+msgid "Black ice"
+msgstr "Liukkaus"
+
+msgid "Heat"
+msgstr "Helte"
+
+msgid "Cold"
+msgstr "Kylmä"
+
+msgid "Days 4–10 · Open-Meteo/ECMWF"
+msgstr "Päivät 4–10 · Open-Meteo/ECMWF"
+
+msgid "Extend short outlooks"
+msgstr "Jatka lyhyitä ennusteita"
+
+msgid "Fill days 4–10 from Open-Meteo where the national horizon is short"
+msgstr "Täytä päivät 4–10 Open-Meteosta, kun kansallinen ennustehorisontti on lyhyt"
+
+msgid "Satellite"
+msgstr "Satelliitti"
+
+msgid "Satellite imagery from DWD GeoServer"
+msgstr "Satelliittikuvat DWD GeoServeristä"
+
+msgid "River level"
+msgstr "Joen vedenkorkeus"
+
+msgid "Only appears when the nearest gauge reports high water."
+msgstr "Näkyy vain, kun lähin mittausasema ilmoittaa korkeasta vedestä."
+
+msgid "River gauge"
+msgstr "Mittausasema"
+
+msgid "Station"
+msgstr "Asema"
+
+msgid "Level"
+msgstr "Vedenkorkeus"
+
+msgid "Updated"
+msgstr "Päivitetty"
+
+msgid "The nearest PEGELONLINE river gauge, shown only while the water level is above the mean high-water mark. The value is the water level at the gauge, not a forecast."
+msgstr "Lähin PEGELONLINE-mittausasema, näytetään vain kun vedenkorkeus on keskimääräisen yläveden yläpuolella. Arvo on vedenkorkeus asemalla, ei ennuste."
+
+msgid "Above the mean high-water mark is not an official flood report level. State flood centres publish warnings and report levels; follow them in an emergency."
+msgstr "Keskimääräisen yläveden ylitys ei ole virallinen tulvavaroitustaso. Viranomaiset julkaisevat varoituksia ja tasoja; noudata niitä hätätilanteessa."
+
+msgid "Beech"
+msgstr "Pyökki"
+
+msgid "Oak"
+msgstr "Tammi"
+
+msgid "The MeteoSwiss pollen stations measure airborne pollen concentrations for seven species. The tile maps the latest daily average to a load class; it is an orientation, not a medical diagnosis."
+msgstr "MeteoSwissin siitepölyasemat mittaavat seitsemän lajin siitepölypitoisuutta ilmassa. Laatta kuvaa viimeisimmän vuorokausikeskiarvon kuormitusluokkaan; se on suuntaa antava, ei lääketieteellinen diagnoosi."
+
+msgid "Tonight"
+msgstr "Tänä yönä"
+
+msgid "The nearest IMGW-PIB river gauge, shown only while the water level reaches the official warning threshold. The value is the water level at the gauge, not a forecast."
+msgstr "Lähin IMGW-PIB-mittausasema, näytetään vain kun vedenkorkeus saavuttaa virallisen varoitusrajan. Arvo on vedenkorkeus asemalla, ei ennuste."
+
+msgid "IMGW-PIB warning and alarm thresholds are official hydrological thresholds. Follow regional flood warnings and instructions in an emergency."
+msgstr "IMGW-PIB:n varoitus- ja hälytysrajat ovat virallisia hydrologisia kynnysarvoja. Noudata alueellisia tulvavaroituksia ja ohjeita hätätilanteessa."
+
+msgid "Aurora"
+msgstr "Revontulet"
+
+msgid "Only appears when aurora may be visible."
+msgstr "Näkyy vain, kun revontulia voi nähdä."
+
+msgid "The aurora score combines NOAA's OVATION probability (or the Kp index) with darkness at your location and the expected cloud cover. It is an orientation for spotting aurora, not a guarantee."
+msgstr "Revontulipistemäärä yhdistää NOAAn OVATION-todennäköisyyden (tai Kp-indeksin) sijaintisi pimeyteen ja odotettuun pilvisyyteen. Se on suuntaa-antava arvio revontulien näkemiselle, ei takuu."
+
+msgid "Aurora needs a dark sky and a clear view towards the pole. City lights and a bright moon can still hide a display even when the score is high."
+msgstr "Revontulet tarvitsevat pimeän taivaan ja esteettömän näkymän kohti napaa. Kaupungin valot ja kirkas kuu voivat silti peittää revontulet, vaikka pistemäärä olisi korkea."
+
+msgid "Aurora score"
+msgstr "Revontulipisteet"
+
+msgid "OVATION probability"
+msgstr "OVATION-todennäköisyys"
+
+msgid "Kp index"
+msgstr "Kp-indeksi"
+
+msgid "Kp forecast"
+msgstr "Kp-ennuste"
+
+msgid "Aurora possible now"
+msgstr "Revontulia mahdollisesti nyt"
+
+msgid "Chance {chance} · Kp {kp}"
+msgstr "Mahdollisuus {chance} · Kp {kp}"
+
+msgid "Close to the 1991–2020 average"
+msgstr "Lähellä vuosien 1991–2020 keskiarvoa"
+
+msgid "{delta} warmer than the 1991–2020 average"
+msgstr "{delta} lämpimämpi kuin vuosien 1991–2020 keskiarvo"
+
+msgid "{delta} cooler than the 1991–2020 average"
+msgstr "{delta} viileämpi kuin vuosien 1991–2020 keskiarvo"
+
+msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart (Open-Meteo)"
+msgstr "Näyttää 10–90 %:n ensemble-lämpötila-alueen 48 tunnin kaaviossa (Open-Meteo)"
+
+msgid "Confidence band"
+msgstr "Luottamuskaista"
+
+msgid "Forecast"
+msgstr "Ennuste"
+
+msgid "Notify me when aurora may be visible"
+msgstr "Ilmoita, kun revontulia voi nähdä"
+
+msgid "Shaded band: 10–90 % ensemble range"
+msgstr "Varjostettu kaista: 10–90 %:n ensemble-alue"
+
+msgid "Precipitation range"
+msgstr "Sadealue"
+
+msgid "Good chance of aurora at a dark, clear spot."
+msgstr "Hyvä mahdollisuus revontuliin pimeässä ja selkeässä paikassa."
+
+msgid "Aurora may be visible if the sky stays clear."
+msgstr "Revontulia voi näkyä, jos taivas pysyy selkeänä."
+
+msgid "Only a small chance of aurora right now."
+msgstr "Vain pieni mahdollisuus revontuliin juuri nyt."
+
+msgid "No aurora expected right now."
+msgstr "Revontulia ei odoteta juuri nyt."
+
+msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location."
+msgstr "Regenschirm tarkistaa 15 minuutin välein taustalla ajettaessa. Varoitukset, tutka, ukkoset, revontulet ja siitepöly riippuvat sijaintisi kattavasta kansallisesta palvelusta."
+
+msgid "Compare places"
+msgstr "Vertaa paikkoja"
+
+msgid "No saved places"
+msgstr "Ei tallennettuja paikkoja"
+
+msgid "Notifications are blocked in system settings"
+msgstr "Ilmoitukset on estetty järjestelmäasetuksissa"

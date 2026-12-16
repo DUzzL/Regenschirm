@@ -25,5 +25,5 @@ Terminal=false
 Categories=GNOME;GTK;Utility;
 Keywords=weather;rain;radar;forecast;Wetter;Regen;tiempo;lluvia;météo;pluie;väder;regn;vær;vejr;sää;sade;pogoda;deszcz;
 StartupNotify=true
-DBusActivatable=false
+DBusActivatable=true
 X-GNOME-UsesNotifications=true

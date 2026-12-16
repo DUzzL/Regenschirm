@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -61,6 +62,7 @@ fun LocationSheet(
     val saved by viewModel.savedPreviews.collectAsState()
     var query by remember { mutableStateOf("") }
     var searched by remember { mutableStateOf(false) }
+    var showCompare by remember { mutableStateOf(false) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -122,7 +124,7 @@ fun LocationSheet(
                     ) {
                         Text(text = place.name, style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            text = "%.3f, %.3f".format(place.lat, place.lon),
+                            text = "%.3f, %.3f".format(java.util.Locale.ROOT, place.lat, place.lon),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -173,6 +175,12 @@ fun LocationSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 14.dp, bottom = 4.dp),
                 )
+                OutlinedButton(
+                    onClick = { showCompare = true },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                ) {
+                    Text(tr("Compare places"))
+                }
                 saved.forEach { preview ->
                     val selected = state.settings?.locationMode == "city" &&
                         kotlin.math.abs((state.settings?.cityLat ?: 0.0) - preview.lat) < 0.01 &&
@@ -194,6 +202,9 @@ fun LocationSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
         }
+    }
+    if (showCompare) {
+        CompareSheet(viewModel = viewModel, onDismiss = { showCompare = false })
     }
 }
 

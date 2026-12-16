@@ -2,13 +2,13 @@
 
 use super::section::Section;
 use super::{PrecipKind, weekday_short};
-use crate::api::WeatherRecord;
+use crate::api::WeatherResponse;
 use crate::i18n::{tr, tr_fmt};
 use crate::units::Units;
 use chrono::Datelike;
 use gtk::prelude::*;
 
-pub use regenschirm_core::daily::{Day, aggregate};
+pub use regenschirm_core::daily::{Day, days_for};
 
 #[derive(Clone)]
 pub struct DailySection {
@@ -20,8 +20,8 @@ impl DailySection {
         Self { section: Section::new(&tr("Next days")) }
     }
 
-    pub fn update(&self, records: &[WeatherRecord], units: &Units) {
-        let days = aggregate(records);
+    pub fn update(&self, response: &WeatherResponse, extended: bool, units: &Units) {
+        let days = days_for(response);
         let content = &self.section.content;
         while let Some(child) = content.first_child() { content.remove(&child); }
 
@@ -39,6 +39,14 @@ impl DailySection {
             card.append(&row(d, units, gmin, span, today));
         }
         content.append(&card);
+        if extended {
+            let note = gtk::Label::new(Some(&tr("Days 4–10 · Open-Meteo/ECMWF")));
+            note.add_css_class("caption");
+            note.add_css_class("dim-label");
+            note.set_margin_top(6);
+            note.set_halign(gtk::Align::Start);
+            content.append(&note);
+        }
         self.section.show();
     }
 }
@@ -64,17 +72,23 @@ fn row(d: &Day, units: &Units, gmin: f64, span: f64, today: chrono::NaiveDate) -
     icon.set_pixel_size(22);
     b.append(&icon);
 
-    let prob = gtk::Label::new(Some(&units.percent(d.prob_max)));
+    let prob_text = if d.prob_known { units.percent(d.prob_max) } else { "–".to_string() };
+    let prob = gtk::Label::new(Some(&prob_text));
     prob.add_css_class("caption");
     prob.add_css_class("numeric");
-    if d.prob_max <= 0.0 {
+    if !d.prob_known || d.prob_max <= 0.0 {
         prob.add_css_class("dim-label");
     }
     prob.set_width_chars(5);
     prob.set_xalign(1.0);
     b.append(&prob);
 
-    let precip = gtk::Label::new(Some(&units.precip(d.precip_sum)));
+    let precip_text = if d.precip_known {
+        units.precip(d.precip_sum)
+    } else {
+        "–".to_string()
+    };
+    let precip = gtk::Label::new(Some(&precip_text));
     precip.add_css_class("caption");
     precip.add_css_class("dim-label");
     precip.add_css_class("numeric");
@@ -191,6 +205,22 @@ pub(crate) fn day_details(d: &Day, units: &Units, show_sunshine: bool) -> Option
         label.add_css_class("caption");
         label.add_css_class("dim-label");
         details.append(&label);
+    }
+
+    if let (Some(lo), Some(hi)) = (d.precip_q10, d.precip_q90) {
+        if hi > 0.0 {
+            has_details = true;
+            let label = gtk::Label::new(Some(&format!(
+                "{} · {} – {}",
+                tr("Precipitation range"),
+                units.precip(lo),
+                units.precip(hi),
+            )));
+            label.set_xalign(0.0);
+            label.add_css_class("caption");
+            label.add_css_class("dim-label");
+            details.append(&label);
+        }
     }
 
     if show_sunshine {

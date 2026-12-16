@@ -229,6 +229,14 @@ fun HourlyCard(
                     }
                 }
                 if (mode == HourlyMode.Weather) {
+                    if (records.any { it.tempP10C != null && it.tempP90C != null }) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = tr("Shaded band: 10–90 % ensemble range"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     PrecipLegend(records, tr)
                 }
             }
@@ -566,9 +574,26 @@ private fun DrawScope.drawHourlyChart(
 
         // Temperature curve + warm translucent fill.
         val temps = records.map { it.tempC }
-        val (lo, hi) = seriesRange(temps)
+        val bandValues = records.flatMap { listOfNotNull(it.tempP10C, it.tempP90C) }
+        val (lo, hi) = seriesRange(temps + bandValues)
         val yFor = { v: Double ->
             (tempBot - (v - lo) / (hi - lo) * (tempBot - tempTop)).toFloat()
+        }
+        val bandPoints = records.indices.filter {
+            records[it].tempP10C != null && records[it].tempP90C != null
+        }
+        if (bandPoints.size >= 2) {
+            val bandPath = Path()
+            val first = bandPoints.first()
+            bandPath.moveTo(centerX(first), yFor(records[first].tempP90C!!))
+            bandPoints.drop(1).forEach { i ->
+                bandPath.lineTo(centerX(i), yFor(records[i].tempP90C!!))
+            }
+            bandPoints.asReversed().forEach { i ->
+                bandPath.lineTo(centerX(i), yFor(records[i].tempP10C!!))
+            }
+            bandPath.close()
+            drawPath(bandPath, color = orangeSeries.copy(alpha = 0.16f))
         }
         val (tempPath, bounds) = smoothCurve(temps, yFor, (tempBot - tempTop) / (hi - lo), useTangents = true)
         if (bounds != null) {

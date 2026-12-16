@@ -30,6 +30,7 @@ import io.github.bartkrauler.regenschirm.widget.WidgetDataCache
 import io.github.bartkrauler.regenschirm.widget.WidgetPill
 import io.github.bartkrauler.regenschirm.widget.WidgetSkyBlue
 import io.github.bartkrauler.regenschirm.widget.WidgetSurfaceStrip
+import io.github.bartkrauler.regenschirm.widget.StaleNote
 import io.github.bartkrauler.regenschirm.widget.WidgetText
 import io.github.bartkrauler.regenschirm.widget.openAppAction
 import io.github.bartkrauler.regenschirm.widget.shortPlace
@@ -114,6 +115,7 @@ private fun Forecast24hContent(snapshot: FfiWidgetSnapshot?) {
                     style = widgetLabelStyle(11),
                     color = palette.onMuted,
                 )
+                StaleNote(snapshot, palette.onMuted)
             }
             Spacer(GlanceModifier.width(8.dp))
             if (highLow.isNotBlank()) {

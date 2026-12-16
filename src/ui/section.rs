@@ -11,17 +11,20 @@ pub struct Section {
     stack: gtk::Stack,
     pub content: gtk::Box,
     error_label: gtk::Label,
+    heading: Option<gtk::Label>,
     retry_cb: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
 impl Section {
     pub fn new(title: &str) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let mut heading = None;
         if !title.is_empty() {
-            let heading = gtk::Label::new(Some(title));
-            heading.add_css_class("title-3");
-            heading.set_halign(gtk::Align::Start);
-            root.append(&heading);
+            let label = gtk::Label::new(Some(title));
+            label.add_css_class("title-3");
+            label.set_halign(gtk::Align::Start);
+            root.append(&label);
+            heading = Some(label);
         }
 
         let stack = gtk::Stack::new();
@@ -64,7 +67,11 @@ impl Section {
         });
 
         stack.set_visible_child_name("loading");
-        Self { root, stack, content, error_label, retry_cb }
+        Self { root, stack, content, error_label, heading, retry_cb }
+    }
+
+    pub fn set_title(&self, title: &str) {
+        if let Some(heading) = &self.heading { heading.set_text(title); }
     }
 
     pub fn loading(&self) { self.stack.set_visible_child_name("loading"); }
@@ -74,5 +81,10 @@ impl Section {
         self.error_label.set_text(msg);
         *self.retry_cb.borrow_mut() = Some(Rc::new(retry));
         self.stack.set_visible_child_name("error");
+    }
+
+    /// Drop the retry callback so a destroyed window's sections can be freed.
+    pub fn clear_retry(&self) {
+        *self.retry_cb.borrow_mut() = None;
     }
 }

@@ -19,6 +19,7 @@ pub enum NotificationChannel {
     Rain,
     Storms,
     Pollen,
+    Aurora,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +40,12 @@ pub struct NotificationCheckResult {
     pub last_rain_notify: i64,
     pub last_storm_notify: i64,
     pub last_pollen_notify_date: String,
+    pub last_aurora_notify: i64,
+}
+
+/// Stable place id for notification dedup: rounded like the disk cache (~1 km).
+pub fn place_id(lat: f64, lon: f64) -> String {
+    format!("{lat:.2},{lon:.2}")
 }
 
 fn alert_key(a: &Alert) -> String {
@@ -53,14 +60,22 @@ fn alert_key(a: &Alert) -> String {
     }
 }
 
+/// Dedup key scoped to one place: a warning seen at place A must not suppress
+/// a warning at place B, and switching back to A must not re-notify.
+fn scoped_alert_key(a: &Alert, place: &str) -> String {
+    format!("{place}|{}", alert_key(a))
+}
+
 fn filter_alerts<'a>(resp: &'a AlertsResponse, min_severity: &str, now: DateTime<Utc>) -> Vec<&'a Alert> {
     let min_rank = severity_rank(Some(min_severity));
     visible_alerts(resp, now)
         .into_iter()
-        // Civil warnings always qualify; cancellations never notify.
+        // Cancellations never notify (civil or not); civil warnings always qualify.
         .filter(|a| {
-            if is_civil(a) {
-                !a.is_cancel
+            if a.is_cancel {
+                false
+            } else if is_civil(a) {
+                true
             } else {
                 min_rank <= 0 || severity_rank(a.severity.as_deref()) >= min_rank
             }
@@ -68,17 +83,17 @@ fn filter_alerts<'a>(resp: &'a AlertsResponse, min_severity: &str, now: DateTime
         .collect()
 }
 
-fn alert_diff<'a>(active: Vec<&'a Alert>, seen: &[String]) -> (Vec<String>, Vec<&'a Alert>) {
-    let current: Vec<String> = active.iter().map(|a| alert_key(a)).collect();
-    let new = active.into_iter().filter(|a| !seen.contains(&alert_key(a))).collect();
+fn alert_diff<'a>(active: Vec<&'a Alert>, seen: &[String], place: &str) -> (Vec<String>, Vec<&'a Alert>) {
+    let current: Vec<String> = active.iter().map(|a| scoped_alert_key(a, place)).collect();
+    let new = active.into_iter().filter(|a| !seen.contains(&scoped_alert_key(a, place))).collect();
     (current, new)
 }
 
 /// Keys of every visible alert, before the severity filter. Stored as "seen" so
 /// an alert filtered out by the minimum level (or downgraded below it) is not
 /// forgotten and re-notified when it qualifies again.
-fn all_alert_keys(resp: &AlertsResponse, now: DateTime<Utc>) -> Vec<String> {
-    visible_alerts(resp, now).iter().map(|a| alert_key(a)).collect()
+fn all_alert_keys(resp: &AlertsResponse, now: DateTime<Utc>, place: &str) -> Vec<String> {
+    visible_alerts(resp, now).iter().map(|a| scoped_alert_key(a, place)).collect()
 }
 
 /// Rain at 3 a.m. helps nobody (warnings still go out at night), and an event
@@ -94,6 +109,11 @@ pub fn storm_notify_allowed(last_notify: i64, now: i64) -> bool {
 
 pub fn pollen_notify_allowed(today: &str, hour: u32, last_date: &str) -> bool {
     hour >= 8 && last_date != today
+}
+
+/// Aurora displays come and go overnight; notify at most once every 12 hours.
+pub fn aurora_notify_allowed(last_notify: i64, now: i64) -> bool {
+    now < last_notify || now - last_notify >= 12 * 60 * 60
 }
 
 pub fn pollen_notify_match(report: &PollenReport, selected: &[PollenKind]) -> Option<(PollenKind, PollenLevel)> {
@@ -113,11 +133,13 @@ pub fn check_notifications(
     rain: Option<Nowcast>,
     storm: Option<StormNowcast>,
     pollen: Option<&PollenReport>,
+    aurora: Option<&crate::aurora::AuroraReport>,
     settings: &AppSettings,
     units: &Units,
     now: DateTime<Utc>,
     today: &str,
     hour: u32,
+    place: &str,
 ) -> NotificationCheckResult {
     let now_ts = now.timestamp();
     let de = crate::i18n::lang().is_german();
@@ -127,22 +149,38 @@ pub fn check_notifications(
         last_rain_notify: settings.last_rain_notify,
         last_storm_notify: settings.last_storm_notify,
         last_pollen_notify_date: settings.last_pollen_notify_date.clone(),
+        last_aurora_notify: settings.last_aurora_notify,
     };
 
     if settings.notify_warnings {
         if let Some(resp) = alerts {
             let active = filter_alerts(resp, &settings.notify_warning_min_severity, now);
-            let (_, new) = alert_diff(active, &settings.notified_alerts);
-            let mut seen = all_alert_keys(resp, now);
+            let (_, new) = alert_diff(active, &settings.notified_alerts, place);
+            let mut seen = all_alert_keys(resp, now, place);
             if resp.civil_failed {
                 // The civil endpoint failed for this check: keep the civil keys
                 // we already saw, otherwise its recovery re-notifies them all.
+                let civil_prefix = format!("{place}|nina:");
                 for key in &settings.notified_alerts {
-                    if key.starts_with("nina:") && !seen.contains(key) {
+                    if key.starts_with(&civil_prefix) && !seen.contains(key) {
                         seen.push(key.clone());
                     }
                 }
             }
+            // Seen keys of other places survive this place's check, so
+            // switching back does not notify the same warnings again. Legacy
+            // unscoped keys (no '|') are dropped once.
+            let own_prefix = format!("{place}|");
+            for key in &settings.notified_alerts {
+                if !key.starts_with(&own_prefix) && key.contains('|') {
+                    seen.push(key.clone());
+                }
+            }
+            // Moving in automatic mode yields a new place id about every 1 km.
+            // Current-place keys are first, so trimming the tail only drops old
+            // places and keeps the list bounded forever.
+            const MAX_SEEN_ALERTS: usize = 300;
+            seen.truncate(MAX_SEEN_ALERTS);
             result.notified_alerts = seen;
             for a in new {
                 let civil = is_civil(a);
@@ -220,6 +258,30 @@ pub fn check_notifications(
         }
     }
 
+    if settings.notify_aurora {
+        if let Some(report) = aurora {
+            if report.score >= crate::aurora::NOTIFY_SCORE
+                && aurora_notify_allowed(settings.last_aurora_notify, now_ts)
+            {
+                let kp = report
+                    .kp_now
+                    .map(|v| format!("{:.1}", v))
+                    .unwrap_or_else(|| "–".into());
+                result.events.push(NotificationEvent {
+                    channel: NotificationChannel::Aurora,
+                    id: "aurora".into(),
+                    title: tr("Aurora possible now"),
+                    body: tr_fmt(
+                        "Chance {chance} · Kp {kp}",
+                        &[("chance", &units.percent(report.score as f64)), ("kp", &kp)],
+                    ),
+                    high_priority: false,
+                });
+                result.last_aurora_notify = now_ts;
+            }
+        }
+    }
+
     if settings.notify_pollen {
         if let Some(report) = pollen {
             if pollen_notify_allowed(today, hour, &settings.last_pollen_notify_date) {
@@ -265,7 +327,7 @@ mod tests {
         settings.notify_warnings = true;
         settings.notify_warning_min_severity = "severe".into();
         let now = Utc::now();
-        let r = check_notifications(Some(&resp), None, None, None, &settings, &units(), now, "2026-12-01", 12);
+        let r = check_notifications(Some(&resp), None, None, None, None, &settings, &units(), now, "2026-12-01", 12, "52.52,13.41");
         assert_eq!(r.events.len(), 1, "{:?}", r.events);
         assert_eq!(r.events[0].channel, NotificationChannel::CivilAlerts);
         assert!(r.events[0].high_priority);
@@ -286,9 +348,26 @@ mod tests {
         settings.notify_warnings = true;
         settings.notify_warning_min_severity = "minor".into();
         let now = Utc::now();
-        let r = check_notifications(Some(&resp), None, None, None, &settings, &units(), now, "2026-12-01", 12);
+        let r = check_notifications(Some(&resp), None, None, None, None, &settings, &units(), now, "2026-12-01", 12, "52.52,13.41");
         assert!(r.events.is_empty(), "{:?}", r.events);
-        assert!(r.notified_alerts.iter().any(|k| k.starts_with("nina:mow.test-1:")));
+        assert!(r.notified_alerts.iter().any(|k| k.starts_with("52.52,13.41|nina:mow.test-1:")));
+    }
+
+    #[test]
+    fn cancelled_non_civil_alerts_do_not_notify() {
+        let mut resp: AlertsResponse =
+            serde_json::from_str(include_str!("../../../tests/fixtures/alerts.json")).unwrap();
+        resp.alerts.truncate(1);
+        resp.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
+        resp.alerts[0].severity = Some("severe".into());
+        resp.alerts[0].source = crate::api::AlertSource::Dwd;
+        resp.alerts[0].external_id = Some("meteoalarm.cancel-1".into());
+        resp.alerts[0].is_cancel = true;
+        let mut settings = AppSettings::default();
+        settings.notify_warnings = true;
+        settings.notify_warning_min_severity = "minor".into();
+        let r = check_notifications(Some(&resp), None, None, None, None, &settings, &units(), Utc::now(), "2026-12-01", 12, "52.52,13.41");
+        assert!(r.events.is_empty(), "{:?}", r.events);
     }
 
     #[test]
@@ -339,7 +418,8 @@ mod tests {
         resp.alerts[0].severity = Some("minor".into());
         let now = Utc::now();
         assert!(filter_alerts(&resp, "severe", now).is_empty());
-        assert_eq!(all_alert_keys(&resp, now), vec![alert_key(&resp.alerts[0])]);
+        let place = "52.52,13.41";
+        assert_eq!(all_alert_keys(&resp, now, place), vec![scoped_alert_key(&resp.alerts[0], place)]);
     }
 
     #[test]
@@ -381,15 +461,42 @@ mod tests {
     fn alert_diff_keeps_upgrades_and_prunes_old_keys() {
         let minor = alert(1, "minor");
         let severe = alert(1, "severe");
-        let (current, new) = alert_diff(vec![&minor, &severe], &[alert_key(&minor)]);
+        let place = "52.52,13.41";
+        let (current, new) = alert_diff(vec![&minor, &severe], &[scoped_alert_key(&minor, place)], place);
         assert_eq!(current.len(), 2);
         assert_eq!(new.len(), 1);
         assert_eq!(new[0].severity.as_deref(), Some("severe"));
 
-        let seen = vec![alert_key(&minor), alert_key(&severe)];
-        let (current, new) = alert_diff(vec![&minor, &severe], &seen);
+        let seen = vec![scoped_alert_key(&minor, place), scoped_alert_key(&severe, place)];
+        let (current, new) = alert_diff(vec![&minor, &severe], &seen, place);
         assert_eq!(current.len(), 2);
         assert!(new.is_empty());
+    }
+
+    #[test]
+    fn place_switch_keeps_seen_keys_and_does_not_renotify() {
+        let mut resp: AlertsResponse =
+            serde_json::from_str(include_str!("../../../tests/fixtures/alerts.json")).unwrap();
+        resp.alerts.truncate(1);
+        resp.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
+        resp.alerts[0].severity = Some("severe".into());
+        let mut settings = AppSettings::default();
+        settings.notify_warnings = true;
+        let now = Utc::now();
+        let (a, b) = ("52.52,13.41", "48.14,11.58");
+        let r = check_notifications(Some(&resp), None, None, None, None, &settings, &units(), now, "2026-12-01", 12, a);
+        assert_eq!(r.events.len(), 1);
+        settings.notified_alerts = r.notified_alerts.clone();
+        // A check at another place keeps the first place's seen keys.
+        let other = check_notifications(None, None, None, None, None, &settings, &units(), now, "2026-12-01", 12, b);
+        assert!(other.notified_alerts.iter().any(|k| k.starts_with("52.52,13.41|")), "{:?}", other.notified_alerts);
+        settings.notified_alerts = other.notified_alerts.clone();
+        // Returning to the first place does not notify the same warning again.
+        let back = check_notifications(Some(&resp), None, None, None, None, &settings, &units(), now, "2026-12-01", 12, a);
+        assert!(back.events.is_empty(), "{:?}", back.events);
+        // The warning does notify at the other place.
+        let there = check_notifications(Some(&resp), None, None, None, None, &settings, &units(), now, "2026-12-01", 12, b);
+        assert_eq!(there.events.len(), 1);
     }
 
     fn pollen_report(today: PollenLevel) -> PollenReport {
@@ -426,7 +533,7 @@ mod tests {
         settings.notify_rain = true;
         let now = Utc::now();
         let rain = Nowcast::Starting { starts_in_min: 20, ends_at: None };
-        let r = check_notifications(Some(&resp), Some(rain), None, None, &settings, &units(), now, "2026-12-01", 12);
+        let r = check_notifications(Some(&resp), Some(rain), None, None, None, &settings, &units(), now, "2026-12-01", 12, "52.52,13.41");
         assert_eq!(r.events.len(), 2);
         assert_eq!(r.events[0].channel, NotificationChannel::Warnings);
         assert!(r.events[0].high_priority);
@@ -434,7 +541,7 @@ mod tests {
         // Second check with persisted state fires nothing.
         settings.notified_alerts = r.notified_alerts.clone();
         settings.last_rain_notify = r.last_rain_notify;
-        let r2 = check_notifications(Some(&resp), Some(rain), None, None, &settings, &units(), now, "2026-12-01", 12);
+        let r2 = check_notifications(Some(&resp), Some(rain), None, None, None, &settings, &units(), now, "2026-12-01", 12, "52.52,13.41");
         assert!(r2.events.is_empty(), "{:?}", r2.events);
     }
 
@@ -446,12 +553,56 @@ mod tests {
         resp.civil_failed = true;
         let mut settings = AppSettings::default();
         settings.notify_warnings = true;
-        settings.notified_alerts = vec!["nina:mow.test-1:severe:false".into()];
-        let r = check_notifications(Some(&resp), None, None, None, &settings, &units(), Utc::now(), "2026-12-01", 12);
+        settings.notified_alerts = vec!["52.52,13.41|nina:mow.test-1:severe:false".into()];
+        let r = check_notifications(Some(&resp), None, None, None, None, &settings, &units(), Utc::now(), "2026-12-01", 12, "52.52,13.41");
         assert!(
-            r.notified_alerts.contains(&"nina:mow.test-1:severe:false".to_string()),
+            r.notified_alerts.contains(&"52.52,13.41|nina:mow.test-1:severe:false".to_string()),
             "{:?}",
             r.notified_alerts
         );
+    }
+    #[test]
+    fn alert_keys_of_other_places_are_capped() {
+        let alerts = AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false };
+        let mut settings = AppSettings::default();
+        settings.notify_warnings = true;
+        settings.notified_alerts = (0..400)
+            .map(|i| format!("10.00,20.00|alert-{i}:minor"))
+            .collect();
+        let r = check_notifications(
+            Some(&alerts), None, None, None, None, &settings, &units(),
+            Utc::now(), "2026-12-01", 12, "52.52,13.41",
+        );
+        assert_eq!(r.notified_alerts.len(), 300);
+    }
+
+    #[test]
+    fn aurora_notification_threshold_and_cooldown() {
+        let report = crate::aurora::AuroraReport {
+            score: 55,
+            probability: Some(70.0),
+            kp_now: Some(5.5),
+            kp_days: Vec::new(),
+            cloud_cover: Some(20.0),
+        };
+        let mut settings = AppSettings::default();
+        settings.notify_aurora = true;
+        let now = Utc::now();
+        let r = check_notifications(None, None, None, None, Some(&report), &settings, &units(), now, "2026-12-01", 23, "52.52,13.41");
+        assert_eq!(r.events.len(), 1);
+        assert_eq!(r.events[0].channel, NotificationChannel::Aurora);
+        assert_eq!(r.last_aurora_notify, now.timestamp());
+        // Calling again inside the 12-hour cooldown stays quiet.
+        settings.last_aurora_notify = r.last_aurora_notify;
+        let quiet = check_notifications(None, None, None, None, Some(&report), &settings, &units(), now + chrono::Duration::hours(2), "2026-12-01", 1, "52.52,13.41");
+        assert!(quiet.events.is_empty(), "{:?}", quiet.events);
+        // A low score never fires, and the gate opens after 12 hours.
+        let low = crate::aurora::AuroraReport { score: 20, ..report.clone() };
+        let low_r = check_notifications(None, None, None, None, Some(&low), &settings, &units(), now, "2026-12-01", 23, "52.52,13.41");
+        assert!(low_r.events.is_empty());
+        settings.last_aurora_notify = now.timestamp() - 12 * 3600;
+        assert!(aurora_notify_allowed(settings.last_aurora_notify, now.timestamp()));
+        let again = check_notifications(None, None, None, None, Some(&report), &settings, &units(), now, "2026-12-01", 23, "52.52,13.41");
+        assert_eq!(again.events.len(), 1);
     }
 }

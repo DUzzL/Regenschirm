@@ -5,11 +5,6 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: write
-  pages: write
-  id-token: write
-
 concurrency:
   group: pages
   cancel-in-progress: false
@@ -105,6 +100,7 @@ jobs:
         run: |
           if [ -z "$KEYSTORE_BASE64" ]; then
             echo "::warning::No Android release keystore configured; signing the APK with the runner's debug key. Configure ANDROID_KEYSTORE_* secrets for stable updates."
+            echo "REGENSCHIRM_ALLOW_DEBUG_SIGNING=1" >> "$GITHUB_ENV"
             exit 0
           fi
           for value in "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD"; do
@@ -163,6 +159,10 @@ jobs:
     name: Publish Pages and Release
     needs: [build, android]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -181,6 +181,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: apks
+
+      - name: Note missing Android APKs
+        if: needs.android.result != 'success'
+        run: |
+          echo "::warning::The Android build did not succeed; this release is published without APKs."
+          echo "> **Warning:** The Android build failed; this release contains no APKs." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Attach artifacts to GitHub Release
         env:

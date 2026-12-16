@@ -110,6 +110,20 @@ pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningMap> {
         (lon + 3.5).min(15.5),
         (lat + 3.5).min(55.5),
     );
+    let mut fc = fetch_page(&bbox, 2000)?;
+    // A hard `count` cap can silently drop polygons in a nationwide storm.
+    // GeoServer reports the full match count, so retry once when truncated.
+    if let Some(matched) = fc.truncated_count() {
+        eprintln!("DWD warning map truncated at 2000 of {matched}; refetching");
+        match fetch_page(&bbox, matched.min(10_000) as u32) {
+            Ok(full) => fc = full,
+            Err(error) => eprintln!("DWD warning map refetch failed: {error}"),
+        }
+    }
+    Ok(build(fc, now))
+}
+
+fn fetch_page(bbox: &str, count: u32) -> ApiResult<FeatureCollection<Props>> {
     let params = [
         ("service", "WFS".to_string()),
         ("version", "2.0.0".to_string()),
@@ -121,11 +135,10 @@ pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningMap> {
             "THE_GEOM,IDENTIFIER,EVENT,SEVERITY,EC_AREA_COLOR,HEADLINE,DESCRIPTION,INSTRUCTION,EXPIRES"
                 .to_string(),
         ),
-        ("count", "1500".to_string()),
-        ("CQL_FILTER", bbox),
+        ("count", count.to_string()),
+        ("CQL_FILTER", bbox.to_string()),
     ];
-    let fc: FeatureCollection<Props> = get_json_url_limited(WFS_URL, &params, BODY_LIMIT)?;
-    Ok(build(fc, now))
+    get_json_url_limited(WFS_URL, &params, BODY_LIMIT)
 }
 
 #[cfg(test)]

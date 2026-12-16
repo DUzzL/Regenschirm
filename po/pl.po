@@ -790,8 +790,8 @@ msgstr "{from} – < {to} godz."
 msgid "≥ {hours} h"
 msgstr "≥ {hours} godz."
 
-msgid "Thunderstorm cell"
-msgstr "Komórka burzowa"
+msgid "Lightning"
+msgstr "Błyskawica"
 
 msgid "Lightning area"
 msgstr "Obszar wyładowań"
@@ -1050,9 +1050,6 @@ msgstr "Pozytywny wpływ"
 
 msgid "Recommendations"
 msgstr "Zalecenia"
-
-msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms and pollen depend on the national service covering your location."
-msgstr "Regenschirm sprawdza co 15 minut, gdy działa w tle. Ostrzeżenia, radar, burze i pyłek zależą od krajowej służby obejmującej Twoją lokalizację."
 
 msgid "Rheumatism"
 msgstr "Reumatyzm"
@@ -1489,3 +1486,156 @@ msgstr "Przypięte"
 msgid "Jump to now"
 msgstr "Przejdź do teraz"
 
+
+msgid "Weather map"
+msgstr "Mapa pogodowa"
+
+msgid "Storm"
+msgstr "Wichura"
+
+msgid "Black ice"
+msgstr "Gołoledź"
+
+msgid "Heat"
+msgstr "Upał"
+
+msgid "Cold"
+msgstr "Zimno"
+
+msgid "Days 4–10 · Open-Meteo/ECMWF"
+msgstr "Dni 4–10 · Open-Meteo/ECMWF"
+
+msgid "Extend short outlooks"
+msgstr "Wydłuż krótkie prognozy"
+
+msgid "Fill days 4–10 from Open-Meteo where the national horizon is short"
+msgstr "Uzupełnij dni 4–10 z Open-Meteo, gdy krajowy horyzont jest krótki"
+
+msgid "Satellite"
+msgstr "Satelita"
+
+msgid "Satellite imagery from DWD GeoServer"
+msgstr "Zdjęcia satelitarne z DWD GeoServer"
+
+msgid "River level"
+msgstr "Poziom rzeki"
+
+msgid "Only appears when the nearest gauge reports high water."
+msgstr "Pojawia się tylko wtedy, gdy najbliższy wodowskaz zgłasza wysoki stan wody."
+
+msgid "River gauge"
+msgstr "Wodowskaz"
+
+msgid "Station"
+msgstr "Stacja"
+
+msgid "Level"
+msgstr "Poziom"
+
+msgid "Updated"
+msgstr "Zaktualizowano"
+
+msgid "The nearest PEGELONLINE river gauge, shown only while the water level is above the mean high-water mark. The value is the water level at the gauge, not a forecast."
+msgstr "Najbliższy wodowskaz PEGELONLINE, widoczny tylko, gdy poziom wody przekracza średni wysoki stan. Wartość to poziom na wodowskazie, nie prognoza."
+
+msgid "Above the mean high-water mark is not an official flood report level. State flood centres publish warnings and report levels; follow them in an emergency."
+msgstr "Przekroczenie średniego wysokiego stanu nie jest oficjalnym stopniem alarmu powodziowego. Centra kryzysowe publikują ostrzeżenia i stopnie; stosuj się do nich w sytuacji awaryjnej."
+
+msgid "Beech"
+msgstr "Buk"
+
+msgid "Oak"
+msgstr "Dąb"
+
+msgid "The MeteoSwiss pollen stations measure airborne pollen concentrations for seven species. The tile maps the latest daily average to a load class; it is an orientation, not a medical diagnosis."
+msgstr "Stacje pyłkowe MeteoSwiss mierzą stężenie pyłków w powietrzu dla siedmiu gatunków. Kafelek przypisuje ostatnią średnią dobową do klasy obciążenia; to orientacja, a nie diagnoza medyczna."
+
+msgid "Tonight"
+msgstr "Dziś w nocy"
+
+msgid "The nearest IMGW-PIB river gauge, shown only while the water level reaches the official warning threshold. The value is the water level at the gauge, not a forecast."
+msgstr "Najbliższy wodowskaz IMGW-PIB, widoczny tylko, gdy poziom wody osiąga oficjalny próg ostrzegawczy. Wartość to poziom na wodowskazie, nie prognoza."
+
+msgid "IMGW-PIB warning and alarm thresholds are official hydrological thresholds. Follow regional flood warnings and instructions in an emergency."
+msgstr "Progi ostrzegawcze i alarmowe IMGW-PIB to oficjalne progi hydrologiczne. Przestrzegaj regionalnych ostrzeżeń powodziowych i poleceń w sytuacji awaryjnej."
+
+msgid "Aurora"
+msgstr "Zorza polarna"
+
+msgid "Only appears when aurora may be visible."
+msgstr "Pojawia się tylko wtedy, gdy zorza polarna może być widoczna."
+
+msgid "The aurora score combines NOAA's OVATION probability (or the Kp index) with darkness at your location and the expected cloud cover. It is an orientation for spotting aurora, not a guarantee."
+msgstr "Ocena zorzy łączy prawdopodobieństwo OVATION NOAA (lub indeks Kp) z ciemnością w Twojej lokalizacji i prognozowanym zachmurzeniem. To wskazówka do obserwacji zorzy, a nie gwarancja."
+
+msgid "Aurora needs a dark sky and a clear view towards the pole. City lights and a bright moon can still hide a display even when the score is high."
+msgstr "Zorza polarna potrzebuje ciemnego nieba i otwartego widoku w stronę bieguna. Światła miasta i jasny księżyc mogą jednak ukryć zorzę nawet przy wysokiej ocenie."
+
+msgid "Aurora score"
+msgstr "Ocena zorzy"
+
+msgid "OVATION probability"
+msgstr "Prawdopodobieństwo OVATION"
+
+msgid "Kp index"
+msgstr "Indeks Kp"
+
+msgid "Kp forecast"
+msgstr "Prognoza Kp"
+
+msgid "Aurora possible now"
+msgstr "Zorza polarna możliwa teraz"
+
+msgid "Chance {chance} · Kp {kp}"
+msgstr "Szansa {chance} · Kp {kp}"
+
+msgid "Close to the 1991–2020 average"
+msgstr "Blisko średniej 1991–2020"
+
+msgid "{delta} warmer than the 1991–2020 average"
+msgstr "{delta} cieplej niż średnia 1991–2020"
+
+msgid "{delta} cooler than the 1991–2020 average"
+msgstr "{delta} chłodniej niż średnia 1991–2020"
+
+msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart (Open-Meteo)"
+msgstr "Pokazuje zakres temperatur zespołu 10–90 % na wykresie 48 godzin (Open-Meteo)"
+
+msgid "Confidence band"
+msgstr "Pasmo ufności"
+
+msgid "Forecast"
+msgstr "Prognoza"
+
+msgid "Notify me when aurora may be visible"
+msgstr "Powiadom, gdy zorza polarna może być widoczna"
+
+msgid "Shaded band: 10–90 % ensemble range"
+msgstr "Zacieniowane pasmo: zakres zespołu 10–90 %"
+
+msgid "Precipitation range"
+msgstr "Zakres opadów"
+
+msgid "Good chance of aurora at a dark, clear spot."
+msgstr "Dobra szansa na zorzę w ciemnym, bezchmurnym miejscu."
+
+msgid "Aurora may be visible if the sky stays clear."
+msgstr "Zorza może być widoczna, jeśli niebo pozostanie bezchmurne."
+
+msgid "Only a small chance of aurora right now."
+msgstr "Obecnie tylko niewielka szansa na zorzę."
+
+msgid "No aurora expected right now."
+msgstr "Obecnie nie oczekuje się zorzy."
+
+msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location."
+msgstr "Regenschirm sprawdza co 15 minut, działając w tle. Ostrzeżenia, radar, burze, zorza i pyłki zależą od krajowej służby obejmującej Twoją lokalizację."
+
+msgid "Compare places"
+msgstr "Porównaj miejsca"
+
+msgid "No saved places"
+msgstr "Brak zapisanych miejsc"
+
+msgid "Notifications are blocked in system settings"
+msgstr "Powiadomienia są zablokowane w ustawieniach systemowych"

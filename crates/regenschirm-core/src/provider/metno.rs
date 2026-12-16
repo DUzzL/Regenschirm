@@ -16,101 +16,11 @@ use crate::provider::ProviderId;
 use crate::warning_map::{WarningArea, WarningMap};
 use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
 
 const BASE: &str = "https://api.met.no/weatherapi";
+const BODY_LIMIT: u64 = 10 * 1024 * 1024;
 
-// ---- ToS-compliant HTTP cache ----
-
-struct CacheEntry {
-    expires_at: Instant,
-    last_modified: Option<String>,
-    body: String,
-}
-
-static HTTP_CACHE: OnceLock<Mutex<HashMap<String, CacheEntry>>> = OnceLock::new();
-const MAX_HTTP_CACHE: usize = 64;
-
-fn http_date_to_instant(s: &str) -> Option<Instant> {
-    let dt = DateTime::parse_from_rfc2822(s).ok()?
-        .with_timezone(&Utc);
-    let delta = dt.signed_duration_since(Utc::now());
-    let secs = delta.num_seconds();
-    Some(Instant::now() + Duration::seconds(secs.max(60)).to_std().ok()?)
-}
-
-fn cached_get(url: &str) -> ApiResult<String> {
-    let cell = HTTP_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let (cached_body, last_modified) = {
-        let guard = cell.lock().unwrap();
-        match guard.get(url) {
-            Some(e) if e.expires_at > Instant::now() => return Ok(e.body.clone()),
-            Some(e) => (Some(e.body.clone()), e.last_modified.clone()),
-            None => (None, None),
-        }
-    };
-    let mut req = crate::api::http_agent().get(url);
-    if let Some(lm) = &last_modified {
-        req = req.header("If-Modified-Since", lm.as_str());
-    }
-    let mut resp = req
-        .call()
-        .map_err(|e| format!("request failed: {e}"))?;
-    if resp.status().as_u16() == 304 {
-        if let Some(body) = cached_body {
-            // Refresh expiry from the 304 response when offered.
-            let expires = resp.headers().get("Expires")
-                .and_then(|v| v.to_str().ok())
-                .and_then(http_date_to_instant)
-                .unwrap_or_else(|| Instant::now() + Duration::seconds(600).to_std().unwrap());
-            if let Some(entry) = cell.lock().unwrap().get_mut(url) {
-                entry.expires_at = expires;
-            }
-            return Ok(body);
-        }
-        return Err("request failed: 304 without cache".into());
-    }
-    let expires_hdr = resp.headers().get("Expires")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string());
-    let lastmod_hdr = resp.headers().get("Last-Modified")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string());
-    let body = resp.body_mut()
-        .with_config()
-        .limit(10 * 1024 * 1024)
-        .lossy_utf8(true)
-        .read_to_string()
-        .map_err(|e| format!("read failed: {e}"))?;
-    let expires = expires_hdr.as_deref()
-        .and_then(http_date_to_instant)
-        .unwrap_or_else(|| Instant::now() + Duration::seconds(600).to_std().unwrap());
-    {
-        let mut map = cell.lock().unwrap();
-        if map.len() >= MAX_HTTP_CACHE {
-            map.retain(|_, entry| entry.expires_at > Instant::now());
-            if map.len() >= MAX_HTTP_CACHE {
-                map.clear();
-            }
-        }
-        map.insert(url.to_string(), CacheEntry {
-            expires_at: expires,
-            last_modified: lastmod_hdr,
-            body: body.clone(),
-        });
-    }
-    Ok(body)
-}
-
-#[cfg(test)]
-fn expire_cached(url: &str) {
-    let cell = HTTP_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(entry) = cell.lock().unwrap().get_mut(url) {
-        entry.expires_at = Instant::now();
-    }
-}
+// ---- ToS-compliant HTTP cache: provider::http_cache ----
 
 fn latlon_parts(lat: f64, lon: f64) -> (String, String) {
     (format!("{lat:.4}"), format!("{lon:.4}"))
@@ -236,8 +146,9 @@ fn step_record(step: &FcStep, lat: f64, lon: f64) -> WeatherRecord {
             b.details.as_ref().and_then(|x| x.precipitation_amount),
             b.details.as_ref().and_then(|x| x.probability_of_precipitation),
         ),
+        // A 6-hourly step carries the whole period total; daily rows sum it.
         (None, Some(b)) => (
-            b.details.as_ref().and_then(|x| x.precipitation_amount).map(|a| a / 6.0),
+            b.details.as_ref().and_then(|x| x.precipitation_amount),
             b.details.as_ref().and_then(|x| x.probability_of_precipitation),
         ),
         _ => (None, None),
@@ -270,21 +181,24 @@ fn parse_locationforecast(body: &str) -> ApiResult<Vec<FcStep>> {
 
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let (la, lo) = latlon_parts(lat, lon);
-    let body = cached_get(&format!(
-        "{BASE}/locationforecast/2.0/complete?lat={la}&lon={lo}"
-    ))?;
+    let body = crate::provider::http_cache::revalidating_get(
+        &format!("{BASE}/locationforecast/2.0/complete?lat={la}&lon={lo}"),
+        BODY_LIMIT,
+    )?;
     let steps = parse_locationforecast(&body)?;
     Ok(WeatherResponse {
         weather: steps.iter().map(|step| step_record(step, lat, lon)).collect(),
         fallback: false,
+        days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false,
     })
 }
 
 pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     let (la, lo) = latlon_parts(lat, lon);
-    let body = cached_get(&format!(
-        "{BASE}/locationforecast/2.0/complete?lat={la}&lon={lo}"
-    ))?;
+    let body = crate::provider::http_cache::revalidating_get(
+        &format!("{BASE}/locationforecast/2.0/complete?lat={la}&lon={lo}"),
+        BODY_LIMIT,
+    )?;
     let steps = parse_locationforecast(&body)?;
     let now = Utc::now();
     let step = steps.iter()
@@ -342,9 +256,10 @@ struct NcMeta {
 
 pub fn rain_nowcast(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<Option<Nowcast>> {
     let (la, lo) = latlon_parts(lat, lon);
-    let body = cached_get(&format!(
-        "{BASE}/nowcast/2.0/complete?lat={la}&lon={lo}"
-    ))?;
+    let body = crate::provider::http_cache::revalidating_get(
+        &format!("{BASE}/nowcast/2.0/complete?lat={la}&lon={lo}"),
+        BODY_LIMIT,
+    )?;
     let resp: NowcastResp = serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}"))?;
     if resp.properties.meta.as_ref()
         .and_then(|m| m.radar_coverage.as_deref())
@@ -357,8 +272,10 @@ pub fn rain_nowcast(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<Option<
 fn nowcast_from_steps(steps: &[FcStep], lat: f64, lon: f64, now: DateTime<Utc>) -> Option<Nowcast> {
     let mut samples = Vec::new();
     for s in steps {
-        let ts = crate::api::parse_ts(&s.time)
-            .map(|p| crate::provider::to_local_dt(p.with_timezone(&Utc), ProviderId::MetNo, lat, lon))?;
+        let Some(ts) = crate::api::parse_ts(&s.time)
+            .map(|p| crate::provider::to_local_dt(p.with_timezone(&Utc), ProviderId::MetNo, lat, lon)) else {
+            continue;
+        };
         if ts.with_timezone(&Utc) < now - Duration::minutes(30) {
             continue;
         }
@@ -392,7 +309,10 @@ fn severity_of(s: &str) -> String {
 }
 
 fn fetch_alert_features() -> ApiResult<Vec<serde_json::Value>> {
-    let body = cached_get(&format!("{BASE}/metalerts/2.0/current.json"))?;
+    let body = crate::provider::http_cache::revalidating_get(
+        &format!("{BASE}/metalerts/2.0/current.json"),
+        BODY_LIMIT,
+    )?;
     let resp: AlertsResp = serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}"))?;
     Ok(resp.features)
 }
@@ -413,15 +333,28 @@ fn feature_interval(f: &serde_json::Value, lat: f64, lon: f64) -> (String, Optio
 
 pub fn alerts(lat: f64, lon: f64) -> ApiResult<crate::api::AlertsResponse> {
     let features = fetch_alert_features()?;
+    Ok(crate::api::AlertsResponse {
+        alerts: parse_alerts(&features, lat, lon),
+        location: None,
+        civil_failed: false,
+    })
+}
+
+fn parse_alerts(features: &[serde_json::Value], lat: f64, lon: f64) -> Vec<crate::api::Alert> {
     let mut out = Vec::new();
-    for f in &features {
+    for f in features {
         let polys = crate::warning_map::geojson_polygons(f);
-        if !polys.is_empty() && !crate::warning_map::point_in_polys(lat, lon, &polys) {
+        // No polygon means no verifiable area. Showing such an alert for every
+        // Norwegian location would be a false positive.
+        // shortcut: land warnings without geometry are skipped; upgrade with a
+        // county/municipality lookup if they become common.
+        if polys.is_empty() || !crate::warning_map::point_in_polys(lat, lon, &polys) {
             continue;
         }
         let p = f.get("properties").cloned().unwrap_or(serde_json::Value::Null);
         let get_str = |k: &str| p.get(k).and_then(|v| v.as_str()).map(|s| s.to_string());
-        let id_str = get_str("id").unwrap_or_default();
+        // Without a provider id two alerts collapse into one notification key.
+        let Some(id_str) = get_str("id").filter(|s| !s.is_empty()) else { continue };
         let (onset, expires) = feature_interval(f, lat, lon);
         out.push(crate::api::Alert {
             id: crate::provider::fnv1a_id(&id_str),
@@ -445,11 +378,7 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<crate::api::AlertsResponse> {
             is_cancel: false,
         });
     }
-    Ok(crate::api::AlertsResponse {
-        alerts: out,
-        location: None,
-        civil_failed: false,
-    })
+    out
 }
 
 pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
@@ -513,6 +442,12 @@ mod tests {
             .map(|t| t.with_timezone(&Utc))
             .unwrap();
         assert!(nowcast_from_steps(&resp.properties.timeseries, 59.91, 10.75, now).is_some());
+        // One unparseable timestamp must not kill the whole nowcast.
+        let mut raw: serde_json::Value = serde_json::from_str(body).unwrap();
+        raw["properties"]["timeseries"].as_array_mut().unwrap()
+            .insert(1, serde_json::json!({"time": "not-a-date", "data": {}}));
+        let broken: NowcastResp = serde_json::from_value(raw).unwrap();
+        assert!(nowcast_from_steps(&broken.properties.timeseries, 59.91, 10.75, now).is_some());
     }
 
     #[test]
@@ -528,44 +463,59 @@ mod tests {
     }
 
     #[test]
-    fn coords_truncate_to_four_decimals() {
-        assert_eq!(latlon_parts(59.91395, 10.75224), ("59.9139".into(), "10.7522".into()));
-        assert!(http_date_to_instant("Wed, 21 Oct 2015 07:28:00 GMT").is_some());
+    fn alerts_require_a_polygon_hit() {
+        let features: Vec<serde_json::Value> = vec![
+            serde_json::json!({
+                "type": "Feature",
+                "geometry": {"type": "Polygon", "coordinates": [[[10.6, 59.9], [10.9, 59.9], [10.9, 60.0], [10.6, 60.0], [10.6, 59.9]]]},
+                "properties": {"id": "poly", "title": "Oslo", "event": "snow", "severity": "Moderate"},
+                "when": {"interval": ["2026-12-13T10:00:00Z", "2026-12-14T10:00:00Z"]},
+            }),
+            serde_json::json!({
+                "type": "Feature",
+                "geometry": null,
+                "properties": {"id": "nopoly", "title": "Hele landet", "event": "ice", "severity": "Moderate"},
+            }),
+        ];
+        let oslo = parse_alerts(&features, 59.91, 10.75);
+        assert_eq!(oslo.len(), 1);
+        assert_eq!(oslo[0].external_id.as_deref(), Some("poly"));
+        // Tromsø is outside the polygon; the polygon-less alert stays hidden too.
+        assert!(parse_alerts(&features, 69.65, 18.96).is_empty());
     }
 
     #[test]
-    fn cache_reuses_expires_and_revalidates_with_304() {
-        use std::io::{Read, Write};
-        use std::net::TcpListener;
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/", listener.local_addr().unwrap());
-        let server = std::thread::spawn(move || {
-            for i in 0..2 {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut head = Vec::new();
-                let mut byte = [0u8; 1];
-                while !head.ends_with(b"\r\n\r\n") {
-                    if stream.read(&mut byte).unwrap_or(0) == 0 { break; }
-                    head.push(byte[0]);
-                }
-                let request = String::from_utf8_lossy(&head).to_ascii_lowercase();
-                assert_eq!(i == 1, request.contains("if-modified-since"));
-                if i == 0 {
-                    let _ = stream.write_all(
-                        b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nLast-Modified: Wed, 21 Oct 2015 07:28:00 GMT\r\nExpires: Wed, 21 Oct 2099 07:28:00 GMT\r\nConnection: close\r\n\r\npayload",
-                    );
-                } else {
-                    let _ = stream.write_all(
-                        b"HTTP/1.1 304 Not Modified\r\nExpires: Wed, 21 Oct 2099 07:28:00 GMT\r\nConnection: close\r\n\r\n",
-                    );
-                }
-            }
-        });
-        assert_eq!(cached_get(&url).unwrap(), "payload");
-        // Still inside Expires: no second request.
-        assert_eq!(cached_get(&url).unwrap(), "payload");
-        expire_cached(&url);
-        assert_eq!(cached_get(&url).unwrap(), "payload");
-        server.join().unwrap();
+    fn coords_truncate_to_four_decimals() {
+        assert_eq!(latlon_parts(59.91395, 10.75224), ("59.9139".into(), "10.7522".into()));
     }
+
+    #[test]
+    fn alerts_without_provider_id_are_skipped() {
+        let feature = |id: Option<&str>| {
+            let mut props = serde_json::json!({"title": "Oslo", "event": "snow", "severity": "Moderate"});
+            if let Some(id) = id {
+                props["id"] = serde_json::json!(id);
+            }
+            serde_json::json!({
+                "type": "Feature",
+                "geometry": {"type": "Polygon", "coordinates": [[[10.6, 59.9], [10.9, 59.9], [10.9, 60.0], [10.6, 60.0], [10.6, 59.9]]]},
+                "properties": props,
+                "when": {"interval": ["2026-12-13T10:00:00Z", "2026-12-14T10:00:00Z"]},
+            })
+        };
+        let features = vec![feature(None), feature(Some(""))];
+        assert!(parse_alerts(&features, 59.91, 10.75).is_empty());
+    }
+
+    #[test]
+    fn six_hourly_step_keeps_the_full_amount() {
+        let step: FcStep = serde_json::from_str(r#"{
+            "time": "2026-12-16T00:00:00Z",
+            "data": {"instant": {"details": {"air_temperature": 2.0}},
+                     "next_6_hours": {"details": {"precipitation_amount": 12.0}}}
+        }"#).unwrap();
+        let rec = step_record(&step, 59.91, 10.75);
+        assert_eq!(rec.precipitation, Some(12.0));
+    }
+
 }

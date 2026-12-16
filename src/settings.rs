@@ -74,14 +74,18 @@ impl Settings {    pub fn new() -> Self {
             notify_rain: self.boolean("notify-rain"),
             notify_storms: self.boolean("notify-storms"),
             notify_pollen: self.boolean("notify-pollen"),
+            notify_aurora: self.boolean("notify-aurora"),
             pollen_filter: self.strv("pollen-filter"),
             hidden_tiles: self.strv("hidden-tiles"),
             pinned_tiles: self.strv("pinned-tiles"),
             map_show_warnings: self.boolean("map-show-warnings"),
+            horizon_extend: self.boolean("horizon-extend"),
+            confidence_band: self.boolean("confidence-band"),
             notified_alerts: self.strv("notified-alerts"),
             last_rain_notify: self.int64("last-rain-notify"),
             last_storm_notify: self.int64("last-storm-notify"),
             last_pollen_notify_date: self.string("last-pollen-notify-date"),
+            last_aurora_notify: self.int64("last-aurora-notify"),
         }
     }
 
@@ -90,5 +94,6 @@ impl Settings {    pub fn new() -> Self {
             || self.boolean("notify-rain")
             || self.boolean("notify-storms")
             || self.boolean("notify-pollen")
+            || self.boolean("notify-aurora")
     }
 }

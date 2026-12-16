@@ -22,19 +22,16 @@ const BODY_LIMIT: u64 = 12 * 1024 * 1024;
 
 const FORECAST_PARAMS: &[&str] = &[
     "temperature-2m",
-    "dew-point-temperature-2m",
     "relative-humidity-2m",
-    "pressure-sealevel",
     "wind-speed-10m",
     "wind-dir",
     "gust-wind-speed-10m",
     "total-precipitation",
     "fraction-of-cloud-cover",
-    "visibility",
 ];
 
-fn collection_for(lat: f64, lon: f64) -> &'static str {
-    if lon < -20.0 || (lat > 60.0 && lon < -30.0) {
+fn collection_for(_lat: f64, lon: f64) -> &'static str {
+    if lon < -20.0 {
         "harmonie_ig_sf"
     } else {
         "harmonie_dini_sf"
@@ -65,6 +62,25 @@ fn fetch_forecast(lat: f64, lon: f64) -> ApiResult<CovResp> {
     )
 }
 
+/// DMI's `total-precipitation` is cumulative since model start. Turn the running
+/// total into per-hour amounts; the first value of the window has no predecessor.
+fn hourly_precipitation(cumulative: &[Option<f64>]) -> Vec<Option<f64>> {
+    let mut out = vec![None; cumulative.len()];
+    let mut prev: Option<f64> = None;
+    for (i, value) in cumulative.iter().enumerate() {
+        match value.filter(|v| v.is_finite()) {
+            Some(current) => {
+                if let Some(previous) = prev {
+                    out[i] = Some((current - previous).max(0.0));
+                }
+                prev = Some(current);
+            }
+            None => prev = None,
+        }
+    }
+    out
+}
+
 fn records_from_cov(resp: &CovResp, lat: f64, lon: f64) -> Vec<WeatherRecord> {
     let times = &resp.domain.axes.t.values;
     let temp = cov_series(resp, "temperature-2m");
@@ -72,13 +88,14 @@ fn records_from_cov(resp: &CovResp, lat: f64, lon: f64) -> Vec<WeatherRecord> {
     let wind = cov_series(resp, "wind-speed-10m");
     let dir = cov_series(resp, "wind-dir");
     let gust = cov_series(resp, "gust-wind-speed-10m");
-    let precip = cov_series(resp, "total-precipitation");
+    let precip = hourly_precipitation(cov_series(resp, "total-precipitation"));
     let cloud = cov_series(resp, "fraction-of-cloud-cover");
     times.iter().enumerate().map(|(i, ts)| {
         let temp_c = cov_at(temp, i).map(|k| k - 273.15);
+        let precip_mm = cov_at(&precip, i);
         let (condition, icon) = forecast_icon_from_metrics(
             temp_c,
-            cov_at(precip, i),
+            precip_mm,
             cov_at(cloud, i).map(|c| c * 100.0),
             ts,
             lon,
@@ -86,7 +103,7 @@ fn records_from_cov(resp: &CovResp, lat: f64, lon: f64) -> Vec<WeatherRecord> {
         WeatherRecord {
             timestamp: crate::provider::to_local_rfc3339(ts, ProviderId::Dmi, lat, lon),
             temperature: temp_c,
-            precipitation: cov_at(precip, i),
+            precipitation: precip_mm,
             precipitation_probability: None,
             relative_humidity: cov_at(rh, i),
             condition: Some(condition),
@@ -102,7 +119,7 @@ fn records_from_cov(resp: &CovResp, lat: f64, lon: f64) -> Vec<WeatherRecord> {
 
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let resp = fetch_forecast(lat, lon)?;
-    Ok(WeatherResponse { weather: records_from_cov(&resp, lat, lon), fallback: false })
+    Ok(WeatherResponse { weather: records_from_cov(&resp, lat, lon), fallback: false, days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false, })
 }
 
 // ---- MetObs current weather ----
@@ -148,45 +165,68 @@ fn obs_latest(lat: f64, lon: f64, param: &str) -> Vec<ObsFeature> {
     resp.features
 }
 
-/// Newest reading per station, then the nearest station to the point. The
-/// latest-hour query returns several readings per station; a small row limit
-/// would otherwise only expose whichever station comes first.
-fn pick_nearest_obs(
-    feats: &[ObsFeature],
-    lat: f64,
-    lon: f64,
-) -> Option<(f64, String, String, (f64, f64))> {
-    let mut newest: HashMap<String, &ObsFeature> = HashMap::new();
-    for f in feats {
-        if f.properties.value.is_none() {
-            continue;
-        }
-        let id = f.properties.station_id.clone();
-        let observed = f.properties.observed.as_deref().unwrap_or("");
-        match newest.get(&id) {
-            Some(existing)
-                if existing.properties.observed.as_deref().unwrap_or("") >= observed => {}
-            _ => { newest.insert(id, f); }
-        }
-    }
-    newest.values().filter_map(|f| {
-        let v = f.properties.value?;
-        let coords = f.geometry.as_ref()?.get("coordinates")?.as_array()?;
-        let (slon, slat) = (coords.first()?.as_f64()?, coords.get(1)?.as_f64()?);
-        Some((
-            v,
-            f.properties.station_id.clone(),
-            f.properties.observed.clone().unwrap_or_default(),
-            (slat, slon),
-        ))
-    }).min_by_key(|(_, _, _, (slat, slon))| {
-        let d = distance_km(lat, lon, *slat, *slon);
-        (d * 1000.0) as i64
-    })
+#[derive(Debug, Clone)]
+struct ObsStation {
+    value: f64,
+    observed: String,
+    pos: (f64, f64),
 }
 
-fn nearest_obs(lat: f64, lon: f64, param: &str) -> Option<(f64, String, String, (f64, f64))> {
-    pick_nearest_obs(&obs_latest(lat, lon, param), lat, lon)
+/// Newest reading per station for one parameter.
+fn obs_station_values(lat: f64, lon: f64, param: &str) -> HashMap<String, ObsStation> {
+    newest_per_station(obs_latest(lat, lon, param))
+}
+
+fn newest_per_station(feats: Vec<ObsFeature>) -> HashMap<String, ObsStation> {
+    let mut newest: HashMap<String, ObsStation> = HashMap::new();
+    for f in feats {
+        let Some(value) = f.properties.value else { continue };
+        let Some(coords) = f.geometry.as_ref()
+            .and_then(|g| g.get("coordinates"))
+            .and_then(|c| c.as_array())
+        else { continue };
+        let (Some(slon), Some(slat)) =
+            (coords.first().and_then(|v| v.as_f64()), coords.get(1).and_then(|v| v.as_f64()))
+        else { continue };
+        let id = f.properties.station_id.clone();
+        let observed = f.properties.observed.clone().unwrap_or_default();
+        match newest.get(&id) {
+            Some(existing) if existing.observed >= observed => {}
+            _ => {
+                newest.insert(id, ObsStation { value, observed, pos: (slat, slon) });
+            }
+        }
+    }
+    newest
+}
+
+/// Station that feeds every value: the nearest one reporting temperature,
+/// falling back to the nearest station of any parameter. Mixing parameters
+/// from different stations would attribute them to the wrong place.
+fn pick_station(
+    values: &[HashMap<String, ObsStation>],
+    lat: f64,
+    lon: f64,
+) -> Option<(String, ObsStation)> {
+    let nearest = |map: &HashMap<String, ObsStation>| {
+        map.iter()
+            .min_by(|a, b| {
+                distance_km(lat, lon, a.1.pos.0, a.1.pos.1)
+                    .total_cmp(&distance_km(lat, lon, b.1.pos.0, b.1.pos.1))
+            })
+            .map(|(id, station)| (id.clone(), station.clone()))
+    };
+    nearest(&values[0]).or_else(|| {
+        // No temperature anywhere: nearest station across every parameter,
+        // not just the first non-empty one.
+        values.iter()
+            .filter(|map| !map.is_empty())
+            .filter_map(|map| nearest(map))
+            .min_by(|a, b| {
+                distance_km(lat, lon, a.1.pos.0, a.1.pos.1)
+                    .total_cmp(&distance_km(lat, lon, b.1.pos.0, b.1.pos.1))
+            })
+    })
 }
 
 static STATION_NAME_CACHE: OnceLock<Mutex<std::collections::HashMap<String, String>>> = OnceLock::new();
@@ -225,25 +265,29 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
         "wind_speed", "wind_dir", "wind_gust_past10min",
         "precip_past1h", "visibility", "cloud_cover",
     ];
-    let fetched: Vec<Option<(f64, String, String, (f64, f64))>> = std::thread::scope(|scope| {
+    let fetched: Vec<HashMap<String, ObsStation>> = std::thread::scope(|scope| {
         params.iter().map(|&p| {
-            scope.spawn(move || nearest_obs(lat, lon, p))
+            scope.spawn(move || obs_station_values(lat, lon, p))
         }).collect::<Vec<_>>()
         .into_iter()
-        .map(|h| h.join().unwrap_or(None))
+        .map(|h| h.join().unwrap_or_default())
         .collect()
     });
-    let val = |i: usize| fetched.get(i).and_then(|o| o.as_ref()).map(|(v, _, _, _)| *v);
-    // A successful fetch with no readings (offline, API hiccup) must not
-    // overwrite the cached current weather with blanks.
-    if fetched.iter().all(|o| o.is_none()) {
-        return Err("no DMI observation nearby".into());
-    }
-    let station_id = fetched.iter().flatten().map(|(_, id, _, _)| id.clone()).next().unwrap_or_default();
-    let station_pos = fetched.iter().flatten().map(|(_, _, _, pos)| *pos).next();
-    let timestamp = fetched.iter().flatten().map(|(_, _, t, _)| t.clone()).next()
-        .map(|ts| crate::provider::to_local_rfc3339(&ts, ProviderId::Dmi, lat, lon))
-        .unwrap_or_else(|| crate::provider::to_local_dt(Utc::now(), ProviderId::Dmi, lat, lon).to_rfc3339());
+    // One station for every value; a parameter it does not report stays empty
+    // instead of silently coming from a different station.
+    let (station_id, _) = pick_station(&fetched, lat, lon)
+        .ok_or("no DMI observation nearby")?;
+    let val = |i: usize| fetched[i].get(&station_id).map(|s| s.value);
+    let observed = fetched.iter()
+        .filter_map(|map| map.get(&station_id))
+        .map(|station| station.observed.as_str())
+        .max()
+        .unwrap_or("");
+    let timestamp = if observed.is_empty() {
+        crate::provider::to_local_dt(Utc::now(), ProviderId::Dmi, lat, lon).to_rfc3339()
+    } else {
+        crate::provider::to_local_rfc3339(observed, ProviderId::Dmi, lat, lon)
+    };
     let (condition, icon) = crate::provider::current_icon(
         val(0),
         val(7),
@@ -251,6 +295,9 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
         None,
         lon,
     );
+    let station_pos = fetched.iter()
+        .find_map(|map| map.get(&station_id))
+        .map(|station| station.pos);
     let distance = station_pos.map(|(slat, slon)| distance_km(lat, lon, slat, slon) * 1000.0);
     Ok(CurrentResponse {
         weather: CurrentWeather {
@@ -314,9 +361,9 @@ fn fetch_lightning(lat: f64, lon: f64, now: DateTime<Utc>, radius: f64) -> ApiRe
         &[
             ("bbox", format!("{},{},{},{}", lon - radius, lat - radius, lon + radius, lat + radius)),
             ("datetime", format!("{}/{}", fmt(since), fmt(now))),
-            ("limit", "1000".to_string()),
+            ("limit", "10000".to_string()),
         ],
-        4 * 1024 * 1024,
+        8 * 1024 * 1024,
     )?;
     Ok(parse_lightning(&resp.features, now))
 }
@@ -391,6 +438,7 @@ fn parse_climate_day(resp: &serde_json::Value, lat: f64, lon: f64, date: &str) -
                 m.get("acc_precip").copied(), None),
         ],
         fallback: false,
+        days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false,
     })
 }
 
@@ -410,6 +458,37 @@ mod tests {
     }
 
     #[test]
+    fn one_station_feeds_every_parameter() {
+        let station = |value: f64, lat: f64, lon: f64| ObsStation {
+            value,
+            observed: "2026-12-13T10:00:00Z".into(),
+            pos: (lat, lon),
+        };
+        let mut temp = HashMap::new();
+        temp.insert("A".to_string(), station(5.0, 55.68, 12.57));
+        temp.insert("B".to_string(), station(6.0, 57.0, 10.0));
+        let mut wind = HashMap::new();
+        wind.insert("B".to_string(), station(9.0, 57.0, 10.0));
+        let values = [temp, wind];
+        let (id, sample) = pick_station(&values, 55.68, 12.57).unwrap();
+        assert_eq!(id, "A");
+        assert_eq!(sample.value, 5.0);
+        // B's wind is not mixed into A's response.
+        assert!(values[1].get("A").is_none());
+
+        // Without any temperature, the globally nearest station of every
+        // parameter wins (not just the first non-empty map).
+        let mut dew = HashMap::new();
+        dew.insert("FAR".to_string(), station(1.0, 57.0, 10.0));
+        let mut nearby = HashMap::new();
+        nearby.insert("NEAR".to_string(), station(2.0, 55.68, 12.57));
+        let no_temp = [HashMap::new(), dew, nearby];
+        let (id, sample) = pick_station(&no_temp, 55.68, 12.57).unwrap();
+        assert_eq!(id, "NEAR");
+        assert_eq!(sample.pos, (55.68, 12.57));
+    }
+
+    #[test]
     fn climate_history_reads_max_temp_w_date() {
         let resp: serde_json::Value =
             serde_json::from_str(include_str!("../../../../tests/fixtures/dmi_climate.json")).unwrap();
@@ -421,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn nearest_observation_prefers_newest_of_the_nearest_station() {
+    fn newest_observation_wins_per_station() {
         let feat = |lon: f64, lat: f64, id: &str, observed: &str, value: f64| ObsFeature {
             geometry: Some(serde_json::json!({"coordinates": [lon, lat]})),
             properties: ObsProps {
@@ -430,16 +509,16 @@ mod tests {
                 station_id: id.to_string(),
             },
         };
-        let feats = vec![
+        let values = newest_per_station(vec![
             feat(20.0, 60.0, "FAR", "2026-12-13T13:30:00Z", 9.9),
             feat(20.0, 60.0, "FAR", "2026-12-13T13:20:00Z", 9.8),
             feat(12.57, 55.68, "NEAR", "2026-12-13T13:10:00Z", -2.8),
             feat(12.57, 55.68, "NEAR", "2026-12-13T13:00:00Z", -2.6),
-        ];
-        let (value, station, observed, _) = pick_nearest_obs(&feats, 55.68, 12.57).unwrap();
-        assert_eq!(station, "NEAR");
-        assert_eq!(observed, "2026-12-13T13:10:00Z");
-        assert_eq!(value, -2.8);
+        ]);
+        let near = values.get("NEAR").unwrap();
+        assert_eq!(near.observed, "2026-12-13T13:10:00Z");
+        assert_eq!(near.value, -2.8);
+        assert_eq!(values.len(), 2);
     }
 
     #[test]
@@ -452,6 +531,35 @@ mod tests {
         // Fixture strikes are historical samples; parsing must not panic and
         // must bucket only recent ones (usually none -> empty is fine).
         let _ = data;
+    }
+
+    #[test]
+    fn cumulative_precipitation_becomes_hourly_deltas() {
+        let cumulative = [Some(0.0), Some(0.5), Some(0.75), Some(0.75), None, Some(1.0), Some(1.25)];
+        let hourly = hourly_precipitation(&cumulative);
+        assert_eq!(hourly, vec![
+            None,
+            Some(0.5),
+            Some(0.25),
+            Some(0.0),
+            None,
+            None,
+            Some(0.25),
+        ]);
+        let resp: CovResp = serde_json::from_value(serde_json::json!({
+            "domain": { "axes": { "t": { "values": ["2026-06-01T10:00:00Z", "2026-06-01T11:00:00Z"] } } },
+            "ranges": {
+                "total-precipitation": { "values": [1.0, 1.2] },
+                "fraction-of-cloud-cover": { "values": [0.1, 0.1] }
+            }
+        }))
+        .unwrap();
+        let records = records_from_cov(&resp, 55.68, 12.57);
+        assert_eq!(records[0].precipitation, None);
+        assert!((records[1].precipitation.unwrap() - 0.2).abs() < 1e-9);
+        assert_eq!(records[1].condition.as_deref(), Some("rain"));
+        // Flat cumulative totals after rain stops must not keep showing rain.
+        assert_eq!(hourly_precipitation(&[Some(0.8), Some(0.8), Some(0.8)]), vec![None, Some(0.0), Some(0.0)]);
     }
 
     #[test]

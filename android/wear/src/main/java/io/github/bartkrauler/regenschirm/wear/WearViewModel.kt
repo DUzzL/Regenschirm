@@ -11,6 +11,7 @@ import io.github.bartkrauler.regenschirm.core.SettingsRepository
 import io.github.bartkrauler.regenschirm.core.SystemLocale
 import io.github.bartkrauler.regenschirm.core.changedForDisplay
 import io.github.bartkrauler.regenschirm.core.hasLocationMoved
+import io.github.bartkrauler.regenschirm.core.invalidateWidgetSnapshotCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -41,7 +42,6 @@ data class WearUiState(
     val settings: FfiAppSettings? = null,
     val error: String? = null,
     val radarFrames: List<String> = emptyList(),
-    val hourSummaries: List<String> = emptyList(),
     val dataVersion: Int = 0,
     val lat: Double? = null,
     val lon: Double? = null,
@@ -65,14 +65,19 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _searchResults = MutableStateFlow<List<FfiPlace>>(emptyList())
     val searchResults: StateFlow<List<FfiPlace>> = _searchResults
+    private val _searchFailed = MutableStateFlow(false)
+    val searchFailed: StateFlow<Boolean> = _searchFailed
 
     private val generation = AtomicLong(0)
+    private val historyGeneration = AtomicLong(0)
     private var initialResolved = false
     private var lastLocateAt = 0L
     private val locateMutex = Mutex()
+    private val placeMutex = Mutex()
     private var lastDisplayedIp = false
     private var lastEffectiveLanguage: String? = null
     private val trCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val clockCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private var searchJob: kotlinx.coroutines.Job? = null
 
     private companion object {
@@ -92,38 +97,49 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             repo.settings.collect { settings ->
-                val previous = _state.value.settings
-                val effectiveLang = effectiveLanguage(settings)
-                val languageChanged =
-                    lastEffectiveLanguage != null && lastEffectiveLanguage != effectiveLang
-                val firstLanguageLoad = lastEffectiveLanguage == null
-                lastEffectiveLanguage = effectiveLang
-                withContext(Dispatchers.IO) {
-                    client.updateSettings(
-                        // The watch radar stays compact regardless of the phone setting.
-                        settings.copy(radarCoverage = "100km"),
-                        SystemLocale.systemLanguage(getApplication()),
-                        SystemLocale.isClock12h(getApplication()),
-                    )
-                }
-                if (languageChanged || firstLanguageLoad) {
-                    trCache.clear()
-                }
-                if (languageChanged && settings.locationMode != "city" &&
-                    _state.value.snapshot?.automatic == true
-                ) {
-                    // Core invalidated the resolved place on the language switch.
-                    withContext(Dispatchers.IO) { runCatching { client.resolvePlace() } }
-                }
-                _state.update { it.copy(settings = settings) }
-                NotificationScheduler.sync(getApplication(), settings)
-                if (!initialResolved) {
-                    initialResolved = true
-                    resolveInitial(settings)
-                } else if (_state.value.snapshot != null &&
-                    (previous == null || previous.changedForDisplay(settings))
-                ) {
-                    publishSnapshot()
+                try {
+                    val previous = _state.value.settings
+                    val effectiveLang = effectiveLanguage(settings)
+                    val languageChanged =
+                        lastEffectiveLanguage != null && lastEffectiveLanguage != effectiveLang
+                    val firstLanguageLoad = lastEffectiveLanguage == null
+                    lastEffectiveLanguage = effectiveLang
+                    withContext(Dispatchers.IO) {
+                        client.updateSettings(
+                            // The watch radar stays compact regardless of the phone setting.
+                            settings.copy(radarCoverage = "100km"),
+                            SystemLocale.systemLanguage(getApplication()),
+                            SystemLocale.isClock12h(getApplication()),
+                        )
+                    }
+                    if (languageChanged || firstLanguageLoad) {
+                        trCache.clear()
+                    }
+                    clockCache.clear()
+                    if (languageChanged && settings.locationMode != "city" &&
+                        _state.value.snapshot?.automatic == true
+                    ) {
+                        // Core invalidated the resolved place on the language switch.
+                        withContext(Dispatchers.IO) { runCatching { client.resolvePlace() } }
+                    }
+                    _state.update { it.copy(settings = settings) }
+                    NotificationScheduler.sync(getApplication(), settings)
+                    if (previous == null || previous.changedForDisplay(settings)) {
+                        invalidateWidgetSnapshotCache()
+                    }
+                    if (!initialResolved) {
+                        initialResolved = true
+                        resolveInitial(settings)
+                    } else if (_state.value.snapshot != null &&
+                        (previous == null || previous.changedForDisplay(settings))
+                    ) {
+                        publishSnapshot()
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // One failed emission must not kill the settings collector.
+                    android.util.Log.w("Regenschirm", "settings emission failed: ${e.message}", e)
                 }
             }
         }
@@ -161,7 +177,9 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
      */
     private suspend fun resolveDevice(): Boolean = locateMutex.withLock {
         lastLocateAt = SystemClock.elapsedRealtime()
+        val initialGen = generation.get()
         val current = _state.value
+        if (current.settings?.locationMode == "city") return@withLock false
         val displayedAuto = if (current.snapshot?.automatic == true &&
             current.lat != null && current.lon != null
         ) {
@@ -172,6 +190,10 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
         val immediate = displayedAuto ?: withContext(Dispatchers.IO) {
             provider.lastKnownFix() ?: provider.lastKnownStored()
         }
+        // A city picked or another place change while the fix was loading wins.
+        if (generation.get() != initialGen || _state.value.settings?.locationMode == "city") {
+            return@withLock false
+        }
         var rendered = false
         if (displayedAuto == null && immediate != null) {
             setPlaceInternal(immediate.lat, immediate.lon, "", automatic = true, isIp = immediate.ip)
@@ -180,6 +202,7 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
         // Any location change made while the fix was resolving (a picked city,
         // another refresh) bumps the generation and must win.
         val gen = generation.get()
+        if (_state.value.settings?.locationMode == "city") return@withLock rendered
         val loc = provider.currentLocation {
             withContext(Dispatchers.IO) { runCatching { client.ipLocation() }.getOrNull() }
         }
@@ -266,7 +289,16 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
                 fun add(staleFlag: Boolean, block: () -> Unit) {
                     if (staleFlag) jobs += async(Dispatchers.IO) { runCatching(block) }
                 }
-                add(needAlerts) { client.fetchAlerts() }
+                val alertsJob = if (needAlerts) {
+                    async(Dispatchers.IO) { runCatching { client.fetchAlerts() } }
+                } else null
+                // Report waits only for alerts (DWD region correction), not radar.
+                val reportJob = if (stale.report) {
+                    async(Dispatchers.IO) {
+                        alertsJob?.await()
+                        runCatching { client.fetchReport() }
+                    }
+                } else null
                 add(needRadar) { client.fetchRadar() }
                 add(stale.storms) { client.fetchStormsLocal() }
                 add(stale.air) { client.fetchAir() }
@@ -276,10 +308,16 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
                 add(stale.pollen) { client.fetchPollen() }
                 add(stale.biowetter) { client.fetchBiowetter() }
                 add(stale.fireDanger) { client.fetchFireDanger() }
-                add(stale.report) { client.fetchReport() }
-                if (jobs.isEmpty()) return@coroutineScope
+                add(stale.flood) { client.fetchFlood() }
+                add(stale.aurora) { client.fetchAurora() }
+                if (jobs.isEmpty() && alertsJob == null && reportJob == null) return@coroutineScope
+                if (reportJob != null) {
+                    reportJob.await()
+                } else if (alertsJob?.await()?.getOrNull() == true) {
+                    withContext(Dispatchers.IO) { runCatching { client.fetchReport() } }
+                }
                 jobs.awaitAll()
-                if (gen == generation.get()) publishSnapshot()
+                if (gen == generation.get()) publishSnapshot(gen)
             }
         }
     }
@@ -295,12 +333,13 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
+        val gen = generation.incrementAndGet()
         viewModelScope.launch {
             withContext(Dispatchers.IO) { runCatching { client.resetProviderBackoff() } }
             // Under way a refresh must follow the user, not just reload the
             // weather at the old coordinates.
             if (current.settings?.locationMode != "city" && resolveDevice()) return@launch
-            refreshSources(generation.get())
+            refreshSources(gen)
         }
     }
 
@@ -325,10 +364,15 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 placeJob?.await()
             }
-            if (gen == generation.get()) publishSnapshot()
+            if (gen == generation.get()) publishSnapshot(gen)
+            val alertsJob = async(Dispatchers.IO) { runCatching { client.fetchAlerts() } }
+            // Report waits only for alerts (DWD region correction), not radar.
+            val reportJob = async(Dispatchers.IO) {
+                alertsJob.await()
+                runCatching { client.fetchReport() }
+            }
             coroutineScope {
                 listOf(
-                    async(Dispatchers.IO) { runCatching { client.fetchAlerts() } },
                     async(Dispatchers.IO) { runCatching { client.fetchRadar() } },
                     async(Dispatchers.IO) { runCatching { client.fetchSun() } },
                     async(Dispatchers.IO) { runCatching { client.fetchAir() } },
@@ -338,10 +382,12 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
                     async(Dispatchers.IO) { runCatching { client.fetchPressure() } },
                     async(Dispatchers.IO) { runCatching { client.fetchBiowetter() } },
                     async(Dispatchers.IO) { runCatching { client.fetchFireDanger() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchReport() } },
+                    async(Dispatchers.IO) { runCatching { client.fetchFlood() } },
+                    async(Dispatchers.IO) { runCatching { client.fetchAurora() } },
+                    reportJob,
                 ).awaitAll()
             }
-            if (gen == generation.get()) publishSnapshot()
+            if (gen == generation.get()) publishSnapshot(gen)
         }
     }
 
@@ -353,17 +399,23 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
         isIp: Boolean = false,
     ) {
         val gen = generation.incrementAndGet()
+        historyGeneration.incrementAndGet()
+        invalidateWidgetSnapshotCache()
         lastDisplayedIp = automatic && isIp
         viewModelScope.launch {
             val snapshot = withContext(Dispatchers.IO) {
-                var snap = client.setLocation(lat, lon, place, automatic, SystemLocale.localTimezoneId())
-                if (automatic && !snap.placeResolved) {
-                    runCatching { client.resolvePlace() }
-                    snap = client.snapshot()
+                placeMutex.withLock {
+                    // A newer place change superseded this one while it waited.
+                    if (gen != generation.get()) return@withLock null
+                    var snap = client.setLocation(lat, lon, place, automatic, SystemLocale.localTimezoneId())
+                    if (automatic && !snap.placeResolved) {
+                        runCatching { client.resolvePlace() }
+                        snap = client.snapshot()
+                    }
+                    snap
                 }
-                snap
             }
-            if (gen == generation.get()) {
+            if (snapshot != null && gen == generation.get()) {
                 _state.update {
                     it.copy(
                         snapshot = snapshot,
@@ -382,19 +434,28 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun publishSnapshot() {
-        val (snapshot, frames) = withContext(Dispatchers.IO) {
-            val snap = client.snapshot()
-            val frames = runCatching { client.radarFrames() }.getOrDefault(emptyList())
-            snap to frames
+    private suspend fun publishSnapshot(gen: Long = generation.get()) {
+        val pair = withContext(Dispatchers.IO) {
+            runCatching {
+                val snap = client.snapshot()
+                val frames = runCatching { client.radarFrames() }.getOrDefault(emptyList())
+                snap to frames
+            }.getOrNull()
         }
-        val hourSummaries = snapshot.hourly.map { it.summary }
+        // A location change during the IO reads supersedes this publish.
+        if (gen != generation.get()) return
+        if (pair == null) {
+            _state.update {
+                it.copy(loading = false, error = tr("Could not load current weather"))
+            }
+            return
+        }
+        val (snapshot, frames) = pair
         _state.update {
             it.copy(
                 snapshot = snapshot,
                 loading = false,
                 radarFrames = frames,
-                hourSummaries = hourSummaries,
                 dataVersion = it.dataVersion + 1,
                 error = if (snapshot.tempC == null && it.snapshot?.tempC == null) {
                     tr("Could not load current weather")
@@ -406,7 +467,9 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun formatClock(timestamp: String): String =
-        runCatching { client.formatClock(timestamp) }.getOrDefault(timestamp)
+        clockCache.getOrPut(timestamp) {
+            runCatching { client.formatClock(timestamp) }.getOrDefault(timestamp)
+        }
 
     fun report(): uniffi.regenschirm_ffi.FfiReport? =
         runCatching { client.report() }.getOrNull()
@@ -421,11 +484,12 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
     fun loadHistoryIfNeeded() {
         val current = _state.value
         if (current.historyLoaded || current.historyLoading) return
-        val gen = generation.get()
+        val token = historyGeneration.incrementAndGet()
         _state.update { it.copy(historyLoading = true, historyFailed = false) }
         viewModelScope.launch {
             val history = historySummary()
-            if (gen != generation.get()) return@launch
+            // A weather refresh does not own history; only a place change invalidates it.
+            if (historyGeneration.get() != token) return@launch
             _state.update {
                 it.copy(
                     history = history,
@@ -453,18 +517,27 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
     fun searchCity(query: String) {
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
+            _searchFailed.value = false
             _searchResults.value = try {
                 withContext(Dispatchers.IO) { client.searchCity(query) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                _searchFailed.value = true
                 emptyList()
             }
         }
     }
 
+    /** The voice recognizer could not start (no handler, no mic, no permission). */
+    fun voiceSearchFailed() {
+        _searchResults.value = emptyList()
+        _searchFailed.value = true
+    }
+
     fun setCity(place: FfiPlace) {
         _searchResults.value = emptyList()
+        _searchFailed.value = false
         viewModelScope.launch {
             repo.update { settings ->
                 settings.copy(
@@ -492,6 +565,13 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
     /** Back to the stored manual city; keeps the auto fix until a city is picked. */
     fun setManualLocation() {
         val settings = _state.value.settings
+        // Invalidate any pending automatic resolution as soon as manual mode starts.
+        generation.incrementAndGet()
+        historyGeneration.incrementAndGet()
+        // Entering city mode starts with a clean search section: no stale
+        // results or a failed-search line from an earlier attempt.
+        _searchResults.value = emptyList()
+        _searchFailed.value = false
         _state.update { s -> s.copy(settings = s.settings?.copy(locationMode = "city")) }
         viewModelScope.launch {
             repo.update { it.copy(locationMode = "city") }
@@ -505,4 +585,8 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun rememberSavedJson(json: String, place: FfiPlace): String =
         addSavedPlace(json, place.name, place.lat, place.lon)
+
+    override fun onCleared() {
+        client.close()
+    }
 }

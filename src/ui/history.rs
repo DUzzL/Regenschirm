@@ -164,6 +164,8 @@ fn source_name(lat: f64, lon: f64, fallback: bool) -> String {
         ProviderId::Eccc => "Environment and Climate Change Canada".to_string(),
         ProviderId::Dmi => "DMI".to_string(),
         ProviderId::Fmi => "FMI".to_string(),
+        ProviderId::MeteoSwiss => "MeteoSwiss".to_string(),
+        ProviderId::MetEireann | ProviderId::Imgw => "Open-Meteo".to_string(),
     }
 }
 
@@ -259,12 +261,15 @@ pub fn show_dialog(
         });
     }
     {
-        // Late answers must not touch the widgets of a closed dialog.
+        // Late answers must not touch the widgets of a closed dialog, and the
+        // retry closure would otherwise keep the dialog alive in an Rc cycle.
         let debounce = ui.debounce.clone();
         let generation = ui.generation.clone();
+        let section = ui.section.clone();
         win.connect_closed(move |_| {
             debounce.set(debounce.get() + 1);
             generation.set(generation.get() + 1);
+            section.clear_retry();
         });
     }
 
@@ -307,10 +312,12 @@ fn summary_list(summary: &Summary, units: &Units) -> gtk::ListBox {
             ("total", &summary.days_with_data.to_string()),
         ],
     ));
-    rain.set_subtitle(&tr_fmt(
-        "Precipitation · Average {avg}",
-        &[("avg", &units.precip(summary.avg_precip))],
-    ));
+    if let Some(avg) = summary.avg_precip {
+        rain.set_subtitle(&tr_fmt(
+            "Precipitation · Average {avg}",
+            &[("avg", &units.precip(avg))],
+        ));
+    }
     let rain_icon = gtk::Image::from_icon_name("weather-showers-symbolic");
     rain_icon.add_css_class("dim-label");
     rain.add_prefix(&rain_icon);
@@ -424,7 +431,12 @@ fn year_row(
     sunshine.append(&sun_label);
     b.append(&sunshine);
 
-    let precip = gtk::Label::new(Some(&units.precip(d.precip_sum)));
+    let precip_text = if d.precip_known {
+        units.precip(d.precip_sum)
+    } else {
+        "–".to_string()
+    };
+    let precip = gtk::Label::new(Some(&precip_text));
     precip.add_css_class("caption");
     precip.add_css_class("numeric");
     if d.precip_sum < history::RAINY_DAY_MM {
