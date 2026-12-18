@@ -9,11 +9,16 @@ pub mod history;
 pub mod hourly;
 pub mod location_picker;
 pub mod map;
+mod map_draw;
+mod map_tiles;
 pub mod report;
 pub mod section;
 pub mod settings_window;
 pub mod tint;
 pub mod window;
+mod window_fetch;
+mod window_location;
+mod window_render;
 
 pub use regenschirm_core::daily::PrecipKind;
 use gtk::prelude::*;

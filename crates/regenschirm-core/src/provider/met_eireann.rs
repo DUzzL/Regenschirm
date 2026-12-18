@@ -408,16 +408,16 @@ fn strip_html(html: &str) -> String {
 }
 
 fn county_for(lat: f64, lon: f64) -> Option<(&'static str, &'static str)> {
-    let counties = crate::provider::ie_counties_data::COUNTIES;
-    for (code, name, rings) in counties {
-        if rings.iter().any(|ring| crate::storms::point_in_ring(lat, lon, ring)) {
-            return Some((code, name));
+    let counties = crate::provider::geo_regions::ie_counties();
+    for region in counties {
+        if region.rings.iter().any(|ring| crate::storms::point_in_ring(lat, lon, ring)) {
+            return Some((region.code.as_str(), region.name.as_str()));
         }
     }
     // Near a simplified border: fall back to the nearest county centroid.
     let mut best: Option<(f64, (&'static str, &'static str))> = None;
-    for (code, name, rings) in counties {
-        for ring in rings.iter() {
+    for region in counties {
+        for ring in region.rings.iter() {
             if ring.is_empty() {
                 continue;
             }
@@ -429,7 +429,7 @@ fn county_for(lat: f64, lon: f64) -> Option<(&'static str, &'static str)> {
             let n = ring.len() as f64;
             let d = crate::pollen::distance_km(lat, lon, slat / n, slon / n);
             if best.as_ref().is_none_or(|(bd, _)| d < *bd) {
-                best = Some((d, (code, name)));
+                best = Some((d, (region.code.as_str(), region.name.as_str())));
             }
         }
     }
@@ -459,10 +459,10 @@ fn fetch_warnings(lat: f64, lon: f64) -> ApiResult<Vec<IeWarning>> {
 }
 
 fn county_names(regions: &[String]) -> String {
-    let counties = crate::provider::ie_counties_data::COUNTIES;
+    let counties = crate::provider::geo_regions::ie_counties();
     let names: Vec<&str> = regions
         .iter()
-        .filter_map(|code| counties.iter().find(|(c, _, _)| c.eq_ignore_ascii_case(code)).map(|(_, n, _)| *n))
+        .filter_map(|code| counties.iter().find(|r| r.code.eq_ignore_ascii_case(code)).map(|r| r.name.as_str()))
         .collect();
     names.join(", ")
 }
@@ -511,14 +511,14 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
 }
 
 fn county_polygons(regions: &[String]) -> Vec<WarningPoly> {
-    let counties = crate::provider::ie_counties_data::COUNTIES;
+    let counties = crate::provider::geo_regions::ie_counties();
     regions
         .iter()
         .filter_map(|code| {
-            let (_, _, rings) = counties.iter().find(|(c, _, _)| c.eq_ignore_ascii_case(code))?;
+            let region = counties.iter().find(|r| r.code.eq_ignore_ascii_case(code))?;
             let (mut min_lat, mut max_lat) = (f64::INFINITY, f64::NEG_INFINITY);
             let (mut min_lon, mut max_lon) = (f64::INFINITY, f64::NEG_INFINITY);
-            for &(la, lo) in rings.iter().flat_map(|r| r.iter()) {
+            for &(la, lo) in region.rings.iter().flat_map(|r| r.iter()) {
                 min_lat = min_lat.min(la);
                 max_lat = max_lat.max(la);
                 min_lon = min_lon.min(lo);
@@ -526,7 +526,7 @@ fn county_polygons(regions: &[String]) -> Vec<WarningPoly> {
             }
             Some(WarningPoly {
                 bbox: (min_lat, max_lat, min_lon, max_lon),
-                rings: rings.iter().map(|r| r.to_vec()).collect(),
+                rings: region.rings.iter().map(|r| r.to_vec()).collect(),
             })
         })
         .collect()

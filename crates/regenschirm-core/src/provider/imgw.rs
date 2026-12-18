@@ -207,15 +207,15 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
 /// Voivodeship (2-digit TERYT prefix) containing the point; nearest centroid
 /// near a simplified border.
 pub fn voivodeship_for(lat: f64, lon: f64) -> Option<(&'static str, &'static str)> {
-    let divisions = crate::provider::pl_divisions_data::VOIVODESHIPS;
-    for (code, name, rings) in divisions {
-        if rings.iter().any(|ring| crate::storms::point_in_ring(lat, lon, ring)) {
-            return Some((code, name));
+    let divisions = crate::provider::geo_regions::pl_divisions();
+    for region in divisions {
+        if region.rings.iter().any(|ring| crate::storms::point_in_ring(lat, lon, ring)) {
+            return Some((region.code.as_str(), region.name.as_str()));
         }
     }
     let mut best: Option<(f64, (&'static str, &'static str))> = None;
-    for (code, name, rings) in divisions {
-        for ring in rings.iter() {
+    for region in divisions {
+        for ring in region.rings.iter() {
             if ring.is_empty() {
                 continue;
             }
@@ -227,7 +227,7 @@ pub fn voivodeship_for(lat: f64, lon: f64) -> Option<(&'static str, &'static str
             let n = ring.len() as f64;
             let d = crate::pollen::distance_km(lat, lon, slat / n, slon / n);
             if best.as_ref().is_none_or(|(bd, _)| d < *bd) {
-                best = Some((d, (code, name)));
+                best = Some((d, (region.code.as_str(), region.name.as_str())));
             }
         }
     }
@@ -243,13 +243,13 @@ fn severity_for(stopien: &str) -> &'static str {
 }
 
 fn teryt_regions(teryt: &[String]) -> Vec<&'static str> {
-    let divisions = crate::provider::pl_divisions_data::VOIVODESHIPS;
+    let divisions = crate::provider::geo_regions::pl_divisions();
     let mut out: Vec<&'static str> = Vec::new();
     for code in teryt {
         let prefix = code.get(..2).unwrap_or("");
-        if let Some((_, name, _)) = divisions.iter().find(|(c, _, _)| *c == prefix) {
-            if !out.contains(name) {
-                out.push(name);
+        if let Some(region) = divisions.iter().find(|region| region.code == prefix) {
+            if !out.contains(&region.name.as_str()) {
+                out.push(region.name.as_str());
             }
         }
     }

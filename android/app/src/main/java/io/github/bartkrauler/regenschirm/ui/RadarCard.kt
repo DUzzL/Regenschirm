@@ -154,7 +154,7 @@ private fun initMapLibre(context: Context) {
         val appContext = context.applicationContext
         val version = runCatching {
             appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
-        }.getOrNull() ?: "1.8.0"
+        }.getOrNull() ?: "1.8.1"
         val userAgent = "Regenschirm/$version (+https://github.com/bartkrauler/Regenschirm)"
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->

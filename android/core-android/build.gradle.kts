@@ -56,6 +56,7 @@ val rustCoreSrcDir = rootProject.file("../crates/regenschirm-core/src")
 val rustPoDir = rootProject.file("../po")
 val generatedUniffiDir = layout.buildDirectory.dir("generated/uniffi").get().asFile
 val generatedJniLibsDir = layout.buildDirectory.dir("rustJniLibs").get().asFile
+val nativeSymbolsDir = layout.buildDirectory.dir("nativeSymbols").get().asFile
 
 val sdkDir: File? = System.getenv("ANDROID_HOME")?.let { file(it) }
     ?: System.getenv("ANDROID_SDK_ROOT")?.let { file(it) }
@@ -95,14 +96,14 @@ val generateUniFfiBindings = tasks.register<Exec>("generateUniFfiBindings") {
         "--out-dir", generatedUniffiDir.absolutePath,
         "--no-format",
     )
-    inputs.files(rustFfiDir.resolve("src/lib.rs"))
+    inputs.dir(rustFfiDir.resolve("src"))
+    inputs.file(library)
     outputs.dir(generatedUniffiDir)
 }
 
 android.sourceSets.named("main").configure {
     java.srcDir(generatedUniffiDir)
     jniLibs.setSrcDirs(listOf(generatedJniLibsDir))
-    assets.srcDir(rootProject.file("../crates/regenschirm-core/data"))
 }
 
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
@@ -128,7 +129,7 @@ val buildRustJni = tasks.register<Exec>("buildRustJni") {
     rustAbis.forEach { args += listOf("-t", it) }
     args += listOf(
         "-o", generatedJniLibsDir.absolutePath,
-        "build", "--release",
+        "build", "--release", "--lib",
         "--manifest-path", rustFfiDir.resolve("Cargo.toml").absolutePath,
     )
     doFirst {
@@ -136,6 +137,26 @@ val buildRustJni = tasks.register<Exec>("buildRustJni") {
         // single-ABI build never packages a stale library from another ABI.
         generatedJniLibsDir.deleteRecursively()
         generatedJniLibsDir.mkdirs()
+    }
+    // Build unstripped, archive the libraries, then strip the packaged copies.
+    // Stripping here instead of in the cargo profile keeps both copies from the
+    // same link, so crash addresses map to the archived symbols.
+    environment("CARGO_PROFILE_RELEASE_STRIP", "none")
+    doLast {
+        val strip = ndkHome()?.resolve("toolchains/llvm/prebuilt")?.listFiles()
+            ?.flatMap { host -> host.resolve("bin").listFiles()?.toList() ?: emptyList() }
+            ?.firstOrNull { it.name == "llvm-strip" || it.name == "llvm-strip.exe" }
+            ?: error("NDK llvm-strip not found")
+        nativeSymbolsDir.deleteRecursively()
+        generatedJniLibsDir.listFiles()?.filter { it.isDirectory }?.forEach { abiDir ->
+            val so = abiDir.resolve("libregenschirm_ffi.so")
+            if (!so.isFile) return@forEach
+            val symbolDir = nativeSymbolsDir.resolve(abiDir.name).apply { mkdirs() }
+            so.copyTo(symbolDir.resolve(so.name), overwrite = true)
+            val status = ProcessBuilder(strip.absolutePath, "--strip-unneeded", so.absolutePath)
+                .inheritIO().start().waitFor()
+            check(status == 0) { "llvm-strip failed for ${so.name}" }
+        }
     }
     commandLine(args)
     environment("ANDROID_HOME", sdkDir?.absolutePath ?: "")
@@ -147,6 +168,7 @@ val buildRustJni = tasks.register<Exec>("buildRustJni") {
     inputs.dir(rustPoDir)
     inputs.property("rustAbis", rustAbis)
     outputs.dir(generatedJniLibsDir)
+    outputs.dir(nativeSymbolsDir)
 }
 
 // Package the Rust libraries whenever JNI libs are merged into an APK/AAB.

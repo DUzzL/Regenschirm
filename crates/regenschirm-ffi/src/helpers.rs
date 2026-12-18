@@ -1,0 +1,151 @@
+//! Free helpers shared by the FFI client and modules.
+
+use crate::client::ClientState;
+use crate::types::FfiError;
+use chrono::{DateTime, FixedOffset, Timelike, Utc};
+use regenschirm_core::air::AirResponse;
+use regenschirm_core::api::{self, AlertsResponse, CurrentResponse, WeatherResponse};
+use regenschirm_core::cache::{Cache, MAX_AGE_SECS};
+use regenschirm_core::i18n::{Lang, set_lang};
+use regenschirm_core::location;
+use regenschirm_core::pollen::PollenReport;
+use regenschirm_core::pressure::Analysis;
+use regenschirm_core::settings::AppSettings;
+use regenschirm_core::sun::SunResponse;
+use regenschirm_core::tone::Tone;
+use regenschirm_core::units::Units;
+use regenschirm_core::uv::DwdUvReport;
+use regenschirm_core::viewmodel;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(crate) fn err(e: String) -> FfiError { FfiError::Message { msg: e } }
+
+pub(crate) fn now_epoch() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+pub(crate) fn epoch_of(time: SystemTime) -> i64 {
+    time.duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// Disk-cache contents for one place, loaded outside the state mutex so slow
+/// storage never blocks other clients or the UI thread.
+#[derive(Default)]
+pub(crate) struct CachedBundle {
+    pub(crate) current: Option<(CurrentResponse, i64)>,
+    pub(crate) weather: Option<(WeatherResponse, i64)>,
+    pub(crate) alerts: Option<(AlertsResponse, i64)>,
+    pub(crate) air: Option<(AirResponse, i64)>,
+    pub(crate) sun: Option<(SunResponse, i64)>,
+    pub(crate) pressure: Option<(Analysis, i64)>,
+    pub(crate) uv: Option<(Option<DwdUvReport>, i64)>,
+    pub(crate) pollen: Option<(Option<PollenReport>, i64)>,
+    pub(crate) aurora: Option<(regenschirm_core::aurora::AuroraReport, i64)>,
+    pub(crate) place: Option<location::ResolvedPlace>,
+}
+
+pub(crate) fn load_bundle(
+    cache: &Cache,
+    lat: f64,
+    lon: f64,
+    lang: &str,
+    automatic: bool,
+    extend: bool,
+    confidence: bool,
+) -> CachedBundle {
+    let max_age = MAX_AGE_SECS;
+    let stamp = |saved: SystemTime| epoch_of(saved);
+    CachedBundle {
+        current: cache.load::<CurrentResponse>("current", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        weather: cache.load::<WeatherResponse>(&regenschirm_core::cache::weather_key(extend, confidence), lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        alerts: regenschirm_core::provider::cached_alerts(cache, lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        air: cache.load::<AirResponse>("air", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        sun: cache.load::<SunResponse>("sun", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        pressure: cache.load::<Analysis>("pressure", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        uv: cache.load::<Option<DwdUvReport>>("uv", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        pollen: cache.load::<Option<PollenReport>>("pollen", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        aurora: cache.load::<regenschirm_core::aurora::AuroraReport>("aurora", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        place: if automatic {
+            location::load_cached_place(cache, lat, lon, lang)
+        } else {
+            None
+        },
+    }
+}
+
+pub(crate) fn resolved_lang(s: &AppSettings, system_language: &str) -> Lang {
+    if s.language == "system" || s.language.is_empty() {
+        Lang::from_code(system_language)
+    } else {
+        Lang::from_code(&s.language)
+    }
+}
+
+pub(crate) fn effective_units(s: &AppSettings, system_language: &str, clock_12h: bool) -> Units {
+    let comma = resolved_lang(s, system_language).uses_decimal_comma();
+    Units::from_keys(&s.unit_temperature, &s.unit_wind, &s.unit_pressure,
+        &s.unit_precipitation, &s.unit_visibility, comma, clock_12h)
+}
+
+pub(crate) fn apply_lang(s: &AppSettings, system_language: &str) -> Lang {
+    // shortcut: the language is process-global, so a worker check can flip it
+    // while a snapshot renders; upgrade to passing Lang through core if mixed
+    // output during a language switch ever shows up.
+    let lang = resolved_lang(s, system_language);
+    set_lang(lang);
+    lang
+}
+
+pub(crate) fn floor5(dt: DateTime<chrono::Local>) -> DateTime<chrono::Local> {
+    let naive = dt.naive_local().with_second(0).unwrap().with_nanosecond(0).unwrap();
+    let floored_min = (naive.minute() / 5) * 5;
+    let naive = naive.with_minute(floored_min).unwrap();
+    naive.and_local_timezone(dt.timezone()).single().unwrap_or(dt)
+}
+
+pub(crate) fn next48_records(s: &ClientState, now: DateTime<FixedOffset>) -> Vec<regenschirm_core::api::WeatherRecord> {
+    s.weather.as_ref().map(|w| viewmodel::next_48(&w.weather, now)).unwrap_or_default()
+}
+
+/// Pick the "now" frame and up to `max_frames` future frames roughly 15
+/// minutes apart (DWD delivers a 5-minute grid) for the animated radar widget.
+pub(crate) fn select_widget_radar_indices(
+    timestamps: &[String],
+    now_utc: DateTime<Utc>,
+    max_frames: usize,
+) -> Vec<usize> {
+    if timestamps.is_empty() || max_frames == 0 {
+        return Vec::new();
+    }
+    let now_index = timestamps
+        .iter()
+        .rposition(|ts| api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) <= now_utc))
+        .unwrap_or(0);
+    let mut indices = vec![now_index];
+    let mut next_pick = now_utc + chrono::Duration::minutes(12);
+    for (index, ts) in timestamps.iter().enumerate().skip(now_index + 1) {
+        if indices.len() >= max_frames {
+            break;
+        }
+        let Some(parsed) = api::parse_ts(ts) else { continue };
+        let parsed = parsed.with_timezone(&Utc);
+        if parsed >= next_pick {
+            indices.push(index);
+            next_pick = parsed + chrono::Duration::minutes(12);
+        }
+    }
+    indices
+}
+
+pub(crate) fn tone_hex(class: Option<&str>) -> Option<String> {
+    class.and_then(Tone::from_class).map(|t| t.hex_color().to_string())
+}

@@ -1,0 +1,783 @@
+use super::fetch::{MarkFallback, merge_horizon_extension, with_open_meteo_fallback};
+use super::http_cache::{prune_body_cache, CachedBody, MAX_BODY_CACHE_ENTRIES};
+use super::time::dwd_day_window;
+use super::*;
+use crate::api::{CurrentResponse, WeatherResponse};
+use std::collections::HashMap;
+use std::time::{Duration as StdDuration, Instant};
+
+
+#[test]
+fn wms_box_keeps_the_ground_radius_far_north() {
+    // 150 km radius = 300 km diameter ≈ 2.7 degrees of latitude, at the
+    // equator and at 60°N alike (Mercator metres stretch with latitude).
+    for lat in [0.0, 60.0] {
+        let (_, _, _, _, north, south, _, _) = wms_mercator_box(lat, 10.0, 150_000.0);
+        let span = north - south;
+        assert!((span - 2.695).abs() < 0.02, "lat {lat}: {span}");
+    }
+}
+
+#[test]
+fn active_attribution_follows_the_place_and_used_sources() {
+    let names = |list: Vec<(&'static str, &'static str)>| {
+        list.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+    };
+    assert!(active_attribution(None, UsedSources::default()).is_empty());
+
+    // New York: NWS only, no DWD or German extras.
+    let nws = names(active_attribution(
+        Some(ProviderId::Nws),
+        UsedSources { air: true, sun: true, alerts: true, ..UsedSources::default() },
+    ));
+    assert!(nws.iter().any(|n| n.contains("National Weather Service")), "{nws:?}");
+    assert!(!nws.iter().any(|n| n.contains("DWD")), "{nws:?}");
+    assert!(nws.iter().any(|n| n.contains("Open-Meteo")), "{nws:?}");
+    assert!(!nws.iter().any(|n| n.contains("sunrise-sunset")), "{nws:?}");
+    // NWS places have the radar map, so the map credits belong here.
+    assert!(nws.iter().any(|n| n.contains("OpenFreeMap")), "map sources: {nws:?}");
+
+    let nws_only = names(active_attribution(Some(ProviderId::Nws), UsedSources::default()));
+    assert_eq!(
+        nws_only,
+        vec![
+            "NOAA / National Weather Service",
+            "OpenFreeMap",
+            "© OpenMapTiles",
+            "Data from OpenStreetMap",
+        ]
+    );
+
+    // Stockholm: SMHI plus VMA when civil warnings were actually loaded.
+    let smhi = names(active_attribution(
+        Some(ProviderId::Smhi),
+        UsedSources { alerts: true, ..UsedSources::default() },
+    ));
+    assert!(smhi.iter().any(|n| n.contains("SMHI")), "{smhi:?}");
+    assert!(smhi.iter().any(|n| n.contains("VMA")), "{smhi:?}");
+    assert!(!smhi.iter().any(|n| n.contains("DWD")), "{smhi:?}");
+
+    // Germany: DWD first, no duplicated Open-Meteo entries.
+    let dwd = names(active_attribution(
+        Some(ProviderId::Dwd),
+        UsedSources { air: true, pressure: true, alerts: true, ..UsedSources::default() },
+    ));
+    assert!(dwd.first().is_some_and(|n| n.contains("DWD")), "{dwd:?}");
+    assert_eq!(
+        dwd.iter().filter(|n| n.contains("Open-Meteo")).count(),
+        1,
+        "{dwd:?}",
+    );
+
+    // Austria has no radar but warning polygons, so it gets the map and
+    // its OpenFreeMap/OpenMapTiles/OpenStreetMap credits.
+    let at = names(active_attribution(Some(ProviderId::GeoSphere), UsedSources::default()));
+    assert_eq!(
+        at,
+        vec![
+            "GeoSphere Austria (CC BY 4.0)",
+            "OpenFreeMap",
+            "© OpenMapTiles",
+            "Data from OpenStreetMap",
+        ]
+    );
+
+    // Open-Meteo fallback lists itself once, not twice.
+    let om = names(active_attribution(
+        Some(ProviderId::OpenMeteo),
+        UsedSources { air: true, pressure: true, ..UsedSources::default() },
+    ));
+    assert_eq!(om.iter().filter(|n| n.contains("Open-Meteo")).count(), 1, "{om:?}");
+
+    // A DWD place served through the Open-Meteo fallback credits Open-Meteo
+    // even when air quality and pressure were not loaded.
+    let fallback = names(active_attribution(
+        Some(ProviderId::Dwd),
+        UsedSources { fallback: true, ..UsedSources::default() },
+    ));
+    assert_eq!(
+        fallback.iter().filter(|n| n.contains("Open-Meteo")).count(),
+        1,
+        "{fallback:?}",
+    );
+}
+
+#[test]
+fn open_meteo_fallback_marks_only_fallback_answers() {
+    let answer = || WeatherResponse { weather: Vec::new(), fallback: false, days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false, };
+    let real = || {
+        let mut a = answer();
+        a.weather.push(crate::api::WeatherRecord {
+            timestamp: "2026-12-13T06:00:00+00:00".into(),
+            temperature: Some(1.0), precipitation: None, precipitation_probability: None,
+            relative_humidity: None, condition: None, icon: None, solar: None, sunshine: None,
+            wind_speed: None, wind_direction: None, wind_gust_speed: None,
+        });
+        a
+    };
+
+    let primary = with_open_meteo_fallback::<WeatherResponse>(Ok(real()), || panic!("primary answer must not fall back"))
+        .expect("primary answer");
+    assert!(!primary.fallback);
+
+    let mut calls = 0;
+    let fallback = with_open_meteo_fallback::<WeatherResponse>(Err("HTTP 502".into()), || {
+        calls += 1;
+        Ok(real())
+    })
+    .expect("fallback answer");
+    assert!(fallback.fallback);
+    assert_eq!(calls, 1);
+
+    // A 200 with a changed shape parses to an empty answer: fall back too.
+    let mut calls = 0;
+    let empty = with_open_meteo_fallback::<WeatherResponse>(Ok(answer()), || {
+        calls += 1;
+        Ok(real())
+    })
+    .expect("fallback answer for empty primary");
+    assert!(empty.fallback);
+    assert_eq!(calls, 1);
+
+    let empty_current = CurrentResponse {
+        weather: serde_json::from_str(r#"{"timestamp":""}"#).unwrap(),
+        sources: Vec::new(),
+        fallback: false,
+    };
+    assert!(empty_current.is_empty_answer());
+
+    // Both providers down: keep both errors for the offline handling.
+    let error = with_open_meteo_fallback::<WeatherResponse>(Err("HTTP 502".into()), || Err("offline".into()))
+        .expect_err("both failed");
+    assert!(error.contains("502") && error.contains("offline"), "{error}");
+}
+
+#[test]
+fn dew_point_uses_the_magnus_formula_and_rejects_bad_input() {
+    let d = dew_point_c(Some(20.0), Some(50.0)).expect("dew point");
+    assert!((d - 9.26).abs() < 0.05, "{d}");
+    assert_eq!(dew_point_c(Some(20.0), Some(0.0)), None);
+    assert_eq!(dew_point_c(None, Some(50.0)), None);
+    assert_eq!(dew_point_c(Some(f64::NAN), Some(50.0)), None);
+}
+
+#[test]
+fn map_ordered_keeps_order_with_limited_workers() {
+    let items: Vec<usize> = (0..20).collect();
+    let out = map_ordered(&items, 4, |i| i * 2);
+    assert_eq!(out, items.iter().map(|i| i * 2).collect::<Vec<_>>());
+}
+
+#[test]
+fn provider_urls_and_ids_are_restricted() {
+    assert!(trusted_provider_url(BASE_NWS, "https://api.weather.gov/gridpoints/OKX/1,2"));
+    assert!(!trusted_provider_url(BASE_NWS, "https://evil.example/gridpoints"));
+    assert!(!trusted_provider_url(BASE_NWS, "http://api.weather.gov/gridpoints"));
+    assert!(!trusted_provider_url(BASE_NWS, "https://api.weather.gov/../secret"));
+    assert!(!trusted_provider_url(BASE_NWS, "https://api.weather.gov/\\evil"));
+    assert!(valid_path_id("OKX"));
+    assert!(valid_path_id("12345"));
+    assert!(!valid_path_id(""));
+    assert!(!valid_path_id(".."));
+    assert!(!valid_path_id("OKX/../x"));
+}
+
+#[test]
+fn dwd_window_uses_berlin_midnight_year_round() {
+    let summer = crate::api::parse_ts("2026-07-15T10:00:00Z").unwrap().with_timezone(&Utc);
+    let (start, end) = dwd_day_window(summer);
+    assert_eq!(start, "2026-07-15T00:00:00+02:00");
+    assert_eq!(end, "2026-07-25T00:00:00+02:00");
+    let winter = crate::api::parse_ts("2026-01-15T10:00:00Z").unwrap().with_timezone(&Utc);
+    let (start, _) = dwd_day_window(winter);
+    assert_eq!(start, "2026-01-15T00:00:00+01:00");
+    // Autumn changeover day: local midnight is still CEST (+02:00) even
+    // after the clocks went back earlier that morning.
+    let changeover = crate::api::parse_ts("2026-10-25T10:00:00Z").unwrap().with_timezone(&Utc);
+    let (start, _) = dwd_day_window(changeover);
+    assert_eq!(start, "2026-10-25T00:00:00+02:00");
+}
+
+const BASE_NWS: &str = "https://api.weather.gov";
+
+#[test]
+fn body_cache_prunes_by_own_ttl_and_evicts_one_oldest() {
+    let now = Instant::now();
+    let entry = |secs_ago: u64, ttl_secs: u64| CachedBody {
+        at: now - StdDuration::from_secs(secs_ago),
+        ttl: StdDuration::from_secs(ttl_secs),
+        bytes: Vec::new(),
+    };
+    let mut map: HashMap<String, CachedBody> = HashMap::new();
+    // One short-TTL entry already expired, one long-TTL entry of the same age that is still fresh.
+    map.insert("expired-short".into(), entry(120, 60));
+    map.insert("still-fresh".into(), entry(120, 300));
+    for i in 0..(MAX_BODY_CACHE_ENTRIES - 2) {
+        map.insert(format!("radar-{i}"), entry(10 + i as u64, 600));
+    }
+    prune_body_cache(&mut map, 0);
+    assert!(!map.contains_key("expired-short"));
+    assert!(map.contains_key("still-fresh"));
+    assert_eq!(map.len(), MAX_BODY_CACHE_ENTRIES - 1);
+
+    // Full of fresh entries: the oldest entry is evicted to make room.
+    let mut map: HashMap<String, CachedBody> = HashMap::new();
+    for i in 0..MAX_BODY_CACHE_ENTRIES {
+        map.insert(format!("radar-{i}"), entry(10 + i as u64, 600));
+    }
+    prune_body_cache(&mut map, 0);
+    assert_eq!(map.len(), MAX_BODY_CACHE_ENTRIES - 1);
+    assert!(!map.contains_key(&format!("radar-{}", MAX_BODY_CACHE_ENTRIES - 1)));
+    assert!(map.contains_key("radar-0"));
+}
+
+#[test]
+fn dwd_caps_differ_from_fallback() {
+    let d = capabilities(ProviderId::Dwd);
+    assert!(d.radar && d.warnings && d.pollen && d.storms);
+    assert_eq!(d.forecast_days, 10);
+    let o = capabilities(ProviderId::OpenMeteo);
+    assert!(!o.radar && !o.warnings && !o.station && !o.pollen);
+    assert!(o.history);
+    assert_eq!(o.forecast_days, 10);
+    // DWD-only satellite layer and German PEGELONLINE gauges are not offered in Sweden.
+    let se = capabilities(ProviderId::Smhi);
+    assert!(se.radar && se.fire_danger);
+    assert!(!se.map_layers && !se.flood);
+}
+
+fn record(ts: &str, temperature: f64) -> crate::api::WeatherRecord {
+    crate::api::WeatherRecord {
+        timestamp: ts.into(), temperature: Some(temperature), precipitation: None,
+        precipitation_probability: None, relative_humidity: None, condition: None,
+        icon: None, solar: None, sunshine: None, wind_speed: None, wind_direction: None,
+        wind_gust_speed: None,
+    }
+}
+
+#[test]
+fn horizon_extension_keeps_national_days_and_appends_open_meteo() {
+    let primary = WeatherResponse {
+        weather: vec![
+            record("2026-12-14T12:00:00+01:00", 1.0),
+            record("2026-12-16T12:00:00+01:00", 3.0),
+        ],
+        fallback: false,
+        days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false,
+    };
+    let extension = WeatherResponse {
+        weather: vec![
+            record("2026-12-15T00:00:00+01:00", 9.0),
+            record("2026-12-16T18:00:00+01:00", 8.0),
+            record("2026-12-17T00:00:00+01:00", 7.0),
+            record("2026-12-18T00:00:00+01:00", 6.0),
+        ],
+        fallback: false,
+        days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false,
+    };
+    let merged = merge_horizon_extension(primary, Ok(extension));
+    assert!(merged.days4_10_open_meteo);
+    let dates: Vec<&str> = merged.weather.iter().map(|r| &r.timestamp[..10]).collect();
+    // Open-Meteo records up to the last national day are dropped: no day
+    // is duplicated, the national tail day stays national.
+    assert_eq!(dates, vec!["2026-12-14", "2026-12-16", "2026-12-17", "2026-12-18"]);
+
+    // A failed extension fetch leaves the national forecast untouched.
+    let national = WeatherResponse {
+        weather: vec![record("2026-12-14T12:00:00+01:00", 1.0)],
+        fallback: false,
+        days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false,
+    };
+    let untouched = merge_horizon_extension(national, Err("offline".into()));
+    assert!(!untouched.days4_10_open_meteo);
+    assert_eq!(untouched.weather.len(), 1);
+}
+
+#[test]
+fn dwd_serves_the_optional_map_and_flood_layers() {
+    let dwd = capabilities_for(52.52, 13.405);
+    assert!(dwd.map_layers && dwd.flood);
+    let austria = capabilities_for(48.2, 16.37);
+    assert!(!austria.map_layers && !austria.flood);
+}
+
+#[test]
+fn only_short_horizon_providers_offer_the_extension() {
+    assert!(capabilities(ProviderId::GeoSphere).horizon_extend);
+    assert!(capabilities(ProviderId::Dmi).horizon_extend);
+    assert!(capabilities(ProviderId::Arso).horizon_extend);
+    assert!(!capabilities(ProviderId::Dwd).horizon_extend);
+    assert!(!capabilities(ProviderId::Smhi).horizon_extend);
+    assert!(!capabilities(ProviderId::OpenMeteo).horizon_extend);
+}
+
+#[test]
+fn horizon_extension_credits_open_meteo() {
+    let names = |list: Vec<(&'static str, &'static str)>| {
+        list.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+    };
+    let extended = names(active_attribution(
+        Some(ProviderId::GeoSphere),
+        UsedSources { horizon_extend: true, ..UsedSources::default() },
+    ));
+    assert!(extended.iter().any(|n| n.contains("Open-Meteo")), "{extended:?}");
+    let plain = names(active_attribution(Some(ProviderId::GeoSphere), UsedSources::default()));
+    assert!(!plain.iter().any(|n| n.contains("Open-Meteo")), "{plain:?}");
+}
+
+#[test]
+fn cross_provider_extras_are_credited_only_when_used() {
+    let names = |list: Vec<(&'static str, &'static str)>| {
+        list.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+    };
+    let plain = names(active_attribution(
+        Some(ProviderId::Dwd),
+        UsedSources::default(),
+    ));
+    assert!(!plain.iter().any(|n| n.contains("NOAA SWPC")), "{plain:?}");
+    let extra = names(active_attribution(
+        Some(ProviderId::Dwd),
+        UsedSources { aurora: true, confidence: true, climate: true, ..UsedSources::default() },
+    ));
+    assert!(extra.iter().any(|n| n.contains("NOAA SWPC")), "{extra:?}");
+    assert_eq!(extra.iter().filter(|n| n.contains("Open-Meteo")).count(), 1, "{extra:?}");
+    let open = names(active_attribution(
+        Some(ProviderId::OpenMeteo),
+        UsedSources { aurora: true, ..UsedSources::default() },
+    ));
+    assert!(open.iter().any(|n| n.contains("NOAA SWPC")), "{open:?}");
+    assert_eq!(
+        open.iter().filter(|n| n.contains("Open-Meteo")).count(),
+        1,
+        "Open-Meteo must not be credited twice: {open:?}",
+    );
+}
+
+#[test]
+fn warning_region_changes_follow_borders_but_ignore_drift() {
+    assert!(!warning_region_changed(41.90280, 12.49640, 41.90286, 12.49640));
+    assert!(warning_region_changed(42.612, 11.734, 42.614, 11.726));
+    assert!(warning_region_changed(47.663, 9.175, 47.646, 9.178));
+}
+
+#[test]
+fn ireland_and_poland_capabilities_and_attribution() {
+    let ie = capabilities_for(53.349, -6.260);
+    assert!(ie.station && ie.warnings && ie.warning_map && ie.report);
+    assert!(!ie.radar && !ie.rain_nowcast && !ie.pollen && !ie.flood && !ie.history);
+    let pl = capabilities_for(52.230, 21.011);
+    assert!(pl.station && pl.warnings && pl.flood);
+    assert!(!pl.warning_map && !pl.report && !pl.history && !pl.radar);
+    // Northern Ireland is not Met Éireann: Open-Meteo fallback + UK feed.
+    assert_eq!(resolve(54.997, -7.309), ProviderId::OpenMeteo);
+    assert_eq!(geo::country_code(54.997, -7.309), Some("GB"));
+    assert_eq!(meteoalarm::feed_slug("GB"), Some("united-kingdom"));
+    assert_eq!(geo::country_code(53.349, -6.260), Some("IE"));
+    assert_eq!(geo::country_code(52.230, 21.011), Some("PL"));
+    let names = |list: Vec<(&'static str, &'static str)>| {
+        list.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+    };
+    let ie_credit = names(active_attribution(
+        Some(ProviderId::MetEireann),
+        UsedSources { alerts: true, ..UsedSources::default() },
+    ));
+    assert!(ie_credit.iter().any(|n| n.contains("Met Éireann")), "{ie_credit:?}");
+    assert!(!ie_credit.iter().any(|n| n.contains("MeteoAlarm")), "{ie_credit:?}");
+    let ie_plain = names(active_attribution(Some(ProviderId::MetEireann), UsedSources::default()));
+    assert!(!ie_plain.iter().any(|n| n.contains("MeteoAlarm")), "{ie_plain:?}");
+    let pl_credit = names(active_attribution(
+        Some(ProviderId::Imgw),
+        UsedSources { hourly_open_meteo: true, confidence: true, flood: true, ..UsedSources::default() },
+    ));
+    assert!(pl_credit.iter().any(|n| n.contains("IMGW-PIB")), "{pl_credit:?}");
+    assert!(pl_credit.iter().any(|n| n.contains("Open-Meteo")), "{pl_credit:?}");
+    assert!(!pl_credit.iter().any(|n| n.contains("PEGELONLINE")), "{pl_credit:?}");
+    let de_flood = names(active_attribution(
+        Some(ProviderId::Dwd),
+        UsedSources { flood: true, ..UsedSources::default() },
+    ));
+    assert!(de_flood.iter().any(|n| n.contains("PEGELONLINE")), "{de_flood:?}");
+    let pl_no_flood = names(active_attribution(Some(ProviderId::Imgw), UsedSources::default()));
+    assert!(!pl_no_flood.iter().any(|n| n.contains("Open-Meteo")), "{pl_no_flood:?}");
+}
+
+#[test]
+fn phase2_provider_capabilities_and_attribution() {
+    let lt = capabilities_for(54.687, 25.283);
+    assert_eq!(resolve(54.687, 25.283), ProviderId::Lhmt);
+    assert!(lt.station && lt.history && lt.warnings && lt.warning_map);
+    assert!(!lt.report && !lt.flood);
+    let names = |id, used| -> Vec<String> {
+        active_attribution(Some(id), used).into_iter().map(|(n, _)| n.to_string()).collect()
+    };
+    let lt_names = names(ProviderId::Lhmt, UsedSources { alerts: true, ..UsedSources::default() });
+    assert!(lt_names.iter().any(|n| n.contains("LHMT / Meteo.lt")), "{lt_names:?}");
+    assert!(lt_names.iter().any(|n| n.contains("MeteoAlarm")), "{lt_names:?}");
+
+    let lu = capabilities_for(49.6116, 6.1319);
+    assert_eq!(resolve(49.6116, 6.1319), ProviderId::MeteoLux);
+    assert!(lu.station && lu.report && lu.warnings && lu.warning_map);
+    assert!(!lu.history);
+    let lu_names = names(ProviderId::MeteoLux, UsedSources { alerts: true, ..UsedSources::default() });
+    assert!(lu_names.iter().any(|n| n.contains("MeteoLux / ANA")), "{lu_names:?}");
+    assert!(lu_names.iter().any(|n| n.contains("MeteoAlarm")), "{lu_names:?}");
+
+    let hk = capabilities_for(22.302, 114.174);
+    assert_eq!(resolve(22.302, 114.174), ProviderId::Hko);
+    assert!(hk.station && hk.report && hk.warnings && hk.history);
+    assert!(!hk.warning_map && !hk.rain_nowcast);
+    let hk_names = names(ProviderId::Hko, UsedSources { hourly_open_meteo: true, ..UsedSources::default() });
+    assert!(hk_names.iter().any(|n| n.contains("Hong Kong Observatory")), "{hk_names:?}");
+    assert!(hk_names.iter().any(|n| n.contains("Open-Meteo")), "{hk_names:?}");
+
+    let sg = capabilities_for(1.3521, 103.8198);
+    assert_eq!(resolve(1.3521, 103.8198), ProviderId::Nea);
+    assert!(sg.station && sg.rain_nowcast && sg.history);
+    assert!(!sg.warnings && !sg.warning_map);
+    let sg_names = names(ProviderId::Nea, UsedSources { hourly_open_meteo: true, ..UsedSources::default() });
+    assert!(sg_names.iter().any(|n| n.contains("NEA / MSS")), "{sg_names:?}");
+    assert!(sg_names.iter().any(|n| n.contains("Open-Meteo")), "{sg_names:?}");
+}
+
+#[test]
+fn phase3_provider_capabilities_and_attribution() {
+    let cz = capabilities_for(50.0755, 14.4378);
+    assert_eq!(resolve(50.0755, 14.4378), ProviderId::Chmi);
+    assert!(cz.station && cz.radar && cz.rain_nowcast && cz.warnings && cz.warning_map);
+    assert!(cz.history && cz.report);
+    assert!(!cz.pollen && !cz.biowetter && !cz.fire_danger && !cz.flood);
+
+    let hr = capabilities_for(45.815, 15.9819);
+    assert_eq!(resolve(45.815, 15.9819), ProviderId::Dhmz);
+    assert!(hr.station && hr.warnings && hr.warning_map && hr.biowetter && hr.fire_danger);
+    assert!(!hr.history && !hr.report && !hr.radar);
+    assert_eq!(hr.forecast_days, 7);
+
+    let si = capabilities_for(46.0569, 14.5058);
+    assert_eq!(resolve(46.0569, 14.5058), ProviderId::Arso);
+    assert!(si.station && si.radar && si.warnings && si.warning_map && si.report);
+    assert!(!si.rain_nowcast && !si.history && si.horizon_extend);
+    assert_eq!(si.forecast_days, 5);
+
+    let is = capabilities_for(64.1466, -21.9426);
+    assert_eq!(resolve(64.1466, -21.9426), ProviderId::Imo);
+    assert!(is.station && is.warnings && is.warning_map && is.history);
+    assert!(!is.radar && !is.rain_nowcast && !is.report && is.forecast_days == 10);
+
+    let names = |id, used| -> Vec<String> {
+        active_attribution(Some(id), used).into_iter().map(|(n, _)| n.to_string()).collect()
+    };
+    let cz_names = names(
+        ProviderId::Chmi,
+        UsedSources { alerts: true, hourly_open_meteo: true, ..UsedSources::default() },
+    );
+    assert!(cz_names.iter().any(|n| n.contains("ČHMÚ")), "{cz_names:?}");
+    assert!(cz_names.iter().any(|n| n.contains("MeteoAlarm")), "{cz_names:?}");
+    assert!(cz_names.iter().any(|n| n.contains("Open-Meteo")), "{cz_names:?}");
+    let hr_names = names(ProviderId::Dhmz, UsedSources { alerts: true, ..UsedSources::default() });
+    assert!(hr_names.iter().any(|n| n.contains("DHMZ")), "{hr_names:?}");
+    assert!(hr_names.iter().any(|n| n.contains("MeteoAlarm")), "{hr_names:?}");
+    let si_names = names(
+        ProviderId::Arso,
+        UsedSources { alerts: true, hourly_open_meteo: true, ..UsedSources::default() },
+    );
+    assert!(si_names.iter().any(|n| n.contains("ARSO")), "{si_names:?}");
+    assert!(si_names.iter().any(|n| n.contains("MeteoAlarm")), "{si_names:?}");
+    assert!(si_names.iter().any(|n| n.contains("Open-Meteo")), "{si_names:?}");
+    let is_names = names(ProviderId::Imo, UsedSources { alerts: true, ..UsedSources::default() });
+    assert!(is_names.iter().any(|n| n.contains("IMO")), "{is_names:?}");
+    assert!(!is_names.iter().any(|n| n.contains("MeteoAlarm")), "{is_names:?}");
+
+    let winter = crate::api::parse_ts("2026-01-15T12:00:00Z").unwrap().with_timezone(&Utc);
+    let summer = crate::api::parse_ts("2026-07-15T12:00:00Z").unwrap().with_timezone(&Utc);
+    assert_eq!(local_offset(ProviderId::Chmi, 50.0, 14.4, winter).local_minus_utc(), 3600);
+    assert_eq!(local_offset(ProviderId::Chmi, 50.0, 14.4, summer).local_minus_utc(), 7200);
+    assert_eq!(local_offset(ProviderId::Dhmz, 45.8, 15.9, winter).local_minus_utc(), 3600);
+    assert_eq!(local_offset(ProviderId::Dhmz, 45.8, 15.9, summer).local_minus_utc(), 7200);
+    assert_eq!(local_offset(ProviderId::Arso, 46.0, 14.5, winter).local_minus_utc(), 3600);
+    assert_eq!(local_offset(ProviderId::Arso, 46.0, 14.5, summer).local_minus_utc(), 7200);
+    assert_eq!(local_offset(ProviderId::Imo, 64.1, -21.9, winter).local_minus_utc(), 0);
+    assert_eq!(local_offset(ProviderId::Imo, 64.1, -21.9, summer).local_minus_utc(), 0);
+}
+
+#[test]
+fn phase4_provider_capabilities_and_attribution() {
+    let be = capabilities_for(50.8503, 4.3517);
+    assert_eq!(resolve(50.8503, 4.3517), ProviderId::Rmi);
+    assert!(be.station && be.warnings && be.warning_map && be.history);
+    assert!(!be.report && !be.radar && be.forecast_days == 10);
+
+    let ee = capabilities_for(59.437, 24.754);
+    assert_eq!(resolve(59.437, 24.754), ProviderId::Ilmateenistus);
+    assert!(ee.station && ee.warnings && ee.warning_map && ee.report);
+    assert!(!ee.history && !ee.radar && ee.forecast_days == 10);
+
+    let ro = capabilities_for(44.4268, 26.1025);
+    assert_eq!(resolve(44.4268, 26.1025), ProviderId::Anm);
+    assert!(ro.station && ro.warnings && ro.warning_map);
+    assert!(!ro.history && !ro.report && ro.forecast_days == 10);
+
+    let it = capabilities_for(41.9028, 12.4964);
+    assert_eq!(resolve(41.9028, 12.4964), ProviderId::Dpc);
+    assert!(!it.station && it.radar && it.warnings && it.warning_map && it.history);
+    assert_eq!(it.forecast_days, 10);
+
+    let names = |id, used| -> Vec<String> {
+        active_attribution(Some(id), used).into_iter().map(|(n, _)| n.to_string()).collect()
+    };
+    let be_names = names(ProviderId::Rmi, UsedSources { alerts: true, hourly_open_meteo: true, ..UsedSources::default() });
+    assert!(be_names.iter().any(|n| n.contains("RMI / KMI Belgium")), "{be_names:?}");
+    assert!(be_names.iter().any(|n| n.contains("MeteoAlarm")), "{be_names:?}");
+    assert!(be_names.iter().any(|n| n.contains("Open-Meteo")), "{be_names:?}");
+    let ee_names = names(ProviderId::Ilmateenistus, UsedSources { alerts: true, hourly_open_meteo: true, ..UsedSources::default() });
+    assert!(ee_names.iter().any(|n| n.contains("Estonian Environment Agency")), "{ee_names:?}");
+    assert!(ee_names.iter().any(|n| n.contains("MeteoAlarm")), "{ee_names:?}");
+    assert!(ee_names.iter().any(|n| n.contains("Open-Meteo")), "{ee_names:?}");
+    let ro_names = names(ProviderId::Anm, UsedSources { alerts: true, hourly_open_meteo: true, ..UsedSources::default() });
+    assert!(ro_names.iter().any(|n| n.contains("Administrația Națională de Meteorologie")), "{ro_names:?}");
+    assert!(ro_names.iter().any(|n| n.contains("MeteoAlarm")), "{ro_names:?}");
+    let it_names = names(ProviderId::Dpc, UsedSources { alerts: true, hourly_open_meteo: true, ..UsedSources::default() });
+    assert!(it_names.iter().any(|n| n.contains("Radar-DPC")), "{it_names:?}");
+    assert!(it_names.iter().any(|n| n.contains("MeteoAlarm")), "{it_names:?}");
+    assert!(it_names.iter().any(|n| n.contains("OpenFreeMap")), "{it_names:?}");
+
+    let winter = crate::api::parse_ts("2026-01-15T12:00:00Z").unwrap().with_timezone(&Utc);
+    let summer = crate::api::parse_ts("2026-07-15T12:00:00Z").unwrap().with_timezone(&Utc);
+    assert_eq!(local_offset(ProviderId::Rmi, 50.85, 4.35, winter).local_minus_utc(), 3600);
+    assert_eq!(local_offset(ProviderId::Rmi, 50.85, 4.35, summer).local_minus_utc(), 7200);
+    assert_eq!(local_offset(ProviderId::Ilmateenistus, 59.4, 24.7, winter).local_minus_utc(), 7200);
+    assert_eq!(local_offset(ProviderId::Ilmateenistus, 59.4, 24.7, summer).local_minus_utc(), 10800);
+    assert_eq!(local_offset(ProviderId::Anm, 44.4, 26.1, winter).local_minus_utc(), 7200);
+    assert_eq!(local_offset(ProviderId::Anm, 44.4, 26.1, summer).local_minus_utc(), 10800);
+    assert_eq!(local_offset(ProviderId::Dpc, 41.9, 12.5, winter).local_minus_utc(), 3600);
+    assert_eq!(local_offset(ProviderId::Dpc, 41.9, 12.5, summer).local_minus_utc(), 7200);
+}
+
+#[test]
+#[ignore = "network: live Met Éireann and IMGW endpoints"]
+fn live_met_eireann_and_imgw() {
+    let ie = met_eireann::weather(53.27, -9.04).expect("ie forecast");
+    assert!(ie.weather.len() >= 48, "ie hours: {}", ie.weather.len());
+    assert!(ie.weather.iter().any(|r| r.precipitation.is_some()));
+    let ie_cur = met_eireann::current_weather(53.27, -9.04).expect("ie current");
+    assert!(ie_cur.weather.temperature.is_some());
+    let ie_report = met_eireann::report(53.27, -9.04).expect("ie report");
+    assert!(ie_report.is_some_and(|r| !r.forecasts.is_empty()));
+    let _ = met_eireann::alerts(53.27, -9.04).expect("ie alerts");
+    let pl = imgw::weather(52.23, 21.01).expect("pl forecast");
+    assert!(pl.hourly_open_meteo && pl.weather.len() >= 48, "pl hours: {}", pl.weather.len());
+    let pl_cur = imgw::current_weather(52.23, 21.01).expect("pl current");
+    assert!(pl_cur.weather.temperature.is_some());
+    assert!(pl_cur.sources[0].station_name.is_some());
+    let _ = imgw::alerts(52.23, 21.01).expect("pl alerts");
+    let _ = imgw::hydro_report(52.23, 21.01).expect("pl hydro");
+}
+
+#[test]
+fn swiss_places_get_meteoswiss_with_meteoalarm_and_open_meteo_hourly() {
+    let caps = capabilities_for(47.377, 8.542);
+    assert!(caps.station && caps.warnings && caps.warning_map && caps.history && caps.pollen);
+    assert_eq!(caps.forecast_days, 9);
+    assert!(!caps.radar && !caps.biowetter && !caps.map_layers);
+    let names = |list: Vec<(&'static str, &'static str)>| {
+        list.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+    };
+    let credit = names(active_attribution(
+        Some(ProviderId::MeteoSwiss),
+        UsedSources { alerts: true, hourly_open_meteo: true, confidence: true, ..UsedSources::default() },
+    ));
+    assert!(credit.iter().any(|n| n.contains("MeteoSwiss")), "{credit:?}");
+    assert!(credit.iter().any(|n| n.contains("MeteoAlarm")), "{credit:?}");
+    assert!(credit.iter().any(|n| n.contains("Open-Meteo")), "{credit:?}");
+    let plain = names(active_attribution(Some(ProviderId::MeteoSwiss), UsedSources::default()));
+    assert!(!plain.iter().any(|n| n.contains("MeteoAlarm")), "{plain:?}");
+    assert!(!plain.iter().any(|n| n.contains("Open-Meteo")), "{plain:?}");
+}
+
+#[test]
+fn flood_credits_pegelonline_only_when_the_tile_is_shown() {
+    let names = |list: Vec<(&'static str, &'static str)>| {
+        list.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+    };
+    let with_flood = names(active_attribution(
+        Some(ProviderId::Dwd),
+        UsedSources { flood: true, ..UsedSources::default() },
+    ));
+    assert!(with_flood.iter().any(|n| n.contains("PEGELONLINE")), "{with_flood:?}");
+    let without = names(active_attribution(Some(ProviderId::Dwd), UsedSources::default()));
+    assert!(!without.iter().any(|n| n.contains("PEGELONLINE")), "{without:?}");
+}
+
+#[test]
+fn meteoalarm_fills_warnings_only_where_a_feed_exists() {
+    let dk = capabilities_for(55.676, 12.568);
+    assert!(dk.warnings && dk.warning_map, "Denmark uses the MeteoAlarm feed");
+    let gl = capabilities_for(64.181, -51.694);
+    assert!(!gl.warnings && !gl.warning_map, "Greenland has no MeteoAlarm feed");
+    assert!(gl.lightning_map, "the lightning map stays");
+    let paris = capabilities_for(48.857, 2.352);
+    assert!(paris.warnings && paris.warning_map, "Paris uses the MeteoAlarm feed");
+    let tokyo = capabilities_for(35.680, 139.690);
+    assert!(!tokyo.warnings && !tokyo.warning_map);
+    assert!(!tokyo.has_map());
+}
+
+#[test]
+fn meteoalarm_credits_follow_loaded_alerts() {
+    let names = |list: Vec<(&'static str, &'static str)>| {
+        list.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+    };
+    let dk = names(active_attribution(
+        Some(ProviderId::Dmi),
+        UsedSources { alerts: true, ..UsedSources::default() },
+    ));
+    assert!(dk.iter().any(|n| n.contains("MeteoAlarm")), "{dk:?}");
+    let dk_dry = names(active_attribution(Some(ProviderId::Dmi), UsedSources::default()));
+    assert!(!dk_dry.iter().any(|n| n.contains("MeteoAlarm")), "{dk_dry:?}");
+    let paris = names(active_attribution(
+        Some(ProviderId::OpenMeteo),
+        UsedSources { alerts: true, ..UsedSources::default() },
+    ));
+    assert!(paris.iter().any(|n| n.contains("MeteoAlarm")), "{paris:?}");
+    // Most members publish no polygons: alerts without a visible map must
+    // not credit the map tiles.
+    assert!(!paris.iter().any(|n| n.contains("OpenFreeMap")), "{paris:?}");
+    let paris_map = names(active_attribution(
+        Some(ProviderId::OpenMeteo),
+        UsedSources { alerts: true, map: true, ..UsedSources::default() },
+    ));
+    assert!(paris_map.iter().any(|n| n.contains("OpenFreeMap")), "{paris_map:?}");
+    let tokyo = names(active_attribution(Some(ProviderId::OpenMeteo), UsedSources::default()));
+    assert!(!tokyo.iter().any(|n| n.contains("OpenFreeMap")), "{tokyo:?}");
+}
+
+#[test]
+fn map_section_follows_any_map_layer_not_only_radar() {
+    // Radar dominates, as before.
+    assert!(capabilities(ProviderId::Dwd).has_map());
+    assert!(capabilities(ProviderId::Smhi).has_map());
+    assert!(capabilities(ProviderId::Nws).has_map());
+    assert!(capabilities(ProviderId::Eccc).has_map());
+    // No radar, but warning polygons and/or lightning.
+    let at = capabilities(ProviderId::GeoSphere);
+    assert!(!at.radar && at.warning_map && at.has_map());
+    let no = capabilities(ProviderId::MetNo);
+    assert!(!no.radar && no.warning_map && no.has_map());
+    let dk = capabilities(ProviderId::Dmi);
+    assert!(!dk.radar && !dk.warning_map && dk.lightning_map && dk.has_map());
+    let fi = capabilities(ProviderId::Fmi);
+    assert!(!fi.radar && fi.warning_map && fi.lightning_map && fi.has_map());
+    // No map layer at all: the section stays hidden.
+    let om = capabilities(ProviderId::OpenMeteo);
+    assert!(!om.has_map());
+}
+
+#[test]
+fn radar_frame_stamps_use_the_provider_wall_clock() {
+    assert_eq!(
+        to_local_rfc3339("2026-12-13T15:25:00+00:00", ProviderId::Smhi, 59.33, 18.07),
+        "2026-12-13T16:25:00+01:00"
+    );
+    assert_eq!(
+        to_local_rfc3339("2026-06-13T15:25:00+00:00", ProviderId::Smhi, 59.33, 18.07),
+        "2026-06-13T17:25:00+02:00"
+    );
+}
+
+#[test]
+fn local_offsets_follow_winter_and_summer() {
+    let winter = crate::api::parse_ts("2026-01-15T12:00:00Z").unwrap().with_timezone(&Utc);
+    let summer = crate::api::parse_ts("2026-07-15T12:00:00Z").unwrap().with_timezone(&Utc);
+    let offset = |id, lat, lon, at| local_offset(id, lat, lon, at).local_minus_utc() / 3600;
+    assert_eq!(offset(ProviderId::GeoSphere, 48.2, 16.4, winter), 1);
+    assert_eq!(offset(ProviderId::GeoSphere, 48.2, 16.4, summer), 2);
+    assert_eq!(offset(ProviderId::Smhi, 59.3, 18.1, winter), 1);
+    assert_eq!(offset(ProviderId::Smhi, 59.3, 18.1, summer), 2);
+    assert_eq!(offset(ProviderId::MetNo, 59.9, 10.8, winter), 1);
+    assert_eq!(offset(ProviderId::MetNo, 59.9, 10.8, summer), 2);
+    assert_eq!(offset(ProviderId::Fmi, 60.2, 24.9, winter), 2);
+    assert_eq!(offset(ProviderId::Fmi, 60.2, 24.9, summer), 3);
+    assert_eq!(offset(ProviderId::Dmi, 55.7, 12.6, winter), 1);
+    assert_eq!(offset(ProviderId::Dmi, 55.7, 12.6, summer), 2);
+    assert_eq!(offset(ProviderId::Dmi, 64.2, -51.7, winter), -2);
+    assert_eq!(offset(ProviderId::Dmi, 64.2, -51.7, summer), -2);
+    assert_eq!(offset(ProviderId::Eccc, 43.7, -79.4, winter), -5);
+    assert_eq!(offset(ProviderId::Eccc, 43.7, -79.4, summer), -4);
+    assert_eq!(offset(ProviderId::Eccc, 49.3, -123.1, winter), -8);
+    assert_eq!(offset(ProviderId::Eccc, 49.3, -123.1, summer), -7);
+    assert_eq!(offset(ProviderId::Nws, 40.7, -74.0, winter), -5);
+    assert_eq!(offset(ProviderId::Nws, 40.7, -74.0, summer), -4);
+    assert_eq!(offset(ProviderId::Nws, 21.3, -157.9, winter), -10);
+    assert_eq!(offset(ProviderId::Nws, 21.3, -157.9, summer), -10);
+    assert_eq!(offset(ProviderId::Nws, 61.2, -149.9, winter), -9);
+    assert_eq!(offset(ProviderId::Nws, 61.2, -149.9, summer), -8);
+    assert_eq!(offset(ProviderId::Lhmt, 54.7, 25.3, winter), 2);
+    assert_eq!(offset(ProviderId::Lhmt, 54.7, 25.3, summer), 3);
+    assert_eq!(offset(ProviderId::MeteoLux, 49.6, 6.1, winter), 1);
+    assert_eq!(offset(ProviderId::MeteoLux, 49.6, 6.1, summer), 2);
+    assert_eq!(offset(ProviderId::Hko, 22.3, 114.2, winter), 8);
+    assert_eq!(offset(ProviderId::Nea, 1.35, 103.8, summer), 8);
+}
+
+#[test]
+fn local_date_uses_place_offset_not_utc_fallback() {
+    use chrono::NaiveDate;
+    let late = crate::api::parse_ts("2026-12-17T23:30:00Z").unwrap().with_timezone(&Utc);
+    // Paris is UTC+1 in winter, so 23:30 UTC is already 18 December.
+    assert_eq!(
+        local_date(48.8566, 2.3522, late),
+        NaiveDate::from_ymd_opt(2026, 12, 18).unwrap()
+    );
+    assert_eq!(
+        local_date(52.52, 13.405, late),
+        NaiveDate::from_ymd_opt(2026, 12, 18).unwrap()
+    );
+}
+
+#[test]
+fn eu_dst_switches_at_the_last_sunday_march() {
+    let before = crate::api::parse_ts("2026-03-29T00:59:00Z").unwrap().with_timezone(&Utc);
+    let after = crate::api::parse_ts("2026-03-29T01:00:00Z").unwrap().with_timezone(&Utc);
+    assert_eq!(local_offset(ProviderId::GeoSphere, 48.2, 16.4, before).local_minus_utc(), 3600);
+    assert_eq!(local_offset(ProviderId::GeoSphere, 48.2, 16.4, after).local_minus_utc(), 7200);
+}
+
+#[test]
+fn timestamps_without_seconds_get_local_wall_time() {
+    assert_eq!(
+        to_local_rfc3339("2026-12-13T13:00+00:00", ProviderId::GeoSphere, 48.2, 16.4),
+        "2026-12-13T14:00:00+01:00"
+    );
+    assert_eq!(
+        to_local_rfc3339("2026-12-13T13:00:00Z", ProviderId::Fmi, 60.2, 24.9),
+        "2026-12-13T15:00:00+02:00"
+    );
+    let off = local_date_offset(ProviderId::Fmi, 60.2, 24.9, "2026-12-13");
+    assert_eq!(local_stamp("2026-12-13", 12, off), "2026-12-13T12:00:00+02:00");
+}
+
+#[test]
+fn body_cache_dedupes_identical_requests() {        use std::io::{Read, Write};
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                if stream.read(&mut byte).unwrap_or(0) == 0 { break; }
+                head.push(byte[0]);
+            }
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        }
+    });
+    let ttl = std::time::Duration::from_secs(60);
+    assert_eq!(cached_get_bytes(&url, &[], 1024, ttl).unwrap(), b"ok");
+    // Same URL and params: served from memory, no second request.
+    assert_eq!(cached_get_bytes(&url, &[], 1024, ttl).unwrap(), b"ok");
+    // Different params: a new request reaches the server.
+    assert_eq!(cached_get_bytes(&url, &[("q", "1".to_string())], 1024, ttl).unwrap(), b"ok");
+    server.join().unwrap();
+}

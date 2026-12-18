@@ -184,6 +184,28 @@ mod tests {
     }
 
     #[test]
+    fn lookup_tables_are_sorted_and_complete() {
+        fn check(table: &[(&str, &str)], lookup: fn(&str) -> Option<&'static str>) {
+            assert!(
+                table.windows(2).all(|pair| pair[0].0 < pair[1].0),
+                "table is not sorted by msgid"
+            );
+            for (id, translation) in table {
+                assert_eq!(lookup(id), Some(*translation), "{id}");
+            }
+            assert_eq!(lookup("No such string"), None);
+        }
+        check(LOOKUP_DE, lookup_de);
+        check(LOOKUP_ES, lookup_es);
+        check(LOOKUP_FR, lookup_fr);
+        check(LOOKUP_SV, lookup_sv);
+        check(LOOKUP_NB, lookup_nb);
+        check(LOOKUP_DA, lookup_da);
+        check(LOOKUP_FI, lookup_fi);
+        check(LOOKUP_PL, lookup_pl);
+    }
+
+    #[test]
     fn english_fallback_for_unknown_and_english() {
         assert_eq!(tr_lang(Lang::De, "No such string"), "No such string");
         assert_eq!(tr_lang(Lang::En, "About Regenschirm"), "About Regenschirm");

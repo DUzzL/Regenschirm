@@ -81,14 +81,18 @@ fn main() {
         let src = manifest.join(format!("../../po/{code}.po"));
         let text =
             std::fs::read_to_string(&src).unwrap_or_else(|e| panic!("po/{code}.po readable: {e}"));
-        let entries = parse_po(&text);
-        let mut code_str = format!(
-            "pub fn lookup_{code}(msgid: &str) -> Option<&'static str> {{\n    match msgid {{\n"
-        );
+        let mut entries = parse_po(&text);
+        // Sorted by msgid in UTF-8 byte order (`str` Ord), so binary search works.
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        entries.dedup_by(|a, b| a.0 == b.0);
+        let upper = code.to_uppercase();
+        let mut code_str = format!("pub static LOOKUP_{upper}: &[(&str, &str)] = &[\n");
         for (id, s) in &entries {
-            code_str.push_str(&format!("        {id:?} => Some({s:?}),\n"));
+            code_str.push_str(&format!("    ({id:?}, {s:?}),\n"));
         }
-        code_str.push_str("        _ => None,\n    }\n}\n");
+        code_str.push_str(&format!(
+            "];\n\npub fn lookup_{code}(msgid: &str) -> Option<&'static str> {{\n    LOOKUP_{upper}\n        .binary_search_by(|entry| entry.0.cmp(msgid))\n        .ok()\n        .map(|index| LOOKUP_{upper}[index].1)\n}}\n"
+        ));
         let out = out_dir.join(format!("translations_{code}.rs"));
         std::fs::write(out, code_str).expect("write translations");
     }

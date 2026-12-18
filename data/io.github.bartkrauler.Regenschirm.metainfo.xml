@@ -83,6 +83,11 @@
   </supports>
 
   <releases>
+    <release version="1.8.1" date="2026-12-19">
+      <description>
+        <p>Make Linux and Android downloads smaller by packing offline country and warning-region outlines, compacting translation lookups, stripping native libraries and unifying TLS on ring. Add native symbol archives for crash reports and more build and data integrity tests.</p>
+      </description>
+    </release>
     <release version="1.8.0" date="2026-12-18">
       <description>
         <p>Add national providers for Lithuania (LHMT), Luxembourg (MeteoLux), Hong Kong (HKO), Singapore (NEA / MSS), Czechia (ČHMÚ), Croatia (DHMZ), Slovenia (ARSO), Iceland (IMO), Belgium (RMI / KMI), Estonia (Ilmateenistus), Romania (ANM) and Italy (Protezione Civile Radar-DPC), with precise country borders and expanded MeteoAlarm warning polygons. Add warning and report sharing on Linux and Android, opt-in notifications for saved places, warning badges in place comparison, river levels for the USA, Great Britain and France, offline sun and moon calculation, and move the GNOME Shell extension to the shared Rust core over D-Bus.</p>

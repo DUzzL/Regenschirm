@@ -4,7 +4,7 @@
 
 [package]
 name = "regenschirm-ffi"
-version = "1.8.0"
+version = "1.8.1"
 edition = "2024"
 rust-version = "1.92"
 license = "GPL-3.0-or-later"
@@ -12,7 +12,7 @@ repository = "https://github.com/bartkrauler/Regenschirm"
 
 [lib]
 name = "regenschirm_ffi"
-crate-type = ["cdylib", "staticlib"]
+crate-type = ["cdylib"]
 
 [dependencies]
 regenschirm-core = { path = "../regenschirm-core" }
@@ -22,3 +22,8 @@ chrono = "0.4"
 [[bin]]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

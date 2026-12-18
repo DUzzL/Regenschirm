@@ -134,6 +134,17 @@ jobs:
           cp "$wear_apk" "$wear_name"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$phone_name"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$wear_name"
+          # Both APKs ship all three Rust ABIs. Many watches are 32-bit, and a
+          # missing ABI makes the APK uninstallable on those devices.
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -l "$phone_name" | grep -q "lib/$abi/libregenschirm_ffi.so"
+            unzip -l "$wear_name" | grep -q "lib/$abi/libregenschirm_ffi.so"
+          done
+          # No x86 native leftovers without an x86 Rust library.
+          if unzip -l "$phone_name" | grep -q 'lib/x86/'; then
+            echo "::error::$phone_name contains x86 native libraries but no x86 Rust library."
+            exit 1
+          fi
           phone_size=$(du -h "$phone_name" | cut -f1)
           wear_size=$(du -h "$wear_name" | cut -f1)
           echo "Phone APK: $PWD/$phone_name ($phone_size)"
@@ -152,6 +163,29 @@ jobs:
           path: |
             Regenschirm-${{ github.ref_name }}-android.apk
             Regenschirm-${{ github.ref_name }}-wear.apk
+          if-no-files-found: error
+
+      # Native crash stacks from a stripped .so have no function names.
+      # buildRustJni archives the unstripped libraries before stripping the
+      # packaged copies, so both come from the same link.
+      - name: Stage native symbols
+        run: |
+          objcopy=$(ls "$ANDROID_HOME"/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objcopy | tail -n 1)
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            symbols="android/core-android/build/nativeSymbols/$abi/libregenschirm_ffi.so"
+            packaged="android/core-android/build/rustJniLibs/$abi/libregenschirm_ffi.so"
+            # Stripping must not move code: the archived .text is the shipped one.
+            "$objcopy" --dump-section .text="/tmp/$abi-packaged.bin" "$packaged"
+            "$objcopy" --dump-section .text="/tmp/$abi-symbols.bin" "$symbols"
+            cmp "/tmp/$abi-packaged.bin" "/tmp/$abi-symbols.bin"
+            cp "$symbols" "Regenschirm-${GITHUB_REF_NAME}-symbols-$abi.so"
+          done
+
+      - name: Upload native symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-symbols
+          path: Regenschirm-${{ github.ref_name }}-symbols-*.so
           if-no-files-found: error
 
   publish:
@@ -185,6 +219,12 @@ jobs:
         with:
           name: apks
 
+      - name: Download native symbols
+        if: needs.android.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: native-symbols
+
       - name: Note missing Android APKs
         if: needs.android.result != 'success'
         run: |
@@ -208,6 +248,11 @@ jobs:
           if [ -f "$wear_apk" ]; then
             assets+=("$wear_apk")
           fi
+          for symbols_so in Regenschirm-${GITHUB_REF_NAME}-symbols-*.so; do
+            if [ -f "$symbols_so" ]; then
+              assets+=("$symbols_so")
+            fi
+          done
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "Regenschirm ${GITHUB_REF_NAME#v}" "${assets[@]}"
           else

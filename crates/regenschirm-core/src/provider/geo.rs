@@ -5,8 +5,7 @@
 //! contains falls back to the nearest ring within 3.5 km. Everything
 //! else uses the Open-Meteo fallback.
 
-use crate::provider::geo_data::COUNTRIES;
-use crate::provider::geo_eu_data::EU_COUNTRIES;
+use crate::provider::geo_regions;
 use crate::provider::ProviderId;
 use crate::storms::point_in_ring;
 
@@ -99,23 +98,24 @@ pub(crate) fn ring_distance_km(lat: f64, lon: f64, ring: &[(f64, f64)]) -> f64 {
 /// tolerance away from a ring belongs to that country, so harbour cities and
 /// small islands do not lose their feed.
 pub fn country_code(lat: f64, lon: f64) -> Option<&'static str> {
-    for (code, bbox, rings) in COUNTRIES.iter().chain(EU_COUNTRIES.iter()) {
-        if !in_bbox(lat, lon, *bbox, 0.0) {
+    let all = || geo_regions::countries().iter().chain(geo_regions::eu_countries());
+    for region in all() {
+        if !in_bbox(lat, lon, region.bbox, 0.0) {
             continue;
         }
-        if rings.iter().any(|ring| point_in_ring(lat, lon, ring)) {
-            return Some(code);
+        if region.rings.iter().any(|ring| point_in_ring(lat, lon, ring)) {
+            return Some(region.code.as_str());
         }
     }
     let mut best: Option<(&'static str, f64)> = None;
-    for (code, bbox, rings) in COUNTRIES.iter().chain(EU_COUNTRIES.iter()) {
-        if !in_bbox(lat, lon, *bbox, 0.05) {
+    for region in all() {
+        if !in_bbox(lat, lon, region.bbox, 0.05) {
             continue;
         }
-        for ring in rings.iter() {
+        for ring in region.rings.iter() {
             let distance = ring_distance_km(lat, lon, ring);
             if best.is_none_or(|(_, best_km)| distance < best_km) {
-                best = Some((code, distance));
+                best = Some((region.code.as_str(), distance));
             }
         }
     }
@@ -123,26 +123,26 @@ pub fn country_code(lat: f64, lon: f64) -> Option<&'static str> {
 }
 
 pub fn resolve(lat: f64, lon: f64) -> ProviderId {
-    for (code, bbox, rings) in COUNTRIES {
-        if !in_bbox(lat, lon, *bbox, 0.0) {
+    for region in geo_regions::countries() {
+        if !in_bbox(lat, lon, region.bbox, 0.0) {
             continue;
         }
-        if rings.iter().any(|ring| point_in_ring(lat, lon, ring)) {
-            return provider_for(code);
+        if region.rings.iter().any(|ring| point_in_ring(lat, lon, ring)) {
+            return provider_for(&region.code);
         }
     }
     let mut best_provider = ProviderId::OpenMeteo;
     let mut best_km = COAST_FALLBACK_KM;
-    for (code, bbox, rings) in COUNTRIES {
-        if !in_bbox(lat, lon, *bbox, 0.05) {
+    for region in geo_regions::countries() {
+        if !in_bbox(lat, lon, region.bbox, 0.05) {
             continue;
         }
-        let limit = border_fallback_km(code).unwrap_or(COAST_FALLBACK_KM);
-        for ring in rings.iter() {
+        let limit = border_fallback_km(&region.code).unwrap_or(COAST_FALLBACK_KM);
+        for ring in region.rings.iter() {
             let distance = ring_distance_km(lat, lon, ring);
             if distance < best_km && distance <= limit {
                 best_km = distance;
-                best_provider = provider_for(code);
+                best_provider = provider_for(&region.code);
             }
         }
     }
@@ -368,5 +368,32 @@ mod tests {
         for ((lat, lon), want) in cases {
             assert_eq!(country_code(lat, lon), want, "{lat},{lon}");
         }
+    }
+
+    /// Full 0.05 degree grid over Europe. Slow, so it runs on demand after
+    /// regenerating `geo_regions.bin`:
+    /// `cargo test --release -p regenschirm-core --lib grid_hash -- --ignored`
+    #[test]
+    #[ignore = "full 0.05 degree grid; run after regenerating geo_regions.bin"]
+    fn grid_hash_matches_recorded_resolution() {
+        // FNV-1a over the provider key of every grid point (plus a separator).
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let lat_steps = ((72.0 - 34.0) / 0.05) as i32;
+        let lon_steps = ((45.0 - -25.0) / 0.05) as i32;
+        for i in 0..=lat_steps {
+            let lat = 34.0 + f64::from(i) * 0.05;
+            for j in 0..=lon_steps {
+                let lon = -25.0 + f64::from(j) * 0.05;
+                for byte in resolve(lat, lon).as_key().bytes().chain([0])
+                    .chain(country_code(lat, lon).unwrap_or("").bytes()).chain([1]) {
+                    hash ^= u64::from(byte);
+                    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+            }
+        }
+        assert_eq!(
+            hash, 15_530_226_137_941_442_029,
+            "resolution changed; review the new geo_regions.bin and update the hash"
+        );
     }
 }

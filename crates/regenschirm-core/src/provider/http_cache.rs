@@ -6,7 +6,7 @@ use crate::api::ApiResult;
 use chrono::{DateTime, Duration, Utc};
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration as StdDuration, Instant, SystemTime};
 
 struct CacheEntry {
     expires_at: Instant,
@@ -208,6 +208,66 @@ pub(crate) fn revalidating_get_with_origin(url: &str, limit: u64) -> ApiResult<F
 
 pub(crate) fn revalidating_get(url: &str, limit: u64) -> ApiResult<String> {
     revalidating_get_with_origin(url, limit).map(|fetched| fetched.body)
+}
+
+/// Short-lived body cache shared by all clients in a process. It dedupes
+/// the dashboard's alert+warning-map pair and widget/app radar calls without
+/// touching the persistent cache (these responses are live data).
+pub(crate) struct CachedBody {
+    pub(crate) at: Instant,
+    pub(crate) ttl: StdDuration,
+    pub(crate) bytes: Vec<u8>,
+}
+
+static BODY_CACHE: OnceLock<Mutex<HashMap<String, CachedBody>>> = OnceLock::new();
+pub(crate) const MAX_BODY_CACHE_ENTRIES: usize = 160;
+const MAX_BODY_CACHE_BYTES: usize = 32 * 1024 * 1024;
+
+/// Evict by each entry's own TTL, then the oldest entries until the entry and
+/// byte budgets fit the incoming body.
+pub(crate) fn prune_body_cache(map: &mut HashMap<String, CachedBody>, incoming_bytes: usize) {
+    if incoming_bytes > MAX_BODY_CACHE_BYTES {
+        return;
+    }
+    if map.len() >= MAX_BODY_CACHE_ENTRIES {
+        map.retain(|_, entry| entry.at.elapsed() < entry.ttl);
+    }
+    let mut total: usize = map.values().map(|entry| entry.bytes.len()).sum();
+    while !map.is_empty()
+        && (map.len() >= MAX_BODY_CACHE_ENTRIES || total + incoming_bytes > MAX_BODY_CACHE_BYTES)
+    {
+        if let Some(oldest) = map.iter().min_by_key(|(_, e)| e.at).map(|(k, _)| k.clone()) {
+            if let Some(removed) = map.remove(&oldest) {
+                total = total.saturating_sub(removed.bytes.len());
+            }
+        } else {
+            break;
+        }
+    }
+}
+
+pub(crate) fn cached_get_bytes(
+    url: &str,
+    params: &[(&str, String)],
+    limit: u64,
+    ttl: StdDuration,
+) -> ApiResult<Vec<u8>> {
+    let key = format!("{url}?{params:?}");
+    let cell = BODY_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(entry) = cell.lock().unwrap().get(&key) {
+        if entry.at.elapsed() < entry.ttl {
+            return Ok(entry.bytes.clone());
+        }
+    }
+    let bytes = crate::api::get_bytes_url(url, params, limit)?;
+    {
+        let mut map = cell.lock().unwrap();
+        prune_body_cache(&mut map, bytes.len());
+        if bytes.len() <= MAX_BODY_CACHE_BYTES {
+            map.insert(key, CachedBody { at: Instant::now(), ttl, bytes: bytes.clone() });
+        }
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]

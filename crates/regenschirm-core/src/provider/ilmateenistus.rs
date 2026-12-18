@@ -148,12 +148,13 @@ fn local_timestamp(utc: DateTime<Utc>, lat: f64, lon: f64) -> String {
 
 fn current_condition(station: &ObsStation, is_day: bool, lon: f64) -> (Option<String>, Option<String>) {
     if station.phenomenon.trim().is_empty() {
-        crate::provider::current_icon(
+        crate::provider::current_icon_at(
             station.temperature,
             station.precipitation,
             station.visibility_m,
             None,
             lon,
+            Some(is_day),
         )
     } else {
         let (condition, icon) = condition_icon(&station.phenomenon, is_day);
@@ -702,6 +703,9 @@ mod tests {
         let (condition, icon) = current_condition(temp_only, true, 22.49);
         assert_eq!(condition.as_deref(), Some("dry"));
         assert_eq!(icon.as_deref(), Some("partly-cloudy-day"));
+        let (condition, icon) = current_condition(temp_only, false, 22.49);
+        assert_eq!(condition.as_deref(), Some("dry"));
+        assert_eq!(icon.as_deref(), Some("partly-cloudy-night"));
         let mut rainy = temp_only.clone();
         rainy.precipitation = Some(2.0);
         let (condition, icon) = current_condition(&rainy, true, 22.49);

@@ -4,10 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.os.Build
 import android.speech.RecognizerIntent
-import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,8 +26,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -47,7 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -71,35 +69,18 @@ import androidx.wear.compose.material3.PagerScaffoldDefaults
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SwipeToDismissBox
 import androidx.wear.compose.material3.Text
-import androidx.core.content.ContextCompat
 import androidx.wear.compose.material3.TimeText
+import io.github.bartkrauler.regenschirm.core.conditionMsgid
+import io.github.bartkrauler.regenschirm.core.metricIconRes
+import io.github.bartkrauler.regenschirm.core.weatherIconRes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.Cache
-import okhttp3.OkHttpClient
-import org.maplibre.android.MapLibre
-import org.maplibre.android.camera.CameraPosition
-import org.maplibre.android.geometry.LatLng
-import org.maplibre.android.geometry.LatLngQuad
-import org.maplibre.android.maps.MapLibreMapOptions
-import org.maplibre.android.maps.MapView
-import org.maplibre.android.maps.Style
-import org.maplibre.android.style.layers.PropertyFactory
-import org.maplibre.android.style.layers.RasterLayer
-import org.maplibre.android.style.sources.ImageSource
 import uniffi.regenschirm_ffi.FfiAppSettings
 import uniffi.regenschirm_ffi.FfiDashboardSnapshot
 import uniffi.regenschirm_ffi.FfiMetricKind
 import uniffi.regenschirm_ffi.FfiReport
-import java.io.File
-import java.time.Instant
-import java.time.OffsetDateTime
-import io.github.bartkrauler.regenschirm.core.conditionMsgid
-import io.github.bartkrauler.regenschirm.core.metricIconRes
-import io.github.bartkrauler.regenschirm.core.rgbaToBitmap
-import io.github.bartkrauler.regenschirm.core.weatherIconRes
 
 internal enum class WearPage { Now, Hourly, Daily, Measurements, Radar, History, Settings }
 
@@ -958,34 +939,6 @@ private fun SettingsPage(viewModel: WearViewModel, onBackToStart: () -> Unit) {
     }
 }
 
-@Composable
-private fun SwitchRow(title: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
-    Card(onClick = { onChecked(!checked) }, modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(text = title, modifier = Modifier.weight(1f))
-            Text(
-                text = if (checked) "On" else "Off",
-                fontWeight = FontWeight.Bold,
-                color = if (checked) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun CycleRow(title: String, valueLabel: String, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(text = title, modifier = Modifier.weight(1f))
-            Text(text = valueLabel, fontWeight = FontWeight.Bold)
-        }
-    }
-}
-
 // --- Warnings & DWD report ---------------------------------------------------
 
 @Composable
@@ -1092,45 +1045,6 @@ private fun WarningsOverlay(
     }
 }
 
-// --- Compact radar -----------------------------------------------------------
-
-internal const val RADAR_DEFAULT_ZOOM = 9.0
-internal const val RADAR_MIN_ZOOM = 7.0
-internal const val RADAR_MAX_ZOOM = 11.5
-
-/** Maps rotary crown movement onto a clamped radar zoom step. */
-internal fun nextRadarZoom(currentZoom: Double, verticalScrollPixels: Float): Double =
-    (currentZoom + verticalScrollPixels / 200.0).coerceIn(RADAR_MIN_ZOOM, RADAR_MAX_ZOOM)
-
-@Volatile
-private var wearMapLibreInitialized = false
-
-private fun initWearMapLibre(context: android.content.Context) {
-    synchronized(WearScreensKtLock) {
-        if (wearMapLibreInitialized) return
-        MapLibre.getInstance(context.applicationContext)
-        val appContext = context.applicationContext
-        val version = runCatching {
-            appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
-        }.getOrNull() ?: "1.8.0"
-        val userAgent = "Regenschirm/$version (+https://github.com/bartkrauler/Regenschirm)"
-        val client = OkHttpClient.Builder()
-            .addInterceptor { chain ->
-                chain.proceed(
-                    chain.request().newBuilder()
-                        .header("User-Agent", userAgent)
-                        .build(),
-                )
-            }
-            .cache(Cache(File(context.cacheDir, "maplibre-cache"), 10L * 1024 * 1024))
-            .build()
-        org.maplibre.android.module.http.HttpRequestUtil.setOkHttpClient(client)
-        wearMapLibreInitialized = true
-    }
-}
-
-private val WearScreensKtLock = Any()
-
 @Composable
 private fun RadarPage(viewModel: WearViewModel, isActive: Boolean) {
     val state by viewModel.state.collectAsState()
@@ -1206,219 +1120,6 @@ private fun RadarPage(viewModel: WearViewModel, isActive: Boolean) {
                 .widthIn(max = 150.dp)
                 .background(Color.Black.copy(alpha = 0.3f), CircleShape)
                 .padding(horizontal = 8.dp, vertical = 2.dp),
-        )
-    }
-}
-
-internal fun initialFrameIndex(timestamps: List<String>): Int {
-    if (timestamps.isEmpty()) return 0
-    val now = Instant.now()
-    var index = 0
-    timestamps.forEachIndexed { i, ts ->
-        runCatching {
-            if (!OffsetDateTime.parse(ts).toInstant().isAfter(now)) index = i
-        }
-    }
-    return index
-}
-
-internal fun frameLabel(
-    timestamp: String?,
-    clock: (String) -> String,
-    tr: (String) -> String,
-): String {
-    if (timestamp == null) return ""
-    val parsed = runCatching { OffsetDateTime.parse(timestamp) }.getOrNull() ?: return timestamp
-    val time = clock(timestamp)
-    val diffMin = (parsed.toInstant().epochSecond - Instant.now().epochSecond) / 60
-    return if (diffMin > 0) {
-        "$time · +$diffMin ${tr("min")}"
-    } else if (diffMin < 0) {
-        "$time · -${-diffMin} ${tr("min")}"
-    } else {
-        "$time · ${tr("now")}"
-    }
-}
-
-private data class WearRadarFrame(
-    val bitmap: Bitmap,
-    val north: Double,
-    val east: Double,
-    val south: Double,
-    val west: Double,
-)
-
-@Composable
-private fun WearRadarMap(
-    viewModel: WearViewModel,
-    lat: Double?,
-    lon: Double?,
-    frames: List<String>,
-    frameIndex: Int,
-    dataVersion: Int,
-    zoom: Double,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var mapView by remember { mutableStateOf<MapView?>(null) }
-    var mapLibreMap by remember { mutableStateOf<org.maplibre.android.maps.MapLibreMap?>(null) }
-    var style by remember { mutableStateOf<Style?>(null) }
-    // Replaced views must not receive lifecycle or async map callbacks anymore.
-    val destroyedViews = remember {
-        java.util.Collections.newSetFromMap(java.util.WeakHashMap<MapView, Boolean>())
-    }
-    fun destroyOnce(view: MapView) {
-        if (destroyedViews.add(view)) {
-            view.onPause()
-            view.onStop()
-            view.onDestroy()
-        }
-    }
-    // Playback at 2 fps would otherwise re-decode and reproject every frame.
-    val bitmapCache = remember(lat, lon, frames, dataVersion) { object : LinkedHashMap<Int, WearRadarFrame>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, WearRadarFrame>) = size > 8
-    } }
-
-    DisposableEffect(mapView, lifecycleOwner) {
-        val view = mapView
-        if (view == null || view in destroyedViews) {
-            onDispose { }
-        } else {
-            view.onStart()
-            view.onResume()
-            val observer = LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_START -> if (view !in destroyedViews) view.onStart()
-                    Lifecycle.Event.ON_RESUME -> if (view !in destroyedViews) view.onResume()
-                    Lifecycle.Event.ON_PAUSE -> if (view !in destroyedViews) view.onPause()
-                    Lifecycle.Event.ON_STOP -> if (view !in destroyedViews) view.onStop()
-                    Lifecycle.Event.ON_DESTROY -> destroyOnce(view)
-                    else -> Unit
-                }
-            }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose {
-                lifecycleOwner.lifecycle.removeObserver(observer)
-                if (view !in destroyedViews) {
-                    view.onPause()
-                    view.onStop()
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(style, frameIndex, dataVersion) {
-        val cached = synchronized(bitmapCache) { bitmapCache[frameIndex] }
-        val frame = cached ?: withContext(Dispatchers.IO) {
-            viewModel.renderRadarFrame(frameIndex)?.let { o ->
-                rgbaToBitmap(o.rgba, o.width.toInt(), o.height.toInt())?.let { bitmap ->
-                    WearRadarFrame(
-                        bitmap = bitmap,
-                        north = o.north, east = o.east, south = o.south, west = o.west,
-                    )
-                }
-            }
-        }?.also { decoded -> synchronized(bitmapCache) { bitmapCache[frameIndex] = decoded } }
-        val current = style ?: return@LaunchedEffect
-        val layer = current.getLayer("wear-radar-layer")
-        if (frame == null) {
-            // No frame (outside radar coverage) must also hide the old overlay.
-            layer?.setProperties(
-                PropertyFactory.visibility(org.maplibre.android.style.layers.Property.NONE),
-            )
-            return@LaunchedEffect
-        }
-        val quad = LatLngQuad(
-            LatLng(frame.north, frame.west),
-            LatLng(frame.north, frame.east),
-            LatLng(frame.south, frame.east),
-            LatLng(frame.south, frame.west),
-        )
-        @Suppress("UNCHECKED_CAST")
-        var source = current.getSourceAs<ImageSource>("wear-radar")
-        if (source == null) {
-            source = ImageSource("wear-radar", quad, frame.bitmap)
-            current.addSource(source)
-            val belowId = current.layers.firstOrNull {
-                it.id.contains("label") || it.id.contains("place")
-            }?.id
-            val raster = RasterLayer("wear-radar-layer", "wear-radar").apply {
-                setProperties(PropertyFactory.rasterOpacity(0.92f))
-            }
-            if (belowId != null && current.getLayer(belowId) != null) {
-                current.addLayerBelow(raster, belowId)
-            } else {
-                current.addLayer(raster)
-            }
-        } else {
-            source.setCoordinates(quad)
-            source.setImage(frame.bitmap)
-        }
-        current.getLayer("wear-radar-layer")?.setProperties(
-            PropertyFactory.visibility(org.maplibre.android.style.layers.Property.VISIBLE),
-        )
-    }
-
-    LaunchedEffect(mapLibreMap, lat, lon, zoom) {
-        val map = mapLibreMap ?: return@LaunchedEffect
-        if (lat != null && lon != null) {
-            map.cameraPosition = CameraPosition.Builder()
-                .target(LatLng(lat, lon))
-                .zoom(zoom)
-                .build()
-        }
-    }
-
-    Box(modifier = modifier) {
-        AndroidView(
-            factory = { ctx ->
-                initWearMapLibre(ctx)
-                val options = MapLibreMapOptions.createFromAttributes(ctx).textureMode(true)
-                object : MapView(ctx, options) {
-                    // Radar is zoom-only: never pan, rotate or tilt, and let the
-                    // pager handle horizontal swipes over the map.
-                    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean = false
-                }.also { view ->
-                    mapView = view
-                    view.addOnDidFailLoadingMapListener { error ->
-                        android.util.Log.e("RegenschirmWear", "map load failed: $error")
-                    }
-                    @Suppress("DEPRECATION")
-                    view.onCreate(null)
-                    view.getMapAsync { map ->
-                        if (view in destroyedViews || mapView !== view) return@getMapAsync
-                        mapLibreMap = map
-                        // The attribution line below the map replaces these.
-                        map.uiSettings.isLogoEnabled = false
-                        map.uiSettings.isAttributionEnabled = false
-                        map.uiSettings.setAllGesturesEnabled(false)
-                        map.setMinZoomPreference(RADAR_MIN_ZOOM)
-                        map.setMaxZoomPreference(RADAR_MAX_ZOOM)
-                        if (lat != null && lon != null) {
-                            map.cameraPosition = CameraPosition.Builder()
-                                .target(LatLng(lat, lon))
-                                .zoom(zoom)
-                                .build()
-                        }
-                        map.setStyle(
-                            Style.Builder().fromUri("https://tiles.openfreemap.org/styles/fiord"),
-                        ) { loadedStyle ->
-                            if (view in destroyedViews || mapView !== view) return@setStyle
-                            style = loadedStyle
-                        }
-                    }
-                }
-            },
-            onRelease = { view ->
-                destroyOnce(view)
-                if (mapView === view) {
-                    mapView = null
-                    mapLibreMap = null
-                    style = null
-                }
-            },
-            modifier = Modifier.fillMaxSize(),
         )
     }
 }

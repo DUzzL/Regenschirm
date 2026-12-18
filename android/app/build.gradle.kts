@@ -13,8 +13,17 @@ android {
         minSdk = 26
         targetSdk = 35
         // Mobile code range: 10000 + n (Wear OS uses 20000 + n), shared applicationId.
-        versionCode = 10008
-        versionName = "1.8.0"
+        versionCode = 10009
+        versionName = "1.8.1"
+        // Keep packaging in step with the Rust build (rustAbis in :core-android):
+        // a local -PrustAbi=… build must not ship native libraries for ABIs that
+        // have no Rust library.
+        val rustAbis = (project.findProperty("rustAbi") as? String)
+            ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
+            ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        ndk {
+            abiFilters.addAll(rustAbis)
+        }
     }
 
     // Release signing comes from the release workflow's secrets. A release

@@ -103,6 +103,11 @@ pub fn user_agent() -> String {
 
 /// One shared agent so every request reuses the connection pool and TLS session.
 static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    // ureq uses rustls without its own provider; install ring once.
+    // ring is the small provider; the deprecation warning is about missing
+    // post-quantum key exchange, which this app does not need.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let config = ureq::Agent::config_builder()
         .user_agent(user_agent())
         .timeout_global(Some(Duration::from_secs(25)))
@@ -497,6 +502,14 @@ pub struct RadarFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_agent_installs_the_tls_provider() {
+        // ureq's rustls has no provider of its own; without this every HTTPS
+        // request would panic at runtime.
+        let _ = http_agent();
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+    }
 
     #[test]
     fn parse_current_fixture() {        let r: CurrentResponse = serde_json::from_str(include_str!("../../../tests/fixtures/current_weather.json")).unwrap();

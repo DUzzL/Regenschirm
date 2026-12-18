@@ -1,0 +1,543 @@
+//! Drawing and overlay helpers for the weather map.
+
+use crate::i18n::tr;
+use crate::storms::StormData;
+use crate::units::Units;
+use crate::warning_map::{WarningArea, WarningMap};
+use glib::prelude::*;
+use shumate::prelude::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// Index of the radar frame closest to `now`, falling back to the first frame
+/// when no timestamp parses.
+pub(super) fn now_frame_index(timestamps: &[String], now: chrono::DateTime<chrono::Utc>) -> Option<usize> {
+    if timestamps.is_empty() {
+        return None;
+    }
+    timestamps
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| {
+            crate::api::parse_ts(t).map(|ts| (i, (ts.timestamp() - now.timestamp()).abs()))
+        })
+        .min_by_key(|(_, distance)| *distance)
+        .map(|(i, _)| i)
+        .or(Some(0))
+}
+fn draw_rings(
+    area: &gtk::DrawingArea,
+    cr: &gtk::cairo::Context,
+    wf: f64,
+    hf: f64,
+    viewport: &shumate::Viewport,
+    rings: &[Vec<(f64, f64)>],
+    fill: (f64, f64, f64, f64),
+    stroke: (f64, f64, f64, f64),
+) {
+    let mut any = false;
+    let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
+    cr.new_path();
+    for ring in rings {
+        let mut first = true;
+        for &(lat, lon) in ring {
+            let (x, y) = viewport.location_to_widget_coords(area, lat, lon);
+            if !x.is_finite() || !y.is_finite() { continue; }
+            min_x = min_x.min(x); max_x = max_x.max(x);
+            min_y = min_y.min(y); max_y = max_y.max(y);
+            if first {
+                cr.move_to(x, y);
+                first = false;
+                any = true;
+            } else {
+                cr.line_to(x, y);
+            }
+        }
+        if !first { cr.close_path(); }
+    }
+    if !any || max_x < -16.0 || min_x > wf + 16.0 || max_y < -16.0 || min_y > hf + 16.0 {
+        cr.new_path();
+        return;
+    }
+    cr.set_source_rgba(fill.0, fill.1, fill.2, fill.3);
+    let _ = cr.fill_preserve();
+    cr.set_source_rgba(stroke.0, stroke.1, stroke.2, stroke.3);
+    let _ = cr.stroke();
+}
+fn next_warning_expiry(
+    warnings: &WarningMap,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    warnings.areas.iter()
+        .filter_map(|warning| warning.expires.as_deref().and_then(crate::api::parse_ts))
+        .map(|ts| ts.with_timezone(&chrono::Utc))
+        .filter(|ts| *ts > now)
+        .min()
+}
+pub(super) fn schedule_warning_expiry(
+    warnings: &Rc<RefCell<WarningMap>>,
+    area: &gtk::DrawingArea,
+    slot: &Rc<RefCell<Option<glib::SourceId>>>,
+) {
+    if let Some(id) = slot.borrow_mut().take() {
+        id.remove();
+    }
+    let now = chrono::Utc::now();
+    let Some(next) = next_warning_expiry(&warnings.borrow(), now) else { return; };
+    let delay = ((next - now).num_milliseconds().max(0) as u64 + 250)
+        .min(24u64 * 3600 * 1000);
+    let area = area.clone();
+    let slot_for_callback = slot.clone();
+    let warnings = warnings.clone();
+    let id = glib::timeout_add_local_once(
+        std::time::Duration::from_millis(delay),
+        move || {
+            area.queue_draw();
+            *slot_for_callback.borrow_mut() = None;
+            schedule_warning_expiry(&warnings, &area, &slot_for_callback);
+        },
+    );
+    *slot.borrow_mut() = Some(id);
+}
+pub(super) fn draw_warnings(
+    area: &gtk::DrawingArea,
+    cr: &gtk::cairo::Context,
+    w: i32,
+    h: i32,
+    viewport: &shumate::Viewport,
+    warnings: &WarningMap,
+) {
+    if warnings.is_empty() || w <= 0 || h <= 0 {
+        return;
+    }
+    let (wf, hf) = (w as f64, h as f64);
+    cr.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
+    cr.set_line_join(gtk::cairo::LineJoin::Round);
+    cr.set_line_width(1.5);
+
+    let now = chrono::Utc::now();
+    for warn in &warnings.areas {
+        if warn.is_expired(now) {
+            continue;
+        }
+        let (r, g, b) = warn.color;
+        for poly in &warn.polygons {
+            let (min_lat, max_lat, min_lon, max_lon) = poly.bbox;
+            let (x1, y1) = viewport.location_to_widget_coords(area, max_lat, min_lon);
+            let (x2, y2) = viewport.location_to_widget_coords(area, min_lat, max_lon);
+            // The two-corner cull assumes an unrotated map; rotated corners
+            // swap places and would hide visible polygons.
+            if viewport.rotation().abs() < 1e-6
+                && x1.is_finite() && x2.is_finite() && y1.is_finite() && y2.is_finite()
+                && (x2 < -16.0 || x1 > wf + 16.0 || y2 < -16.0 || y1 > hf + 16.0)
+            {
+                continue;
+            }
+            draw_rings(
+                area,
+                cr,
+                wf,
+                hf,
+                viewport,
+                &poly.rings,
+                (r, g, b, 0.20),
+                (r, g, b, 0.85),
+            );
+        }
+    }
+}
+pub(super) fn warning_popover(area: &WarningArea, units: Units) -> gtk::Popover {
+    let pop = gtk::Popover::new();
+    let box_ = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    box_.set_size_request(260, -1);
+    box_.set_margin_top(10);
+    box_.set_margin_bottom(10);
+    box_.set_margin_start(12);
+    box_.set_margin_end(12);
+
+    let title = gtk::Label::new(Some(if area.headline.is_empty() {
+        &area.event
+    } else {
+        &area.headline
+    }));
+    title.add_css_class("heading");
+    title.set_xalign(0.0);
+    title.set_wrap(true);
+    title.set_max_width_chars(38);
+    box_.append(&title);
+
+    let validity = regenschirm_core::alerts::validity_text_at(
+        area.onset.as_deref(),
+        area.expires.as_deref(),
+        &units,
+        chrono::Utc::now(),
+    );
+    if !validity.is_empty() {
+        let valid = gtk::Label::new(Some(&validity));
+        valid.add_css_class("caption");
+        valid.add_css_class("dim-label");
+        valid.set_xalign(0.0);
+        box_.append(&valid);
+    }
+
+    if !area.description.is_empty() {
+        let desc = gtk::Label::new(Some(&area.description));
+        desc.set_xalign(0.0);
+        desc.set_wrap(true);
+        desc.set_max_width_chars(40);
+        box_.append(&desc);
+    }
+
+    if let Some(instr) = &area.instruction {
+        let il = gtk::Label::new(Some(instr));
+        il.add_css_class("caption");
+        il.add_css_class("dim-label");
+        il.set_xalign(0.0);
+        il.set_wrap(true);
+        il.set_max_width_chars(40);
+        box_.append(&il);
+    }
+
+    pop.set_child(Some(&box_));
+    pop
+}
+pub(super) fn draw_storms(
+    area: &gtk::DrawingArea,
+    cr: &gtk::cairo::Context,
+    w: i32,
+    h: i32,
+    viewport: &shumate::Viewport,
+    storms: &StormData,
+    bucket: Option<i64>,
+    radar_available: bool,
+) {
+    if storms.is_empty() || w <= 0 || h <= 0 {
+        return;
+    }
+    // First radar frames still downloading keeps the old current-bucket
+    // fallback; only maps without any radar timeline (DMI/FMI lightning)
+    // aggregate the whole recent window.
+    let bucket = crate::storms::display_bucket(
+        radar_available,
+        bucket,
+        crate::storms::bucket_epoch(chrono::Utc::now().timestamp()),
+    );
+    let all_cells;
+    let (cells, areas): (&[crate::storms::StormCell], &[crate::storms::LightningArea]) =
+        match bucket {
+            Some(b) => storms.at_bucket(b),
+            None => {
+                all_cells = storms.all_cells();
+                (&all_cells, &[])
+            }
+        };
+    if cells.is_empty() && areas.is_empty() {
+        return;
+    }
+    let (wf, hf) = (w as f64, h as f64);
+
+    // Violet lightning forecast polygons underneath storm-cell bolts.
+    cr.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
+    cr.set_line_join(gtk::cairo::LineJoin::Round);
+    cr.set_line_width(1.8);
+    for poly in areas {
+        draw_rings(
+            area,
+            cr,
+            wf,
+            hf,
+            viewport,
+            &poly.rings,
+            (0.753, 0.380, 0.796, 0.24),
+            (0.753, 0.380, 0.796, 0.92),
+        );
+    }
+
+    for cell in cells {
+        let (x, y) = viewport.location_to_widget_coords(area, cell.lat, cell.lon);
+        if !x.is_finite() || !y.is_finite() || x < -16.0 || x > wf + 16.0 || y < -16.0 || y > hf + 16.0 {
+            continue;
+        }
+        draw_bolt(cr, x, y, 1.0);
+    }
+}
+fn draw_bolt(cr: &gtk::cairo::Context, cx: f64, cy: f64, scale: f64) {
+    const PTS: [(f64, f64); 6] = [
+        (1.5, -8.0),
+        (-5.0, 1.0),
+        (-0.5, 1.0),
+        (-2.0, 8.0),
+        (5.0, -1.0),
+        (0.5, -1.0),
+    ];
+    cr.new_path();
+    for (i, &(dx, dy)) in PTS.iter().enumerate() {
+        let (x, y) = (cx + dx * scale, cy + dy * scale);
+        if i == 0 { cr.move_to(x, y); } else { cr.line_to(x, y); }
+    }
+    cr.close_path();
+    cr.set_line_join(gtk::cairo::LineJoin::Round);
+    cr.set_line_width(2.4 * scale);
+    cr.set_source_rgba(0.08, 0.08, 0.10, 0.9);
+    let _ = cr.stroke_preserve();
+    cr.set_source_rgb(0.98, 0.84, 0.18);
+    let _ = cr.fill();
+}
+/// Compass needle that follows the viewport rotation and stays visible at north.
+pub(super) fn draw_compass(
+    area: &gtk::DrawingArea,
+    cr: &gtk::cairo::Context,
+    w: i32,
+    h: i32,
+    rotation: f64,
+) {
+    let (wf, hf) = (w as f64, h as f64);
+    if wf <= 0.0 || hf <= 0.0 {
+        return;
+    }
+    let radius = wf.min(hf) * 0.5;
+    cr.translate(wf / 2.0, hf / 2.0);
+    cr.rotate(rotation);
+
+    let fg = area.color();
+    cr.new_path();
+    cr.move_to(0.0, radius);
+    cr.line_to(radius * 0.38, 0.0);
+    cr.line_to(-radius * 0.38, 0.0);
+    cr.close_path();
+    cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.45);
+    let _ = cr.fill();
+
+    cr.new_path();
+    cr.move_to(0.0, -radius);
+    cr.line_to(radius * 0.38, 0.0);
+    cr.line_to(-radius * 0.38, 0.0);
+    cr.close_path();
+    cr.set_source_rgb(0xe0 as f64 / 255.0, 0x1b as f64 / 255.0, 0x24 as f64 / 255.0);
+    let _ = cr.fill();
+
+    cr.arc(0.0, 0.0, radius * 0.12, 0.0, std::f64::consts::TAU);
+    cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.8);
+    let _ = cr.fill();
+}
+pub(super) fn layer_toggle(icon: &str, label: &str, active: bool) -> gtk::ToggleButton {
+    let toggle = gtk::ToggleButton::new();
+    toggle.set_active(active);
+    toggle.add_css_class("flat");
+    toggle.add_css_class("map-layer-row");
+    toggle.set_hexpand(true);
+    toggle.set_tooltip_text(Some(label));
+    toggle.update_property(&[gtk::accessible::Property::Label(label)]);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let img = gtk::Image::from_icon_name(icon);
+    img.set_pixel_size(16);
+    img.set_valign(gtk::Align::Center);
+    let text = gtk::Label::new(Some(label));
+    text.set_xalign(0.0);
+    text.set_hexpand(true);
+    let check = gtk::Image::from_icon_name("object-select-symbolic");
+    check.set_pixel_size(16);
+    check.set_valign(gtk::Align::Center);
+    check.set_visible(active);
+    row.append(&img);
+    row.append(&text);
+    row.append(&check);
+    toggle.set_child(Some(&row));
+    toggle.connect_toggled(move |b| check.set_visible(b.is_active()));
+    toggle
+}
+pub(super) struct Legend {
+    pub(super) root: gtk::Widget,
+    pub(super) intensity: gtk::Widget,
+    pub(super) storm: gtk::Widget,
+    pub(super) area: gtk::Widget,
+    pub(super) warn: gtk::Widget,
+}
+pub(super) fn legend(comma: bool) -> Legend {
+    let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let title = gtk::Label::new(Some(&tr("Radar intensity")));
+    title.add_css_class("caption");
+    title.add_css_class("dim-label");
+    title.set_xalign(0.0);
+    title.set_hexpand(true);
+    let unit = gtk::Label::new(Some("mm/h"));
+    unit.add_css_class("caption");
+    unit.add_css_class("dim-label");
+    head.append(&title);
+    head.append(&unit);
+
+    let bar = gtk::DrawingArea::new();
+    bar.set_content_height(32);
+    bar.set_hexpand(true);
+    bar.set_draw_func(move |area, cr, w, h| draw_intensity(area, cr, w, h, comma));
+
+    let bolt_swatch = gtk::DrawingArea::new();
+    bolt_swatch.set_content_width(16);
+    bolt_swatch.set_content_height(16);
+    bolt_swatch.set_valign(gtk::Align::Center);
+    bolt_swatch.set_draw_func(|_a, cr, w, h| {
+        draw_bolt(cr, w as f64 / 2.0, h as f64 / 2.0, 0.8);
+    });
+    let bolt_label = gtk::Label::new(Some(&tr("Lightning")));
+    bolt_label.add_css_class("caption");
+    let bolt_item = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    bolt_item.append(&bolt_swatch);
+    bolt_item.append(&bolt_label);
+
+    let area_swatch = gtk::DrawingArea::new();
+    area_swatch.set_content_width(14);
+    area_swatch.set_content_height(14);
+    area_swatch.set_valign(gtk::Align::Center);
+    area_swatch.set_draw_func(|_a, cr, w, h| {
+        super::rounded_rect(cr, 1.0, 1.0, w as f64 - 2.0, h as f64 - 2.0, 3.0);
+        cr.set_source_rgba(0.753, 0.380, 0.796, 0.28);
+        let _ = cr.fill_preserve();
+        cr.set_line_width(1.6);
+        cr.set_source_rgba(0.753, 0.380, 0.796, 0.95);
+        let _ = cr.stroke();
+    });
+    let area_label = gtk::Label::new(Some(&tr("Lightning area")));
+    area_label.add_css_class("caption");
+    let area_item = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    area_item.append(&area_swatch);
+    area_item.append(&area_label);
+
+    let warn_swatch = gtk::DrawingArea::new();
+    warn_swatch.set_content_width(14);
+    warn_swatch.set_content_height(14);
+    warn_swatch.set_valign(gtk::Align::Center);
+    warn_swatch.set_draw_func(|_a, cr, w, h| {
+        super::rounded_rect(cr, 1.0, 1.0, w as f64 - 2.0, h as f64 - 2.0, 3.0);
+        cr.set_source_rgba(1.0, 0.47, 0.0, 0.25);
+        let _ = cr.fill_preserve();
+        cr.set_line_width(1.6);
+        cr.set_source_rgba(1.0, 0.47, 0.0, 0.9);
+        let _ = cr.stroke();
+    });
+    let warn_label = gtk::Label::new(Some(&tr("Warning area (tap for details)")));
+    warn_label.add_css_class("caption");
+    let warn_item = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    warn_item.append(&warn_swatch);
+    warn_item.append(&warn_label);
+
+    let storm_row = gtk::FlowBox::new();
+    storm_row.set_selection_mode(gtk::SelectionMode::None);
+    storm_row.set_max_children_per_line(3);
+    storm_row.set_min_children_per_line(1);
+    storm_row.set_column_spacing(14);
+    storm_row.set_row_spacing(4);
+    storm_row.insert(&bolt_item, -1);
+    storm_row.insert(&area_item, -1);
+    storm_row.insert(&warn_item, -1);
+
+    let intensity = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    intensity.append(&head);
+    intensity.append(&bar);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    root.append(&intensity);
+    root.append(&storm_row);
+
+    Legend {
+        root: root.upcast(),
+        intensity: intensity.upcast(),
+        // Hide the FlowBoxChild wrapper; hiding the inner box leaves an empty slot.
+        storm: bolt_item.parent().expect("flow child"),
+        area: area_item.parent().expect("flow child"),
+        warn: warn_item.parent().expect("flow child"),
+    }
+}
+fn draw_intensity(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, w: i32, h: i32, comma: bool) {
+    const COLORS: [[u8; 3]; 6] = [
+        [0x99, 0xc1, 0xf1],
+        [0x35, 0x84, 0xe4],
+        [0x33, 0xd1, 0x7a],
+        [0xf6, 0xd3, 0x2d],
+        [0xff, 0x78, 0x00],
+        [0xe0, 0x1b, 0x24],
+    ];
+    let labels: [&str; 6] = if comma {
+        ["<0,5", "0,5–2", "2–5", "5–10", "10–20", ">20"]
+    } else {
+        ["<0.5", "0.5–2", "2–5", "5–10", "10–20", ">20"]
+    };
+    let (wf, _hf) = (w as f64, h as f64);
+    let seg = wf / 6.0;
+    let bar_h = 10.0;
+    cr.save().ok();
+    super::rounded_rect(cr, 0.0, 0.0, wf, bar_h, 5.0);
+    cr.clip();
+    for (i, c) in COLORS.iter().enumerate() {
+        cr.set_source_rgb(c[0] as f64 / 255.0, c[1] as f64 / 255.0, c[2] as f64 / 255.0);
+        cr.rectangle(i as f64 * seg, 0.0, seg + 0.5, bar_h);
+        cr.fill().ok();
+    }
+    cr.restore().ok();
+
+    let fg = area.color();
+    cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Normal);
+    cr.set_font_size(10.0);
+    cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.7);
+    for (i, label) in labels.iter().enumerate() {
+        if let Ok(ext) = cr.text_extents(label) {
+            cr.move_to(seg * (i as f64 + 0.5) - ext.x_advance() / 2.0, 27.0);
+            let _ = cr.show_text(label);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warning_expiry_moves_to_the_next_warning() {
+        let area = |expires: &str| WarningArea {
+            event: "Wind".into(),
+            severity: "moderate".into(),
+            color: (1.0, 0.8, 0.0),
+            headline: "Wind".into(),
+            description: String::new(),
+            instruction: None,
+            onset: None,
+            expires: Some(expires.into()),
+            polygons: Vec::new(),
+            hit_iso: None,
+            hit_emma_ids: Vec::new(),
+        };
+        let warnings = WarningMap { areas: vec![
+            area("2026-12-17T10:02:00+00:00"),
+            area("2026-12-17T10:01:00+00:00"),
+            area("2026-12-17T09:59:00+00:00"),
+        ]};
+        let at = |value: &str| {
+            chrono::DateTime::parse_from_rfc3339(value).unwrap().with_timezone(&chrono::Utc)
+        };
+        assert_eq!(
+            next_warning_expiry(&warnings, at("2026-12-17T10:00:00+00:00")),
+            Some(at("2026-12-17T10:01:00+00:00")),
+        );
+        assert_eq!(
+            next_warning_expiry(&warnings, at("2026-12-17T10:01:30+00:00")),
+            Some(at("2026-12-17T10:02:00+00:00")),
+        );
+        assert_eq!(next_warning_expiry(&warnings, at("2026-12-17T10:02:00+00:00")), None);
+    }
+
+    #[test]
+    fn now_frame_index_picks_closest_frame() {
+        assert_eq!(now_frame_index(&[], chrono::Utc::now()), None);
+        let frames = vec![
+            "2026-01-01T14:00:00+00:00".to_string(),
+            "2026-01-01T14:05:00+00:00".to_string(),
+        ];
+        let at = |value: &str| {
+            chrono::DateTime::parse_from_rfc3339(value).unwrap().with_timezone(&chrono::Utc)
+        };
+        assert_eq!(now_frame_index(&frames, at("2026-01-01T14:04:00+00:00")), Some(1));
+        // A tie keeps the earlier frame.
+        assert_eq!(now_frame_index(&frames, at("2026-01-01T14:02:30+00:00")), Some(0));
+        let garbage = vec!["not a timestamp".to_string()];
+        assert_eq!(now_frame_index(&garbage, chrono::Utc::now()), Some(0));
+    }
+}
