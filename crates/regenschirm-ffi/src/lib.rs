@@ -73,6 +73,7 @@ pub struct FfiAppSettings {
     pub radar_coverage: String,
     pub notify_warnings: bool,
     pub notify_warning_min_severity: String,
+    pub notify_saved_places: bool,
     pub notify_rain: bool,
     pub notify_storms: bool,
     pub notify_pollen: bool,
@@ -102,6 +103,7 @@ impl From<FfiAppSettings> for AppSettings {
             weather_background: s.weather_background, autoplay: s.autoplay,
             radar_coverage: s.radar_coverage, notify_warnings: s.notify_warnings,
             notify_warning_min_severity: s.notify_warning_min_severity,
+            notify_saved_places: s.notify_saved_places,
             notify_rain: s.notify_rain, notify_storms: s.notify_storms,
             notify_pollen: s.notify_pollen, notify_aurora: s.notify_aurora,
             pollen_filter: s.pollen_filter,
@@ -129,6 +131,7 @@ impl From<&AppSettings> for FfiAppSettings {
             weather_background: s.weather_background, autoplay: s.autoplay,
             radar_coverage: s.radar_coverage.clone(), notify_warnings: s.notify_warnings,
             notify_warning_min_severity: s.notify_warning_min_severity.clone(),
+            notify_saved_places: s.notify_saved_places,
             notify_rain: s.notify_rain, notify_storms: s.notify_storms,
             notify_pollen: s.notify_pollen, notify_aurora: s.notify_aurora,
             pollen_filter: s.pollen_filter.clone(),
@@ -258,7 +261,10 @@ pub struct FfiAlert {
     pub source: FfiAlertSource, pub source_label: String,
     pub is_civil: bool,
     pub area_desc: Option<String>, pub sender_name: Option<String>,
+    pub url: Option<String>,
     pub is_cancel: bool,
+    /// Preformatted plain text for the clipboard or a share sheet.
+    pub share_text: String,
 }
 
 #[derive(uniffi::Record, Debug, Clone)]
@@ -484,6 +490,9 @@ pub struct FfiCompareDay {
 pub struct FfiPlaceComparison {
     pub name: String, pub lat: f64, pub lon: f64,
     pub temp_text: Option<String>, pub icon: Option<String>, pub condition: Option<String>,
+    pub alert_count: u32,
+    pub max_alert_severity: Option<String>,
+    pub has_civil_alert: bool,
     pub days: Vec<FfiCompareDay>,
 }
 
@@ -593,6 +602,8 @@ pub struct FfiReport {
     pub warn_short: String,
     pub warn_medium: String,
     pub forecasts: Vec<FfiLabelValue>,
+    /// Preformatted plain text for the clipboard or a share sheet.
+    pub share_text: String,
 }
 
 struct ClientState {
@@ -685,7 +696,7 @@ fn load_bundle(
             .map(|(v, t)| (v, stamp(t))),
         weather: cache.load::<WeatherResponse>(&regenschirm_core::cache::weather_key(extend, confidence), lat, lon, max_age)
             .map(|(v, t)| (v, stamp(t))),
-        alerts: cache.load::<AlertsResponse>("alerts", lat, lon, max_age)
+        alerts: regenschirm_core::provider::cached_alerts(cache, lat, lon, max_age)
             .map(|(v, t)| (v, stamp(t))),
         air: cache.load::<AirResponse>("air", lat, lon, max_age)
             .map(|(v, t)| (v, stamp(t))),
@@ -836,7 +847,10 @@ impl ClientState {
                 }
             }
             self.report_state = value.location.as_ref().and_then(|l| l.state.clone());
-            apply!("alerts", alerts, value, saved);
+            if self.alerts.is_none() {
+                self.alerts = Some(value);
+                self.mark_at("alerts", saved);
+            }
         }
         if let Some((value, saved)) = bundle.air {
             apply!("air", air, value, saved);
@@ -1027,7 +1041,7 @@ impl ClientState {
                     .map(|v| (format!("{} · {}", v, fire_danger::level_label(v)), Some(v as f64), tone::fire_danger(v).map(str::to_string)))
             }
             MetricKind::Flood => self.flood.as_ref().and_then(|o| o.as_ref())
-                .map(|r| (format!("{:.0} {}", r.level, r.unit), Some(r.level), None)),
+                .map(|r| (r.format_level(u), Some(r.level), None)),
             MetricKind::Aurora => self.aurora.as_ref().filter(|r| r.relevant())
                 .map(|r| (u.percent(r.score as f64), Some(r.score as f64),
                     tone::aurora(r.score).map(str::to_string))),
@@ -1155,18 +1169,21 @@ impl ClientState {
         let alerts = self.alerts.as_ref().map(|resp| {
             alerts::grouped_visible_alerts(resp, now_utc, u).into_iter().map(|a| {
                 let (r, g, b) = regenschirm_core::alerts::severity_color(a.severity.as_deref());
+                let share_text = alerts::format_share_text(&a, u, de);
                 FfiAlert {
                     id: a.id, severity: a.severity.clone(), event: a.event(de),
                     headline: a.headline(de), description: a.description(de),
                     instruction: a.instruction(de), onset: a.onset.clone(), expires: a.expires.clone(),
                     color_hex: format!("#{:02x}{:02x}{:02x}", (r * 255.0).round() as u8, (g * 255.0).round() as u8, (b * 255.0).round() as u8),
-                    validity: regenschirm_core::alerts::alert_validity_text(&a, u),
+                    validity: regenschirm_core::alerts::alert_validity_text_at(&a, u, now_utc),
                     source: a.source.into(),
                     source_label: alerts::alert_source_label(&a),
                     is_civil: alerts::is_civil(&a),
                     area_desc: a.area_desc.clone(),
                     sender_name: a.sender_name.clone(),
+                    url: a.url.clone(),
                     is_cancel: a.is_cancel,
+                    share_text,
                 }
             }).collect()
         }).unwrap_or_default();
@@ -1383,6 +1400,13 @@ impl ClientState {
                     map: map_visible,
                     horizon_extend: self.weather.as_ref().is_some_and(|w| w.days4_10_open_meteo),
                     flood: self.flood.as_ref().is_some_and(|o| o.is_some()),
+                    flood_source: if self.flood.as_ref().is_some_and(|o| o.is_some()) {
+                        self.lat.zip(self.lon).and_then(|(la, lo)| {
+                            regenschirm_core::flood::attribution_for(la, lo)
+                        })
+                    } else {
+                        None
+                    },
                     hourly_open_meteo: self.weather.as_ref().is_some_and(|w| w.hourly_open_meteo),
                     aurora: self.aurora.as_ref().is_some_and(|r| r.relevant()),
                     confidence: self.settings.confidence_band
@@ -1709,15 +1733,15 @@ impl RegenschirmClient {
         let (lat, lon, tz, generation) = self.loc_gen()?;
         if !regenschirm_core::provider::capabilities_for(lat, lon).warnings { return Ok(false); }
         let cache = self.with_state(|s| s.cache.clone());
-        let resp = match regenschirm_core::provider::alerts(lat, lon, &tz) {
+        let resp = match regenschirm_core::provider::alerts_cached(&cache, lat, lon, &tz) {
             Ok(resp) => resp,
             Err(e) => {
                 self.mark_failed(lat, lon, generation, "alerts", ttl::ALERTS_TTL_SECS);
                 return Err(err(e));
             }
         };
-        let (keep, refetch) = self.with_state(|s| {
-            if !s.still_at_gen(lat, lon, generation) { return (false, false); }
+        let keep = self.with_state(|s| {
+            if !s.still_at_gen(lat, lon, generation) { return false; }
             let new_state = resp.location.as_ref().and_then(|l| l.state.clone());
             // Only an offline last resort when no resolved main place name exists;
             // never overwrite a reverse-geocoded city with a DWD warning cell.
@@ -1732,12 +1756,11 @@ impl RegenschirmClient {
             let refetch = next_region.is_some()
                 && (next_region != prev_region || loaded_region.is_some_and(|r| Some(r) != next_region));
             if new_state.is_some() { s.report_state = new_state; }
-            s.alerts = Some(resp.clone());
+            s.alerts = Some(resp);
             s.mark("alerts");
-            (true, refetch)
+            refetch
         });
-        if keep { cache.save("alerts", lat, lon, &resp); }
-        Ok(refetch)
+        Ok(keep)
     }
 
     /// Fetch one raster layer as a PNG plus its geographic bounds. The
@@ -1867,6 +1890,13 @@ impl RegenschirmClient {
         };
         self.with_state(|s| if s.still_at_gen(lat, lon, generation) { s.warning_map = Some(value); s.mark("warning_map"); });
         Ok(())
+    }
+
+    /// True when two fixes fall in different warning regions.
+    pub fn warning_region_changed(
+        &self, from_lat: f64, from_lon: f64, to_lat: f64, to_lon: f64,
+    ) -> bool {
+        regenschirm_core::provider::warning_region_changed(from_lat, from_lon, to_lat, to_lon)
     }
 
     pub fn fetch_air(&self) -> Result<(), FfiError> {
@@ -2207,21 +2237,22 @@ impl RegenschirmClient {
 
     pub fn warning_map_geojson(&self) -> String {
         self.with_state(|s| match &s.warning_map {
-            Some(map) => warning_map::to_geojson(map),
+            Some(map) => warning_map::to_geojson_at(map, Utc::now()),
             None => r#"{"type":"FeatureCollection","features":[]}"#.to_string(),
         })
     }
 
     pub fn hit_test_warning(&self, lat: f64, lon: f64) -> Option<FfiWarningPopup> {
         self.with_state(|s| {
-            let area = s.warning_map.as_ref().and_then(|m| m.hit_test(lat, lon))?;
+            let now = Utc::now();
+            let area = s.warning_map.as_ref().and_then(|m| m.hit_test_at(lat, lon, now))?;
             let (r, g, b) = area.color;
-            let validity = area.expires.as_deref().and_then(api::parse_ts)
-                .map(|ts| {
-                    let time = format!("{} {}", viewmodel::weekday_short(ts.weekday()), s.units.clock(&ts));
-                    regenschirm_core::i18n::tr_fmt("until {time}", &[("time", &time)])
-                })
-                .unwrap_or_default();
+            let validity = regenschirm_core::alerts::validity_text_at(
+                area.onset.as_deref(),
+                area.expires.as_deref(),
+                &s.units,
+                now,
+            );
             Some(FfiWarningPopup {
                 event: area.event.clone(), severity: area.severity.clone(),
                 color_hex: format!("#{:02x}{:02x}{:02x}", (r * 255.0).round() as u8, (g * 255.0).round() as u8, (b * 255.0).round() as u8),
@@ -2295,15 +2326,16 @@ impl RegenschirmClient {
                 let tz = &tz;
                 scope.spawn(move || {
                     let mut cur = cache.load::<CurrentResponse>("current", place.lat, place.lon, ttl::CURRENT_TTL_SECS as i64).map(|(v, _)| v);
-                    let mut al = cache.load::<AlertsResponse>("alerts", place.lat, place.lon, ttl::ALERTS_TTL_SECS as i64).map(|(v, _)| v);
+                    let mut al = regenschirm_core::provider::cached_alerts(
+                        cache, place.lat, place.lon, ttl::ALERTS_TTL_SECS as i64,
+                    ).map(|(v, _)| v);
                     if fetch_stale && (cur.is_none() || al.is_none()) {
                         if cur.is_none() {
                             cur = api::current_weather(place.lat, place.lon, tz).ok();
                             if let Some(c) = &cur { cache.save("current", place.lat, place.lon, c); }
                         }
                         if al.is_none() {
-                            al = regenschirm_core::provider::alerts(place.lat, place.lon, tz).ok();
-                            if let Some(a) = &al { cache.save("alerts", place.lat, place.lon, a); }
+                            al = regenschirm_core::provider::alerts_cached(cache, place.lat, place.lon, tz).ok();
                         }
                     }
                     FfiSavedPlacePreview {
@@ -2348,6 +2380,9 @@ impl RegenschirmClient {
                 temp_text: p.temperature.map(|t| units.temperature(t)),
                 icon: p.icon,
                 condition: p.condition.as_deref().map(|c| viewmodel::condition_text(Some(c))),
+                alert_count: p.alert_count,
+                max_alert_severity: p.max_alert_severity,
+                has_civil_alert: p.has_civil_alert,
                 days: p.days.into_iter().map(|d| FfiCompareDay {
                     date: d.date.to_string(),
                     weekday: viewmodel::weekday_short(d.date.weekday()),
@@ -2411,8 +2446,9 @@ impl RegenschirmClient {
         let today = now.date_naive().to_string();
         let caps = regenschirm_core::provider::capabilities_for(lat, lon);
         let mut should_retry = false;
+        let cache = self.with_state(|s| s.cache.clone());
         let alerts = if settings.notify_warnings && caps.warnings {
-            match regenschirm_core::provider::alerts(lat, lon, &tz) {
+            match regenschirm_core::provider::alerts_cached(&cache, lat, lon, &tz) {
                 Ok(resp) => {
                     if resp.civil_failed { should_retry = true; }
                     Some(resp)
@@ -2483,20 +2519,51 @@ impl RegenschirmClient {
             }
         } else { None };
         let place = notifications::place_id(lat, lon);
+        let now_utc = Utc::now();
         let r = notifications::check_notifications(
             alerts.as_ref(), rain, storm, pollen_rep.as_ref(), aurora_report.as_ref(),
-            &settings, &units, Utc::now(), &today, now.hour(), &place,
+            &settings, &units, now_utc, &today, now.hour(), &place,
         );
+        let regenschirm_core::notifications::NotificationCheckResult {
+            mut events, mut notified_alerts, last_rain_notify, last_storm_notify,
+            last_pollen_notify_date, last_aurora_notify,
+        } = r;
+        if settings.notify_warnings && settings.notify_saved_places {
+            let saved = location::parse_saved(&settings.saved_locations);
+            let saved = notifications::saved_places_to_watch(&saved, lat, lon);
+            let fetched = regenschirm_core::provider::map_ordered(&saved, 4, |place| {
+                if !regenschirm_core::provider::capabilities_for(place.lat, place.lon).warnings {
+                    return (place.clone(), Ok(None));
+                }
+                let resp = regenschirm_core::provider::alerts_cached(&cache, place.lat, place.lon, &tz);
+                (place.clone(), resp.map(Some))
+            });
+            for (saved_place, resp) in fetched {
+                let Ok(resp) = resp else {
+                    should_retry = true;
+                    continue;
+                };
+                let Some(resp) = resp else { continue; };
+                if resp.civil_failed { should_retry = true; }
+                let saved_key = notifications::place_id(saved_place.lat, saved_place.lon);
+                let (saved_events, seen) = notifications::check_saved_place_alerts(
+                    &resp, &settings, &units, Utc::now(), &saved_key,
+                    &saved_place.name, &notified_alerts,
+                );
+                events.extend(saved_events);
+                notified_alerts = seen;
+            }
+        }
         FfiNotificationCheckResult {
-            events: r.events.into_iter().map(|e| FfiNotificationEvent {
+            events: events.into_iter().map(|e| FfiNotificationEvent {
                 channel: e.channel.into(), id: e.id, title: e.title, body: e.body,
                 high_priority: e.high_priority,
             }).collect(),
-            notified_alerts: r.notified_alerts,
-            last_rain_notify: r.last_rain_notify,
-            last_storm_notify: r.last_storm_notify,
-            last_pollen_notify_date: r.last_pollen_notify_date,
-            last_aurora_notify: r.last_aurora_notify,
+            notified_alerts,
+            last_rain_notify,
+            last_storm_notify,
+            last_pollen_notify_date,
+            last_aurora_notify,
             should_retry,
         }
     }
@@ -2515,6 +2582,7 @@ impl RegenschirmClient {
                 forecasts: r.forecasts.iter().map(|f| FfiLabelValue {
                     label: f.title.clone(), value: f.text.clone(),
                 }).collect(),
+                share_text: regenschirm_core::report::format_share_text(r, &s.units),
             })
         })
     }
@@ -3032,6 +3100,133 @@ mod tests {
     }
 
     #[test]
+    fn cached_meteoalarm_feed_loads_offline_for_the_new_point() {
+        let _guard = lock();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-feed-cache-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Cache::new(dir.clone());
+        let xml = include_str!("../../../tests/fixtures/meteoalarm_italy.xml").to_string();
+        cache.save_named("meteoalarm_feed_IT", &xml);
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(42.612, 11.734, String::new(), true, "Europe/Rome".into());
+        assert!(!client.stale_sources().alerts, "cached feed is inside its TTL");
+        client.with_state(|s| {
+            let alerts = s.alerts.as_ref().expect("cached MeteoAlarm feed loaded");
+            assert!(!alerts.alerts.is_empty());
+            assert!(alerts.alerts.iter().all(|a| {
+                a.area_desc.as_deref().unwrap_or("").contains("Lazio")
+            }));
+        });
+        // A slightly different fix re-filters the same country feed.
+        client.set_location(42.614, 11.726, String::new(), true, "Europe/Rome".into());
+        client.with_state(|s| {
+            let alerts = s.alerts.as_ref().expect("cached feed loaded for new point");
+            assert!(!alerts.alerts.is_empty());
+            assert!(alerts.alerts.iter().all(|a| {
+                a.area_desc.as_deref().unwrap_or("").contains("Toscana")
+            }));
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn warning_popup_keeps_the_local_onset_timezone() {
+        let _guard = lock();
+        let client = test_client();
+        let onset = (Utc::now() + chrono::Duration::days(2))
+            .with_timezone(&FixedOffset::east_opt(3600).unwrap());
+        let area = regenschirm_core::warning_map::WarningArea {
+            event: "Wind".into(),
+            severity: "moderate".into(),
+            color: (1.0, 0.8, 0.0),
+            headline: "Wind".into(),
+            description: String::new(),
+            instruction: None,
+            onset: Some(onset.to_rfc3339()),
+            expires: None,
+            polygons: vec![regenschirm_core::warning_map::WarningPoly {
+                bbox: (41.0, 42.0, 12.0, 13.0),
+                rings: vec![vec![
+                    (41.0, 12.0), (41.0, 13.0), (42.0, 13.0), (42.0, 12.0), (41.0, 12.0),
+                ]],
+            }],
+            hit_iso: None,
+            hit_emma_ids: Vec::new(),
+        };
+        client.with_state(|s| {
+            s.units = Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+            s.warning_map = Some(WarningMap { areas: vec![area] });
+        });
+        let popup = client.hit_test_warning(41.5, 12.5).expect("popup");
+        let (local, utc) = client.with_state(|s| {
+            (s.units.clock(&onset), s.units.clock(&onset.with_timezone(&Utc).fixed_offset()))
+        });
+        assert!(popup.validity.contains(&local), "{} should contain {local}", popup.validity);
+        assert_ne!(local, utc);
+        assert!(!popup.validity.contains(&utc), "{} must not use UTC {utc}", popup.validity);
+    }
+
+    #[test]
+    fn cached_legacy_nina_alert_without_url_loads_offline() {
+        let _guard = lock();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-nina-cache-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Cache::new(dir.clone());
+        let alert = api::Alert {
+            id: 42,
+            severity: Some("severe".into()),
+            onset: (Utc::now() - chrono::Duration::hours(1)).to_rfc3339(),
+            expires: Some((Utc::now() + chrono::Duration::hours(6)).to_rfc3339()),
+            event_de: Some("Gefahrstoffausbreitung".into()),
+            event_en: Some("Hazardous material release".into()),
+            headline_de: Some("Gefahrstoffausbreitung – Lüften Sie nicht".into()),
+            headline_en: Some("Hazardous material release – do not ventilate".into()),
+            description_de: Some("Fenster und Türen geschlossen halten.".into()),
+            description_en: None,
+            instruction_de: None,
+            instruction_en: None,
+            source: AlertSource::Nina,
+            is_civil: None,
+            alert_source_label: Some("NINA".into()),
+            external_id: Some("mow.DE-ST-ILS-test".into()),
+            area_desc: Some("Bennstedt OT Zörnitz".into()),
+            sender_name: Some("Integrierte Leitstelle Saalekreis".into()),
+            url: None,
+            is_cancel: false,
+        };
+        // `url` is skipped when None, matching cache files written before the field existed.
+        cache.save("alerts", 52.52, 13.405, &AlertsResponse {
+            alerts: vec![alert],
+            location: Some(api::PlaceLocation {
+                name: Some("Berl. - Mitte".into()),
+                state: Some("Berlin".into()),
+                warn_cell_id: None,
+            }),
+            civil_failed: false,
+        });
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        let snap = client.set_location(52.52, 13.405, String::new(), true, "Europe/Berlin".into());
+        assert_eq!(snap.alerts.len(), 1, "legacy NINA alert must load offline");
+        assert!(snap.alerts[0].is_civil);
+        assert_eq!(snap.alerts[0].source_label, "NINA");
+        assert!(snap.alerts[0].url.is_none());
+        assert!(!client.stale_sources().alerts, "cached alerts are inside their TTL");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn format_place_name_matches_the_snapshot_rule() {
         let _guard = lock();
         assert_eq!(
@@ -3170,6 +3365,8 @@ mod tests {
                 sunrise: Some("2026-06-21T05:00:00+02:00".into()),
                 sunset: Some("2026-06-21T21:30:00+02:00".into()),
                 day_length: Some(59_400),
+                civil_twilight_begin: None,
+                civil_twilight_end: None,
                 moon_phase: None,
                 moon_illumination: None,
             });

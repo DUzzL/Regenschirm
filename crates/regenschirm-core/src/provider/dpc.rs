@@ -1,0 +1,448 @@
+//! Italian Civil Protection Department (DPC) Radar-DPC: SRI precipitation
+//! radar via GeoWebCache WMS. There are no station observations; the
+//! forecast and ERA5 history come from Open-Meteo and warnings from the
+//! MeteoAlarm Italy feed.
+
+use crate::api::{ApiResult, CurrentResponse, WeatherResponse};
+use crate::provider::{ProviderId, cached_get_bytes, map_ordered};
+use crate::radar::{RadarFrameData, RadarFrames, RadarOverlayImage, color_rgba_for, decode_png_rgba};
+use chrono::{DateTime, Duration, Timelike, Utc};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use std::time::Duration as StdDuration;
+
+const API_URL: &str = "https://radar-api.protezionecivile.it/findLastProductByType";
+const WMS_URL: &str = "https://radar-geowebcache.protezionecivile.it/service/wms";
+const ORIGIN: &str = "https://radar.protezionecivile.it";
+const LAYER: &str = "radar:sri";
+const TILE_LIMIT: u64 = 256 * 1024;
+const TILE_TTL: StdDuration = StdDuration::from_secs(180);
+const ZOOM: u32 = 6;
+// EPSG:900913 tile limits of the radar:sri layer at zoom 6.
+const X_MIN: i32 = 32;
+const X_MAX: i32 = 35;
+const Y_MIN: i32 = 22;
+const Y_MAX: i32 = 25;
+const FRAME_COUNT: usize = 12;
+const TILE_SIZE: usize = 256;
+const WIDTH: usize = TILE_SIZE * 2;
+const HEIGHT: usize = TILE_SIZE * 2;
+const EARTH_RADIUS: f64 = 6_378_137.0;
+const CIRCUMFERENCE: f64 = 2.0 * std::f64::consts::PI * EARTH_RADIUS;
+
+pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
+    crate::provider::open_meteo::current_weather(lat, lon)
+}
+
+pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
+    let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
+    resp.hourly_open_meteo = true;
+    Ok(resp)
+}
+
+pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherResponse>> {
+    crate::provider::open_meteo::history_day(lat, lon, date)
+}
+
+// ---- Radar-DPC WMS ----
+
+fn get_json_origin<T: DeserializeOwned>(url: &str, params: &[(&str, String)]) -> ApiResult<T> {
+    let mut req = crate::api::http_agent().get(url).header("Origin", ORIGIN);
+    for (key, value) in params {
+        req = req.query(key, value);
+    }
+    let mut resp = req.call().map_err(|e| format!("request failed: {e}"))?;
+    let body = resp
+        .body_mut()
+        .with_config()
+        .limit(256 * 1024)
+        .lossy_utf8(true)
+        .read_to_string()
+        .map_err(|e| format!("request failed: {e}"))?;
+    serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}"))
+}
+
+#[derive(Default, Deserialize)]
+struct LastProductResponse {
+    #[serde(default, rename = "lastProducts")]
+    last_products: Vec<LastProduct>,
+}
+
+#[derive(Default, Deserialize)]
+struct LastProduct {
+    #[serde(default)]
+    time: i64,
+    #[serde(default, rename = "productType")]
+    product_type: String,
+}
+
+fn latest_product_time() -> Option<DateTime<Utc>> {
+    let resp: LastProductResponse = get_json_origin(
+        API_URL,
+        &[("type", "SRI".to_string())],
+    )
+    .ok()?;
+    let ms = resp
+        .last_products
+        .into_iter()
+        .filter(|p| p.time > 0 && (p.product_type.is_empty() || p.product_type.eq_ignore_ascii_case("SRI")))
+        .map(|p| p.time)
+        .max()?;
+    DateTime::<Utc>::from_timestamp(ms / 1000, 0)
+}
+
+fn floor_five(now: DateTime<Utc>) -> DateTime<Utc> {
+    let minute = (now.minute() / 5) * 5;
+    now.date_naive()
+        .and_hms_opt(now.hour(), minute, 0)
+        .expect("valid time")
+        .and_utc()
+}
+
+fn tile_bbox_3857(z: u32, x: u32, y: u32) -> (f64, f64, f64, f64) {
+    let count = (1u64 << z) as f64;
+    let size = CIRCUMFERENCE / count;
+    let min_x = -CIRCUMFERENCE / 2.0 + x as f64 * size;
+    let max_x = min_x + size;
+    let max_y = CIRCUMFERENCE / 2.0 - y as f64 * size;
+    let min_y = max_y - size;
+    (min_x, min_y, max_x, max_y)
+}
+
+fn bbox_string(bbox: (f64, f64, f64, f64)) -> String {
+    format!("{:.6},{:.6},{:.6},{:.6}", bbox.0, bbox.1, bbox.2, bbox.3)
+}
+
+fn tile_window(lat: f64, lon: f64) -> ((u32, u32), (u32, u32)) {
+    let count = (1u32 << ZOOM) as f64;
+    let clamped_lat = lat.clamp(-85.0511287798, 85.0511287798).to_radians();
+    let xf = (lon + 180.0) / 360.0 * count;
+    let yf = (1.0 - (clamped_lat.tan() + 1.0 / clamped_lat.cos()).ln() / std::f64::consts::PI)
+        / 2.0
+        * count;
+    let x0 = ((xf - 1.0).round() as i32).clamp(X_MIN, X_MAX - 1) as u32;
+    let y0 = ((yf - 1.0).round() as i32).clamp(Y_MIN, Y_MAX - 1) as u32;
+    let probe_x = (xf.floor() as i32).clamp(x0 as i32, x0 as i32 + 1) as u32;
+    let probe_y = (yf.floor() as i32).clamp(y0 as i32, y0 as i32 + 1) as u32;
+    ((x0, y0), (probe_x, probe_y))
+}
+
+fn fetch_tile(t: DateTime<Utc>, x: u32, y: u32) -> ApiResult<Vec<u8>> {
+    let params = [
+        ("service", "WMS".to_string()),
+        ("version", "1.1.1".to_string()),
+        ("request", "GetMap".to_string()),
+        ("layers", LAYER.to_string()),
+        ("styles", String::new()),
+        ("format", "image/png".to_string()),
+        ("transparent", "true".to_string()),
+        ("srs", "EPSG:3857".to_string()),
+        ("bbox", bbox_string(tile_bbox_3857(ZOOM, x, y))),
+        ("width", TILE_SIZE.to_string()),
+        ("height", TILE_SIZE.to_string()),
+        ("time", t.format("%Y-%m-%dT%H:%M:%SZ").to_string()),
+    ];
+    cached_get_bytes(WMS_URL, &params, TILE_LIMIT, TILE_TTL)
+}
+
+fn has_any_pixel(bytes: &[u8]) -> bool {
+    decode_png_rgba(bytes)
+        .map(|(_, _, rgba)| rgba.chunks_exact(4).any(|pixel| pixel[3] > 0))
+        .unwrap_or(false)
+}
+
+fn find_latest_frame(
+    now: DateTime<Utc>,
+    probe: (u32, u32),
+) -> ApiResult<Option<DateTime<Utc>>> {
+    let now_slot = floor_five(now);
+    let start = latest_product_time()
+        .map(floor_five)
+        .filter(|t| *t <= now_slot)
+        .unwrap_or(now_slot);
+    let mut consecutive_errors = 0;
+    for step in 0..=18 {
+        let t = start - Duration::minutes(step * 5);
+        if t.timestamp() < 0 {
+            break;
+        }
+        let bytes = match fetch_tile(t, probe.0, probe.1) {
+            Ok(bytes) => {
+                consecutive_errors = 0;
+                bytes
+            }
+            // One transient WMS error must not hide older frames, but a dead
+            // server should not cost 19 request timeouts either.
+            Err(_) => {
+                consecutive_errors += 1;
+                if consecutive_errors >= 3 {
+                    break;
+                }
+                continue;
+            }
+        };
+        if has_any_pixel(&bytes) {
+            return Ok(Some(t));
+        }
+    }
+    Ok(None)
+}
+
+fn alpha_value(alpha: u8) -> i16 {
+    match alpha {
+        0..=7 => 1,
+        8..=24 => 10,
+        25..=69 => 30,
+        70..=115 => 60,
+        116..=160 => 120,
+        _ => 200,
+    }
+}
+
+/// Map a DPC SRI palette pixel to the shared Regenschirm mm/h palette value.
+/// The live WMS keeps the cyan -> green -> yellow hue and encodes intensity in
+/// opacity; opaque legend swatches use fixed hue classes. The dark
+/// `(0, 0, 0, 51)` mask must stay transparent.
+fn dpc_value(r: u8, g: u8, b: u8, alpha: u8) -> Option<i16> {
+    let (r, g, b) = (r as i32, g as i32, b as i32);
+    let max = r.max(g).max(b);
+    if alpha == 0 || max < 20 {
+        return None;
+    }
+    let min = r.min(g).min(b);
+    if max - min < 30 {
+        return Some(1);
+    }
+    if alpha < 220 {
+        // Anti-aliased cyan edges over the dark radar mask lose brightness;
+        // keep them weak instead of trusting their unchanged alpha.
+        if max < 200 {
+            return Some(if alpha >= 8 { 4 } else { 1 });
+        }
+        return Some(alpha_value(alpha));
+    }
+    if r > 120 && b > 120 && g + 40 < r.max(b) {
+        return Some(200); // magenta
+    }
+    if r >= g.max(b) + 40 {
+        return Some(if g > 110 { 120 } else { 200 }); // orange / red
+    }
+    if r > 150 && g > 150 && b < 120 {
+        return Some(60); // yellow
+    }
+    if g >= r && g >= b {
+        return Some(if b > 180 { 4 } else { 25 }); // cyan / green
+    }
+    if b >= r && b >= g {
+        return Some(10); // blue / cyan
+    }
+    Some(4)
+}
+
+fn stitch_overlay(bytes: [&[u8]; 4], bbox: (f64, f64, f64, f64)) -> Option<(RadarOverlayImage, bool)> {
+    let mut decoded = Vec::with_capacity(4);
+    for tile in bytes {
+        let (width, height, rgba) = decode_png_rgba(tile).ok()?;
+        if width as usize != TILE_SIZE || height as usize != TILE_SIZE {
+            return None;
+        }
+        decoded.push(rgba);
+    }
+    let mut out = vec![0u8; WIDTH * HEIGHT * 4];
+    let mut any_data = false;
+    for (index, rgba) in decoded.iter().enumerate() {
+        let ox = (index % 2) * TILE_SIZE;
+        let oy = (index / 2) * TILE_SIZE;
+        for sy in 0..TILE_SIZE {
+            for sx in 0..TILE_SIZE {
+                let off = (sy * TILE_SIZE + sx) * 4;
+                let pixel = &rgba[off..off + 4];
+                if pixel[3] == 0 {
+                    continue;
+                }
+                any_data = true;
+                let Some(value) = dpc_value(pixel[0], pixel[1], pixel[2], pixel[3]) else {
+                    continue;
+                };
+                let dest = ((oy + sy) * WIDTH + (ox + sx)) * 4;
+                out[dest..dest + 4].copy_from_slice(&color_rgba_for(value));
+            }
+        }
+    }
+    let (north, south, west, east) =
+        crate::radar::mercator_m_bbox_to_latlon(bbox.0, bbox.1, bbox.2, bbox.3);
+    Some((
+        RadarOverlayImage {
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+            north,
+            south,
+            west,
+            east,
+            rgba: out,
+        },
+        any_data,
+    ))
+}
+
+pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
+    let now = Utc::now();
+    let ((x0, y0), probe) = tile_window(lat, lon);
+    let latest = find_latest_frame(now, probe)?
+        .ok_or_else(|| "DPC radar frames unavailable".to_string())?;
+    let times: Vec<DateTime<Utc>> = (0..FRAME_COUNT)
+        .rev()
+        .map(|i| latest - Duration::minutes(i as i64 * 5))
+        .collect();
+    let tiles = [(x0, y0), (x0 + 1, y0), (x0, y0 + 1), (x0 + 1, y0 + 1)];
+    let mut tasks = Vec::with_capacity(times.len() * tiles.len());
+    for (frame, time) in times.iter().enumerate() {
+        for (index, (tx, ty)) in tiles.iter().enumerate() {
+            tasks.push((frame, index, *time, *tx, *ty));
+        }
+    }
+    let fetched = map_ordered(&tasks, 8, |(_, _, time, tx, ty)| {
+        fetch_tile(*time, *tx, *ty).ok()
+    });
+    let mut frames_tiles: Vec<[Option<Vec<u8>>; 4]> = vec![[None, None, None, None]; times.len()];
+    for ((frame, index, _, _, _), bytes) in tasks.iter().zip(fetched) {
+        frames_tiles[*frame][*index] = bytes;
+    }
+    let min_x = tile_bbox_3857(ZOOM, x0, y0).0;
+    let max_x = tile_bbox_3857(ZOOM, x0 + 1, y0).2;
+    let max_y = tile_bbox_3857(ZOOM, x0, y0).3;
+    let min_y = tile_bbox_3857(ZOOM, x0, y0 + 1).1;
+    let bbox = (min_x, min_y, max_x, max_y);
+    let mut frames = Vec::new();
+    for (index, time) in times.iter().enumerate() {
+        let [a, b, c, d] = &frames_tiles[index];
+        let (Some(a), Some(b), Some(c), Some(d)) =
+            (a.as_deref(), b.as_deref(), c.as_deref(), d.as_deref())
+        else {
+            continue;
+        };
+        let Some((overlay, has_data)) = stitch_overlay([a, b, c, d], bbox) else {
+            continue;
+        };
+        if !has_data {
+            continue;
+        }
+        let timestamp = crate::provider::to_local_rfc3339(
+            &time.to_rfc3339(),
+            ProviderId::Dpc,
+            lat,
+            lon,
+        );
+        frames.push((timestamp, RadarFrameData::Overlay(overlay)));
+    }
+    if frames.is_empty() {
+        return Err("DPC radar frames unavailable".to_string());
+    }
+    Ok(RadarFrames { frames, has_forecast: false })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_last_product_and_tile_limits() {
+        let raw = include_str!("../../../../tests/fixtures/dpc_last_product.json");
+        let resp: LastProductResponse = serde_json::from_str(raw).unwrap();
+        assert_eq!(resp.last_products.len(), 1);
+        assert!(resp.last_products[0].time > 0);
+        let (min_x, min_y, max_x, max_y) = tile_bbox_3857(6, 34, 23);
+        assert!((min_x - 1_252_344.0).abs() < 5.0, "{min_x}");
+        assert!((max_x - 1_878_516.0).abs() < 5.0, "{max_x}");
+        assert!((min_y - 5_009_377.0).abs() < 5.0, "{min_y}");
+        assert!((max_y - 5_635_549.0).abs() < 5.0, "{max_y}");
+        let (north, south, west, east) =
+            crate::radar::mercator_m_bbox_to_latlon(min_x, min_y, max_x, max_y);
+        assert!(north > 45.0 && south < 41.0, "{south}..{north}");
+        assert!(west < 12.0 && east > 16.0, "{west}..{east}");
+    }
+
+    #[test]
+    fn window_keeps_a_two_by_two_tile_window_around_places() {
+        let ((x, y), probe) = tile_window(41.9028, 12.4964); // Rome
+        assert!((X_MIN..=X_MAX - 1).contains(&(x as i32)));
+        assert!((Y_MIN..=Y_MAX - 1).contains(&(y as i32)));
+        assert!(probe.0 == x || probe.0 == x + 1);
+        assert!(probe.1 == y || probe.1 == y + 1);
+        let (min_x, min_y, max_x, max_y) = tile_bbox_3857(ZOOM, x, y);
+        let (min_x2, min_y2, max_x2, max_y2) = tile_bbox_3857(ZOOM, x + 1, y + 1);
+        assert!((max_x - min_x - (max_y - min_y)).abs() < 1e-3);
+        assert!(max_x2 > max_x && min_y2 < min_y && min_x2 > min_x && max_y2 < max_y);
+        assert!((max_x2 - (max_x + (max_x - min_x))).abs() < 1e-3);
+        assert!((min_y2 - (min_y - (max_y - min_y))).abs() < 1e-3);
+    }
+
+    #[test]
+    fn maps_dpc_colors_to_regenschirm_palette() {
+        assert_eq!(dpc_value(102, 252, 252, 255), Some(4));
+        assert_eq!(dpc_value(76, 251, 76, 255), Some(25));
+        assert_eq!(dpc_value(251, 251, 76, 255), Some(60));
+        assert_eq!(dpc_value(251, 131, 51, 255), Some(120));
+        assert_eq!(dpc_value(251, 76, 76, 255), Some(200));
+        assert_eq!(dpc_value(213, 76, 255, 255), Some(200));
+        assert_eq!(dpc_value(204, 204, 204, 255), Some(1));
+        assert_eq!(dpc_value(0, 0, 0, 51), None);
+        assert_eq!(dpc_value(0, 5, 5, 50), None);
+        // Live WMS: light rain is semi-transparent cyan, heavy rain brighter
+        // and greener; dark cyan edge pixels over the mask stay weak.
+        assert_eq!(dpc_value(0, 71, 69, 37), Some(4));
+        assert_eq!(dpc_value(0, 254, 247, 21), Some(10));
+        assert_eq!(dpc_value(0, 252, 248, 84), Some(60));
+        assert_eq!(dpc_value(0, 250, 250, 153), Some(120));
+        assert_eq!(dpc_value(0, 250, 8, 178), Some(200));
+        // Strong green/yellow cores must stay red across the hue transition.
+        assert_eq!(dpc_value(0, 250, 0, 179), Some(200));
+        assert_eq!(dpc_value(73, 250, 0, 179), Some(200));
+        assert_eq!(dpc_value(250, 250, 0, 180), Some(200));
+    }
+
+    #[test]
+    fn stitches_four_tiles_and_detects_blank_frames() {
+        let tile = include_bytes!("../../../../tests/fixtures/dpc_sri_tile.png");
+        let blank = include_bytes!("../../../../tests/fixtures/dpc_blank.png");
+        let bbox = {
+            let (min_x, min_y, _, _) = tile_bbox_3857(ZOOM, 33, 22);
+            let (_, _, max_x, max_y) = tile_bbox_3857(ZOOM, 34, 23);
+            (min_x, min_y, max_x, max_y)
+        };
+        let (img, has_data) = stitch_overlay([tile, tile, tile, tile], bbox).unwrap();
+        assert!(has_data);
+        assert_eq!((img.width, img.height), (512, 512));
+        assert!(img.rgba.chunks_exact(4).any(|p| p[3] == 191), "radar colours must be painted");
+        let (_, blank_has_data) = stitch_overlay([blank, blank, blank, blank], bbox).unwrap();
+        assert!(!blank_has_data);
+        let tiny = include_bytes!("../../../../tests/fixtures/png_rgba.png");
+        assert!(stitch_overlay([tiny, tiny, tiny, tiny], bbox).is_none());
+        let (_, _, rgba) = decode_png_rgba(blank).unwrap();
+        assert!(rgba.chunks_exact(4).all(|p| p[3] == 0));
+    }
+
+    #[test]
+    #[ignore = "network: live Radar-DPC API, WMS and Open-Meteo endpoints"]
+    fn live_radar_weather_history_and_alerts() {
+        assert!(latest_product_time().is_some());
+        let forecast = weather(41.9028, 12.4964).expect("live forecast");
+        assert!(forecast.hourly_open_meteo && !forecast.weather.is_empty());
+        let date = (Utc::now() - Duration::days(2)).format("%Y-%m-%d").to_string();
+        let history = history_day(41.9028, 12.4964, &date).expect("live history");
+        assert!(history.is_some_and(|w| !w.weather.is_empty()));
+        let frames = radar_frames(41.9028, 12.4964).expect("live radar");
+        assert!(!frames.is_empty());
+        assert!(!frames.has_forecast);
+        match &frames.frames[0].1 {
+            RadarFrameData::Overlay(img) => {
+                assert_eq!((img.width, img.height), (512, 512));
+                assert!(img.north > 41.9028 && img.south < 41.9028);
+                assert!(img.west < 12.4964 && img.east > 12.4964);
+            }
+            _ => panic!("DPC raw WMS tiles must be decoded into overlays"),
+        }
+        let _ = crate::provider::alerts(41.9028, 12.4964, "Europe/Rome").expect("live alerts");
+        let _ = crate::provider::warning_map(41.9028, 12.4964, Utc::now()).expect("live map");
+    }
+}

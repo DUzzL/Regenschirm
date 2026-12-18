@@ -45,6 +45,26 @@ impl Cache {
     pub fn load<T: DeserializeOwned>(&self, name: &str, lat: f64, lon: f64, max_age_secs: i64) -> Option<(T, SystemTime)> {
         load_in(&self.data_dir(), name, lat, lon, max_age_secs)
     }
+    /// Coordinate-independent entry, e.g. one raw warning feed per country.
+    pub fn save_named<T: Serialize>(&self, name: &str, data: &T) {
+        self.save_named_at(name, SystemTime::now(), data);
+    }
+    pub fn save_named_at<T: Serialize>(&self, name: &str, saved_at: SystemTime, data: &T) {
+        let saved_at = saved_at
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_secs() as i64)
+            .unwrap_or_else(|_| now());
+        let entry = Entry { saved_at, data };
+        let Ok(json) = serde_json::to_vec(&entry) else { return };
+        let path = self.data_dir().join(format!("{name}.json"));
+        if let Err(error) = write_atomic(&path, &json) {
+            eprintln!("regenschirm: could not write cache {}: {error}", path.display());
+        }
+    }
+    pub fn load_named<T: DeserializeOwned>(&self, name: &str, max_age_secs: i64) -> Option<(T, SystemTime)> {
+        let bytes = std::fs::read(self.data_dir().join(format!("{name}.json"))).ok()?;
+        decode_entry(&bytes, max_age_secs)
+    }
     /// Delete files the read paths already treat as stale.
     pub fn prune(&self) {
         prune_dir(&self.data_dir(), MAX_AGE_SECS);
@@ -64,6 +84,17 @@ fn path_in(base: &Path, name: &str, lat: f64, lon: f64) -> PathBuf {
     base.join(format!("{name}_{lat:.2}_{lon:.2}.json"))
 }
 
+fn decode_entry<T: DeserializeOwned>(bytes: &[u8], max_age_secs: i64) -> Option<(T, SystemTime)> {
+    let entry: Entry<T> = serde_json::from_slice(bytes).ok()?;
+    let saved_at = u64::try_from(entry.saved_at).ok()?;
+    let age = now().checked_sub(entry.saved_at)?;
+    if !(0..=max_age_secs).contains(&age) {
+        return None;
+    }
+    let timestamp = UNIX_EPOCH.checked_add(Duration::from_secs(saved_at))?;
+    Some((entry.data, timestamp))
+}
+
 fn load_in<T: DeserializeOwned>(
     base: &Path,
     name: &str,
@@ -72,14 +103,7 @@ fn load_in<T: DeserializeOwned>(
     max_age_secs: i64,
 ) -> Option<(T, SystemTime)> {
     let bytes = std::fs::read(path_in(base, name, lat, lon)).ok()?;
-    let entry: Entry<T> = serde_json::from_slice(&bytes).ok()?;
-    let saved_at = u64::try_from(entry.saved_at).ok()?;
-    let age = now().checked_sub(entry.saved_at)?;
-    if !(0..=max_age_secs).contains(&age) {
-        return None;
-    }
-    let timestamp = UNIX_EPOCH.checked_add(Duration::from_secs(saved_at))?;
-    Some((entry.data, timestamp))
+    decode_entry(&bytes, max_age_secs)
 }
 
 fn now() -> i64 {
@@ -225,6 +249,16 @@ mod tests {
         // Immutable history and climate normals survive the short forecast limit.
         assert!(history.exists());
         assert!(climate.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn named_cache_entries_do_not_depend_on_coordinates() {
+        let dir = scratch("named");
+        let cache = Cache::new(dir.clone());
+        cache.save_named("meteoalarm_feed_IT", &"<feed/>");
+        assert_eq!(cache.load_named::<String>("meteoalarm_feed_IT", MAX_AGE_SECS).unwrap().0, "<feed/>");
+        assert!(cache.load_named::<String>("meteoalarm_feed_FR", MAX_AGE_SECS).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

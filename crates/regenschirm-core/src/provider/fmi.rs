@@ -202,7 +202,8 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
         Ok(resp) => records.extend(ecmwf_records(&resp, lat, lon)),
         Err(e) => last_err = Some(e),
     }
-    records.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
+    // Local-time strings sort wrong across the DST fall-back hour; sort real times.
+    records.sort_by_cached_key(|r| crate::api::parse_ts(&r.timestamp).map(|t| t.timestamp()));
     if records.is_empty() {
         return Err(last_err.unwrap_or_else(|| "no FMI forecast data".into()));
     }
@@ -456,20 +457,8 @@ pub fn storms_local(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<StormDa
 
 // ---- CAP warnings (Atom feed with embedded CAP XML) ----
 
-fn cap_entries(xml: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = xml;
-    while let Some(i) = rest.find("<entry>") {
-        let seg = &rest[i..];
-        match seg.find("</entry>") {
-            Some(j) => {
-                out.push(seg[..j].to_string());
-                rest = &seg[j..];
-            }
-            None => break,
-        }
-    }
-    out
+fn cap_entries(xml: &str) -> Vec<&str> {
+    xmlscan::blocks(xml, "<entry>", "</entry>")
 }
 
 fn entry_tag(entry: &str, tag: &str) -> Option<String> {
@@ -556,8 +545,8 @@ fn parse_cap_feed(xml: &str) -> Vec<(String, bool, Vec<CapInfo>)> {
     let mut cancelled: HashSet<String> = HashSet::new();
     let mut parsed: Vec<(String, bool, Vec<CapInfo>, String)> = Vec::new();
     for entry in cap_entries(xml) {
-        let references = entry_tag(&entry, "references").unwrap_or_default();
-        let Some((identifier, _msg, is_cancel, infos)) = parse_cap_entry(&entry) else {
+        let references = entry_tag(entry, "references").unwrap_or_default();
+        let Some((identifier, _msg, is_cancel, infos)) = parse_cap_entry(entry) else {
             continue;
         };
         if is_cancel {
@@ -645,6 +634,7 @@ fn alerts_from_cap_lang(feed: &str, lat: f64, lon: f64, prefer: &str) -> Vec<cra
             external_id: Some(identifier.clone()),
             area_desc: any.and_then(|i| i.area_desc.clone()),
             sender_name: Some("FMI".to_string()),
+            url: None,
             is_cancel: false,
         });
     }
@@ -690,9 +680,12 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
             headline: any.and_then(|i| i.headline.clone()).unwrap_or_default(),
             description: any.and_then(|i| i.description.clone()).unwrap_or_default(),
             instruction: any.and_then(|i| i.instruction.clone()),
+            onset: None,
             expires: any.and_then(|i| i.expires.as_deref())
                 .map(|ts| crate::provider::to_local_rfc3339(ts, ProviderId::Fmi, lat, lon)),
             polygons: polys,
+            hit_iso: None,
+            hit_emma_ids: Vec::new(),
         });
     }
     areas.sort_by_key(|a| crate::alerts::severity_rank(Some(&a.severity)));

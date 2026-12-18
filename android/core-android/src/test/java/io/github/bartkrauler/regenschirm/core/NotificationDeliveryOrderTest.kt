@@ -57,6 +57,32 @@ class NotificationDeliveryOrderTest {
     }
 
     @Test
+    fun blockedSavedPlaceAlertIsNotMarkedAsSeen() {
+        val savedEvent = FfiNotificationEvent(
+            channel = FfiNotificationChannel.WARNINGS,
+            id = "alert-53.55,9.99-warn:severe",
+            title = "Hamburg: Wind",
+            body = "",
+            highPriority = true,
+        )
+        val prev = "52.52,13.41|old:minor"
+        val result = FfiNotificationCheckResult(
+            events = listOf(savedEvent),
+            notifiedAlerts = listOf(prev, "53.55,9.99|warn:severe"),
+            lastRainNotify = 0L,
+            lastStormNotify = 0L,
+            lastPollenNotifyDate = "",
+            lastAuroraNotify = 0L,
+            shouldRetry = false,
+        )
+        val settings = defaultFfiSettings().copy(notifiedAlerts = listOf(prev))
+        val notified = notifyStateAfterBlocked(
+            result, settings, setOf(FfiNotificationChannel.WARNINGS),
+        )
+        assertEquals(listOf(prev), notified)
+    }
+
+    @Test
     fun blockedChannelEventsAreNotMarkedAsSeen() {
         val warningEvent = FfiNotificationEvent(
             channel = FfiNotificationChannel.WARNINGS,

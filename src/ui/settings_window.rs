@@ -314,6 +314,17 @@ pub fn build(
         let min_row = min_severity.clone();
         warnings.connect_active_notify(move |r| min_row.set_sensitive(r.is_active()));
     }
+    let saved_places = notify_switch(
+        settings, "notify-saved-places",
+        &tr("Saved places"),
+        &tr("Also notify me about warnings at saved places"),
+        &status_row, &update_status, &requesting,
+    );
+    saved_places.set_sensitive(warnings.is_active());
+    {
+        let saved_row = saved_places.clone();
+        warnings.connect_active_notify(move |r| saved_row.set_sensitive(r.is_active()));
+    }
     let rain = notify_switch(
         settings, "notify-rain",
         &tr("Rain in the next hour"),
@@ -340,6 +351,7 @@ pub fn build(
     );
     notifications.add(&warnings);
     notifications.add(&min_severity);
+    notifications.add(&saved_places);
     notifications.add(&rain);
     notifications.add(&storms);
     notifications.add(&pollen);

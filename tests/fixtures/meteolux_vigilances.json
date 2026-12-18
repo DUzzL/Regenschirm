@@ -1,0 +1,11 @@
+[
+  {
+    "datetimeStart": "2026-12-17T18:00:00+01:00",
+    "datetimeEnd": "2026-12-18T06:00:00+01:00",
+    "level": 3,
+    "type": 7,
+    "group": 1,
+    "region": "all",
+    "description": "Severe wind gusts expected."
+  }
+]

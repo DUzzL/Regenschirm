@@ -317,6 +317,7 @@ fn alerts_from_json(raw: &str, lat: f64, lon: f64, now: DateTime<Utc>) -> ApiRes
                 external_id: (!id.is_empty()).then_some(id),
                 area_desc: (!regions.is_empty()).then(|| regions.join(", ")),
                 sender_name: biuro,
+                url: None,
                 is_cancel: false,
             })
         })

@@ -1,0 +1,17 @@
+{
+  "meta": {
+    "publisher": "Environment Agency",
+    "licence": "http://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+  },
+  "items": [
+    {
+      "@id": "http://environment.data.gov.uk/flood-monitoring/id/floods/example",
+      "description": "Upper River Colne and Radlett Brook",
+      "eaAreaName": "Hertfordshire and North London",
+      "severity": "Flood warning",
+      "severityLevel": 2,
+      "timeRaised": "2026-12-17T08:35:21",
+      "timeSeverityChanged": "2026-12-17T08:35:00"
+    }
+  ]
+}

@@ -25,6 +25,7 @@ pub struct AppSettings {
     pub radar_coverage: String,
     pub notify_warnings: bool,
     pub notify_warning_min_severity: String,
+    pub notify_saved_places: bool,
     pub notify_rain: bool,
     pub notify_storms: bool,
     pub notify_pollen: bool,
@@ -70,6 +71,7 @@ impl Default for AppSettings {
             radar_coverage: "150km".into(),
             notify_warnings: false,
             notify_warning_min_severity: "minor".into(),
+            notify_saved_places: false,
             notify_rain: false,
             notify_storms: false,
             notify_pollen: false,
@@ -91,7 +93,11 @@ impl Default for AppSettings {
 
 impl AppSettings {
     pub fn notifications_enabled(&self) -> bool {
-        self.notify_warnings || self.notify_rain || self.notify_storms || self.notify_pollen || self.notify_aurora
+        self.notify_warnings
+            || self.notify_rain
+            || self.notify_storms
+            || self.notify_pollen
+            || self.notify_aurora
     }
 
     /// Show a hidden tile again, or hide a visible one. Hiding also unpins it,
@@ -188,6 +194,7 @@ mod tests {
         assert!(s.weather_background && !s.autoplay && s.map_show_warnings && s.horizon_extend);
         assert_eq!(s.radar_coverage, "150km");
         assert_eq!(s.notify_warning_min_severity, "minor");
+        assert!(!s.notify_saved_places);
         assert_eq!(s.pinned_tiles, vec!["wind", "humidity", "uv-index"]);
         assert!(s.hidden_tiles.is_empty() && s.pollen_filter.is_empty());
         assert!(!s.notifications_enabled());

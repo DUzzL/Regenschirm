@@ -165,7 +165,14 @@ fn source_name(lat: f64, lon: f64, fallback: bool) -> String {
         ProviderId::Dmi => "DMI".to_string(),
         ProviderId::Fmi => "FMI".to_string(),
         ProviderId::MeteoSwiss => "MeteoSwiss".to_string(),
-        ProviderId::MetEireann | ProviderId::Imgw => "Open-Meteo".to_string(),
+        ProviderId::MetEireann | ProviderId::Imgw | ProviderId::Hko | ProviderId::Nea
+        | ProviderId::Dhmz | ProviderId::Arso | ProviderId::Ilmateenistus
+        | ProviderId::Anm | ProviderId::Dpc => "Open-Meteo".to_string(),
+        ProviderId::Lhmt => "LHMT / Meteo.lt".to_string(),
+        ProviderId::MeteoLux => "MeteoLux".to_string(),
+        ProviderId::Chmi => "ČHMÚ".to_string(),
+        ProviderId::Imo => "Veðurstofa Íslands".to_string(),
+        ProviderId::Rmi => "RMI / KMI".to_string(),
     }
 }
 

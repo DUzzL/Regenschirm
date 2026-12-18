@@ -1,5 +1,7 @@
 package io.github.bartkrauler.regenschirm.ui
 
+import android.content.Context
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -15,12 +17,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,12 +37,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.bartkrauler.regenschirm.ui.theme.isHighContrast
 import uniffi.regenschirm_ffi.FfiAlert
+
+internal fun sharePlainText(context: Context, text: String, chooserTitle: String) {
+    if (text.isBlank()) return
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    // A stripped-down device without any share target must not crash on tap.
+    runCatching { context.startActivity(Intent.createChooser(intent, chooserTitle)) }
+}
 
 internal fun alertCardTint(
     isCancel: Boolean,
@@ -185,6 +201,32 @@ private fun AlertCard(alert: FfiAlert, tr: (String) -> String) {
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        alert.url?.takeIf { it.isNotBlank() }?.let { url ->
+                            val uriHandler = LocalUriHandler.current
+                            TextButton(
+                                onClick = { runCatching { uriHandler.openUri(url) } },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                            ) {
+                                Text(
+                                    text = tr("Original warning"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
+                        val context = LocalContext.current
+                        IconButton(onClick = { sharePlainText(context, alert.shareText, tr("Share")) }) {
+                            Icon(
+                                Icons.Filled.Share,
+                                contentDescription = tr("Share"),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

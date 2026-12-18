@@ -20,7 +20,8 @@ const COAST_FALLBACK_KM: f64 = 3.5;
 /// is needed.
 fn border_fallback_km(code: &str) -> Option<f64> {
     match code {
-        "CH" | "IE" => Some(0.2),
+        "CH" | "IE" | "HK" | "SG" => Some(0.2),
+        "LT" | "LU" | "CZ" | "HR" | "IS" | "SI" | "BE" | "EE" | "RO" | "IT" => Some(0.3),
         "PL" => Some(0.1),
         _ => None,
     }
@@ -42,6 +43,18 @@ fn provider_for(code: &str) -> ProviderId {
         "CH" => ProviderId::MeteoSwiss,
         "IE" => ProviderId::MetEireann,
         "PL" => ProviderId::Imgw,
+        "LT" => ProviderId::Lhmt,
+        "LU" => ProviderId::MeteoLux,
+        "HK" => ProviderId::Hko,
+        "SG" => ProviderId::Nea,
+        "CZ" => ProviderId::Chmi,
+        "HR" => ProviderId::Dhmz,
+        "SI" => ProviderId::Arso,
+        "IS" => ProviderId::Imo,
+        "BE" => ProviderId::Rmi,
+        "EE" => ProviderId::Ilmateenistus,
+        "RO" => ProviderId::Anm,
+        "IT" => ProviderId::Dpc,
         "CA" => ProviderId::Eccc,
         "US" | "PR" => ProviderId::Nws,
         _ => ProviderId::OpenMeteo,
@@ -56,7 +69,7 @@ fn in_bbox(lat: f64, lon: f64, bbox: (f64, f64, f64, f64), pad: f64) -> bool {
 
 /// Distance in km from a coordinate to a closed `(lat, lon)` ring. Rings do not
 /// repeat their first vertex, so the closing edge is included explicitly.
-fn ring_distance_km(lat: f64, lon: f64, ring: &[(f64, f64)]) -> f64 {
+pub(crate) fn ring_distance_km(lat: f64, lon: f64, ring: &[(f64, f64)]) -> f64 {
     if ring.is_empty() {
         return f64::INFINITY;
     }
@@ -192,8 +205,124 @@ mod tests {
             ((51.148, 15.008), ProviderId::Imgw), // Zgorzelec, border
             ((51.155, 14.988), ProviderId::Dwd),  // Görlitz, Germany
             ((47.141, 9.521), ProviderId::OpenMeteo), // Vaduz
-            ((64.146, -21.942), ProviderId::OpenMeteo), // Reykjavik
+            ((64.146, -21.942), ProviderId::Imo), // Reykjavik
             ((35.68, 139.69), ProviderId::OpenMeteo),
+            // Lithuania and its neighbours.
+            ((54.687, 25.283), ProviderId::Lhmt), // Vilnius
+            ((54.897, 23.886), ProviderId::Lhmt), // Kaunas
+            ((55.703, 21.144), ProviderId::Lhmt), // Klaipėda
+            ((55.303, 21.005), ProviderId::Lhmt), // Nida
+            ((54.020, 23.970), ProviderId::Lhmt), // Druskininkai, border
+            ((56.950, 24.110), ProviderId::OpenMeteo), // Riga
+            ((54.100, 22.930), ProviderId::Imgw), // Suwałki
+            ((54.710, 20.510), ProviderId::OpenMeteo), // Kaliningrad
+            // Luxembourg and its neighbours.
+            ((49.612, 6.132), ProviderId::MeteoLux), // Luxembourg City
+            ((49.495, 5.981), ProviderId::MeteoLux), // Esch-sur-Alzette
+            ((49.965, 5.932), ProviderId::MeteoLux), // Wiltz
+            ((49.812, 6.421), ProviderId::MeteoLux), // Echternach
+            ((49.750, 6.640), ProviderId::Dwd), // Trier
+            ((49.680, 5.820), ProviderId::Rmi), // Arlon
+            ((49.520, 5.760), ProviderId::OpenMeteo), // Longwy
+            // Czechia, Croatia, Slovenia and Iceland.
+            ((50.0755, 14.4378), ProviderId::Chmi), // Prague
+            ((49.1951, 16.6068), ProviderId::Chmi), // Brno
+            ((49.8209, 18.2625), ProviderId::Chmi), // Ostrava
+            ((50.0796, 12.374), ProviderId::Chmi),  // Cheb, border
+            ((50.8744, 14.2367), ProviderId::Chmi), // Hřensko, border
+            ((49.7461, 18.6261), ProviderId::Chmi), // Český Těšín, border
+            ((51.0504, 13.7373), ProviderId::Dwd),  // Dresden
+            ((51.1506, 14.9879), ProviderId::Dwd),  // Görlitz
+            ((48.3069, 14.2858), ProviderId::GeoSphere), // Linz
+            ((50.2649, 19.0238), ProviderId::Imgw), // Katowice
+            ((45.815, 15.9819), ProviderId::Dhmz),  // Zagreb
+            ((43.5081, 16.4402), ProviderId::Dhmz), // Split
+            ((45.3267, 14.4422), ProviderId::Dhmz), // Rijeka
+            ((42.6507, 18.0944), ProviderId::Dhmz), // Dubrovnik
+            ((43.1729, 16.4419), ProviderId::Dhmz), // Hvar
+            ((46.5547, 15.6446), ProviderId::Arso), // Maribor
+            ((46.0569, 14.5058), ProviderId::Arso), // Ljubljana
+            ((45.5481, 13.7302), ProviderId::Arso), // Koper
+            ((46.6894, 15.9886), ProviderId::GeoSphere), // Bad Radkersburg, Austria
+            ((45.6495, 13.7768), ProviderId::Dpc), // Trieste
+            ((46.6247, 14.3053), ProviderId::GeoSphere), // Klagenfurt
+            ((46.3044, 16.3378), ProviderId::Dhmz), // Varaždin
+            ((64.1466, -21.9426), ProviderId::Imo), // Reykjavik
+            ((65.6885, -18.1262), ProviderId::Imo), // Akureyri
+            ((63.4427, -20.2734), ProviderId::Imo), // Vestmannaeyjar
+            // Belgium, Estonia, Romania and Italy.
+            ((50.8503, 4.3517), ProviderId::Rmi), // Brussels
+            ((51.2194, 4.4025), ProviderId::Rmi), // Antwerp
+            ((50.6326, 5.5797), ProviderId::Rmi), // Liege
+            ((51.0543, 3.7174), ProviderId::Rmi), // Ghent
+            ((51.2093, 3.2247), ProviderId::Rmi), // Bruges
+            ((51.2154, 2.9286), ProviderId::Rmi), // Ostend
+            ((49.6833, 5.8167), ProviderId::Rmi), // Arlon, border
+            ((50.8514, 5.6910), ProviderId::OpenMeteo), // Maastricht
+            ((50.7753, 6.0839), ProviderId::Dwd), // Aachen
+            ((50.6292, 3.0573), ProviderId::OpenMeteo), // Lille
+            ((49.6116, 6.1319), ProviderId::MeteoLux), // Luxembourg
+            ((59.4370, 24.7536), ProviderId::Ilmateenistus), // Tallinn
+            ((58.3776, 26.7290), ProviderId::Ilmateenistus), // Tartu
+            ((58.3859, 24.4971), ProviderId::Ilmateenistus), // Pärnu
+            ((59.3772, 28.1903), ProviderId::Ilmateenistus), // Narva, border
+            ((58.2481, 22.5039), ProviderId::Ilmateenistus), // Kuressaare, Saaremaa
+            ((58.9989, 22.7469), ProviderId::Ilmateenistus), // Kärdla, Hiiumaa
+            ((57.7778, 26.0473), ProviderId::Ilmateenistus), // Valga, border
+            ((56.9496, 24.1052), ProviderId::OpenMeteo), // Riga
+            ((57.8194, 28.3318), ProviderId::OpenMeteo), // Pskov
+            ((57.8636, 24.3586), ProviderId::OpenMeteo), // Ainaži, Latvia
+            ((44.4268, 26.1025), ProviderId::Anm), // Bucharest
+            ((46.7712, 23.6236), ProviderId::Anm), // Cluj-Napoca
+            ((45.7489, 21.2087), ProviderId::Anm), // Timișoara
+            ((47.1585, 27.6014), ProviderId::Anm), // Iași, border
+            ((44.1598, 28.6348), ProviderId::Anm), // Constanța, coast
+            ((45.6427, 25.5887), ProviderId::Anm), // Brașov
+            ((47.0465, 21.9189), ProviderId::Anm), // Oradea
+            ((43.9037, 25.9699), ProviderId::Anm), // Giurgiu, border
+            ((47.0105, 28.8638), ProviderId::OpenMeteo), // Chișinău
+            ((47.4979, 19.0402), ProviderId::OpenMeteo), // Budapest
+            ((44.7866, 20.4489), ProviderId::OpenMeteo), // Belgrade
+            ((42.6977, 23.3219), ProviderId::OpenMeteo), // Sofia
+            ((48.2921, 25.9358), ProviderId::OpenMeteo), // Chernivtsi
+            ((41.9028, 12.4964), ProviderId::Dpc), // Rome
+            ((45.4642, 9.1900), ProviderId::Dpc), // Milan
+            ((40.8518, 14.2681), ProviderId::Dpc), // Naples
+            ((45.0703, 7.6869), ProviderId::Dpc), // Turin
+            ((38.1157, 13.3615), ProviderId::Dpc), // Palermo, Sicily
+            ((39.2238, 9.1217), ProviderId::Dpc), // Cagliari, Sardinia
+            ((41.1171, 16.8719), ProviderId::Dpc), // Bari
+            ((45.4408, 12.3155), ProviderId::Dpc), // Venice
+            ((43.7696, 11.2558), ProviderId::Dpc), // Florence
+            ((45.6495, 13.7768), ProviderId::Dpc), // Trieste, border
+            ((45.5481, 13.7302), ProviderId::Arso), // Koper
+            ((43.7102, 7.2620), ProviderId::OpenMeteo), // Nice
+            ((46.0037, 8.9511), ProviderId::MeteoSwiss), // Lugano
+            ((45.8320, 9.0240), ProviderId::MeteoSwiss), // Chiasso, border
+            ((46.23315, 10.14168), ProviderId::MeteoSwiss), // Campocologno, border
+            ((45.970, 8.971), ProviderId::Dpc), // Campione d'Italia, Italian enclave
+            ((47.2692, 11.4041), ProviderId::GeoSphere), // Innsbruck
+            ((59.3736, 28.2153), ProviderId::OpenMeteo), // Ivangorod, Russia
+            ((35.8989, 14.5146), ProviderId::OpenMeteo), // Valletta
+            // Hong Kong and Singapore.
+            ((22.282, 114.158), ProviderId::Hko), // Central
+            ((22.298, 114.172), ProviderId::Hko), // Tsim Sha Tsui
+            ((22.402, 114.210), ProviderId::Hko), // Sha Tin
+            ((22.446, 114.183), ProviderId::Hko), // Tai Po
+            ((22.409, 113.965), ProviderId::Hko), // Tuen Mun
+            ((22.289, 113.942), ProviderId::Hko), // Tung Chung
+            ((22.214, 114.215), ProviderId::Hko), // Stanley
+            ((22.376, 114.274), ProviderId::Hko), // Sai Kung
+            ((22.543, 114.058), ProviderId::OpenMeteo), // Shenzhen
+            ((22.199, 113.544), ProviderId::OpenMeteo), // Macau
+            ((1.352, 103.820), ProviderId::Nea), // Singapore
+            ((1.326, 103.737), ProviderId::Nea), // Jurong East
+            ((1.357, 103.987), ProviderId::Nea), // Changi
+            ((1.249, 103.830), ProviderId::Nea), // Sentosa
+            ((1.294, 103.618), ProviderId::Nea), // Tuas
+            ((1.401, 103.904), ProviderId::Nea), // Punggol
+            ((1.493, 103.741), ProviderId::OpenMeteo), // Johor Bahru
+            ((1.120, 104.030), ProviderId::OpenMeteo), // Batam
         ];
         for ((lat, lon), want) in cases {
             assert_eq!(resolve(lat, lon), want, "{lat},{lon}");
@@ -215,6 +344,9 @@ mod tests {
             ((41.900, 12.500), Some("IT")),  // Rome
             ((51.507, -0.128), Some("GB")),  // London
             ((50.075, 14.437), Some("CZ")),  // Prague
+            ((45.815, 15.982), Some("HR")),  // Zagreb
+            ((46.057, 14.506), Some("SI")),  // Ljubljana
+            ((64.147, -21.943), Some("IS")), // Reykjavik
             ((52.230, 21.010), Some("PL")),  // Warsaw
             ((47.377, 8.542), Some("CH")),   // Zurich
             ((53.350, -6.260), Some("IE")),  // Dublin
@@ -222,6 +354,14 @@ mod tests {
             ((64.181, -51.694), Some("GL")), // Nuuk (provider ring, no feed)
             ((40.713, -74.006), Some("US")), // provider ring
             ((37.740, -25.670), Some("PT")), // Ponta Delgada, coast tolerance
+            ((54.687, 25.283), Some("LT")),  // Vilnius
+            ((49.612, 6.132), Some("LU")),   // Luxembourg City
+            ((50.850, 4.352), Some("BE")),   // Brussels
+            ((59.437, 24.754), Some("EE")),  // Tallinn
+            ((44.427, 26.103), Some("RO")),  // Bucharest
+            ((41.903, 12.496), Some("IT")),  // Rome
+            ((22.282, 114.158), Some("HK")), // Hong Kong
+            ((1.352, 103.820), Some("SG")),  // Singapore
             ((35.680, 139.690), None),       // Tokyo, no ring near
             ((0.0, -30.0), None),            // mid-Atlantic
         ];

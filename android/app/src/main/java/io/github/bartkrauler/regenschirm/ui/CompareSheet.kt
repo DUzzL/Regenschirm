@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -28,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.bartkrauler.regenschirm.core.weatherIconRes
@@ -80,7 +84,37 @@ private fun PlaceCompareRow(place: FfiPlaceComparison, tr: (String) -> String) {
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = place.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = place.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (place.alertCount > 0u) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        val badgeColor = when {
+                            place.hasCivilAlert -> MaterialTheme.colorScheme.error
+                            place.maxAlertSeverity == "extreme" -> Color(0xFFE01B24)
+                            place.maxAlertSeverity == "severe" -> Color(0xFFFF7800)
+                            place.maxAlertSeverity == "moderate" -> Color(0xFFF6D32D)
+                            else -> Color(0xFF3584E4)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = badgeColor.copy(alpha = 0.28f),
+                            modifier = Modifier.semantics {
+                                contentDescription = "${place.alertCount} · ${tr("Warnings")}"
+                            },
+                        ) {
+                            Text(
+                                text = place.alertCount.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
                 val sub = listOfNotNull(place.tempText, place.condition).joinToString(" · ")
                 if (sub.isNotBlank()) {
                     Text(

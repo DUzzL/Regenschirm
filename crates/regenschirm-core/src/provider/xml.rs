@@ -3,12 +3,57 @@
 //! MeteoAlarm's `cap:`-prefixed legacy Atom feeds.
 
 pub(crate) fn unescape(s: &str) -> String {
-    s.replace("&lt;", "<")
+    let named = s
+        .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&")
+        .replace("&apos;", "'");
+    // Numeric references first: `&amp;#244;` must stay the literal text "&#244;".
+    decode_numeric(&named).replace("&amp;", "&")
+}
+
+/// Decode `&#NNN;` and `&#xHH;` character references; unknown ones stay literal.
+fn decode_numeric(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find("&#") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let (radix, digits) = match after.strip_prefix(['x', 'X']) {
+            Some(hex) => (16, hex),
+            None => (10, after),
+        };
+        let decoded = digits.find(';').and_then(|end| {
+            let code = u32::from_str_radix(&digits[..end], radix).ok()?;
+            Some((char::from_u32(code)?, end))
+        });
+        match decoded {
+            Some((ch, end)) => {
+                out.push(ch);
+                rest = &digits[end + 1..];
+            }
+            None => {
+                out.push_str("&#");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// All `start..end` blocks in order; the delimiters are included in each slice.
+pub(crate) fn blocks<'a>(xml: &'a str, start: &str, end: &str) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(open) = rest.find(start) {
+        let segment = &rest[open..];
+        let Some(close) = segment.find(end) else { break };
+        let block_end = close + end.len();
+        out.push(&segment[..block_end]);
+        rest = &segment[block_end..];
+    }
+    out
 }
 
 fn open_tag(block: &str, tag: &str) -> Option<(usize, usize)> {
@@ -79,5 +124,10 @@ mod tests {
         let ring = polygon_ring("53.1,4.8 53.2,4.9 nope");
         assert_eq!(ring.len(), 2);
         assert_eq!(ring[0], (53.1, 4.8));
+        assert_eq!(blocks("a<x>1</x>b<x>2</x>", "<x>", "</x>"), vec!["<x>1</x>", "<x>2</x>"]);
+        // Numeric character references (decimal and hex) are decoded once.
+        assert_eq!(unescape("C&#244;te &#x26; &#39;"), "Côte & '");
+        assert_eq!(unescape("&amp;#244;"), "&#244;", "double-escaped text stays literal");
+        assert_eq!(unescape("&#xD800; &#xZZ;"), "&#xD800; &#xZZ;", "invalid references stay literal");
     }
 }

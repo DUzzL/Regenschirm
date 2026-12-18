@@ -570,8 +570,15 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
                         c.settings.notifications_enabled() && c.settings.boolean("background-granted"),
                     );
                 }
-            } else if key == "language" || key == "location-mode" || key.starts_with("city-") {
+            } else if key == "language" {
                 c.sync_widget_config(None);
+            } else if key == "location-mode" || key.starts_with("city-") {
+                c.sync_widget_config(None);
+                // A place chosen elsewhere (e.g. a GNOME search result) must
+                // load in this window too.
+                if c.settings.string("location-mode") == "city" {
+                    c.schedule_resolve();
+                }
             } else if key == "show-state" || key == "show-country" {
                 let (place, hint, country, automatic, have_location, lat, lon) = {
                     let s = c.state.borrow();
@@ -897,8 +904,9 @@ fn location_popover(
                             crate::cache::save("current", lat, lon, &cur);
                             any = true;
                         }
-                        if let Ok(al) = regenschirm_core::provider::alerts(lat, lon, &tz) {
-                            crate::cache::save("alerts", lat, lon, &al);
+                        if regenschirm_core::provider::alerts_cached(
+                            crate::cache::instance(), lat, lon, &tz,
+                        ).is_ok() {
                             any = true;
                         }
                     }
@@ -946,7 +954,7 @@ fn fill_saved(list: &gtk::ListBox, container: &gtk::Box, settings: &Settings, un
     let saved = location::parse_saved(&settings.string("saved-locations"));
     container.set_visible(!saved.is_empty());
 
-    let now_utc = chrono::Utc::now();
+    let mut warning_icons: Vec<(f64, f64, gtk::Image)> = Vec::new();
     for place in saved {
         let row = gtk::ListBoxRow::new();
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -956,7 +964,6 @@ fn fill_saved(list: &gtk::ListBox, container: &gtk::Box, settings: &Settings, un
         content.set_margin_end(6);
 
         let cached_cur = crate::cache::load::<api::CurrentResponse>("current", place.lat, place.lon, 30 * 60);
-        let cached_alerts = crate::cache::load::<api::AlertsResponse>("alerts", place.lat, place.lon, 30 * 60);
 
         let icon = if let Some((ref cur, _)) = cached_cur {
             gtk::Image::from_icon_name(super::weather_icon(cur.weather.icon.as_deref()))
@@ -981,15 +988,13 @@ fn fill_saved(list: &gtk::ListBox, container: &gtk::Box, settings: &Settings, un
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         content.append(&label);
 
-        if let Some((ref al, _)) = cached_alerts {
-            if super::alerts::visible_alerts(al, now_utc).iter().any(|a| !a.is_cancel) {
-                let warn_icon = gtk::Image::from_icon_name("warning-symbolic");
-                warn_icon.set_pixel_size(14);
-                warn_icon.add_css_class("warning");
-                warn_icon.set_valign(gtk::Align::Center);
-                content.append(&warn_icon);
-            }
-        }
+        let warn_icon = gtk::Image::from_icon_name("warning-symbolic");
+        warn_icon.set_pixel_size(14);
+        warn_icon.add_css_class("warning");
+        warn_icon.set_valign(gtk::Align::Center);
+        warn_icon.set_visible(false);
+        content.append(&warn_icon);
+        warning_icons.push((place.lat, place.lon, warn_icon));
 
         let selected = settings.string("location-mode") == "city"
             && (settings.double("city-lat") - place.lat).abs() < 0.01
@@ -1032,6 +1037,32 @@ fn fill_saved(list: &gtk::ListBox, container: &gtk::Box, settings: &Settings, un
             location::remove_saved(&mut saved, &place);
             settings.set_string("saved-locations", &location::serialize_saved(&saved));
             fill_saved(&list, &container, &settings, &units);
+        });
+    }
+    if !warning_icons.is_empty() {
+        let lookups: Vec<(f64, f64)> = warning_icons.iter().map(|(lat, lon, _)| (*lat, *lon)).collect();
+        glib::MainContext::default().spawn_local(async move {
+            let statuses = gio::spawn_blocking(move || {
+                let now = chrono::Utc::now();
+                lookups
+                    .into_iter()
+                    .map(|(lat, lon)| {
+                        regenschirm_core::provider::cached_alerts(
+                            crate::cache::instance(), lat, lon, 30 * 60,
+                        )
+                        .is_some_and(|(alerts, _)| {
+                            super::alerts::visible_alerts(&alerts, now)
+                                .iter()
+                                .any(|a| !a.is_cancel)
+                        })
+                    })
+                    .collect::<Vec<bool>>()
+            })
+            .await
+            .unwrap_or_default();
+            for ((_, _, icon), warning) in warning_icons.into_iter().zip(statuses) {
+                icon.set_visible(warning);
+            }
         });
     }
 }
@@ -1396,6 +1427,7 @@ impl Ctx {
             s.t_air = None; s.t_uv = None; s.t_sun = None; s.t_pressure = None;
             s.t_pollen = None; s.t_biowetter = None; s.t_fire_danger = None;
             s.t_flood = None; s.t_aurora = None; s.t_climate = None; s.t_report = None;
+            s.t_aurora_ok = None; s.t_report_ok = None;
             s.air_error_shown = false; s.sun_error_shown = false;
             s.offline_toast_shown = false;
         }
@@ -1547,18 +1579,21 @@ impl Ctx {
             s.weather = Some(value);
             s.t_weather = Some(saved);
         }
-        cached!("alerts", api::AlertsResponse, |s, v, t| {
+        if let Some((value, saved)) = regenschirm_core::provider::cached_alerts(
+            crate::cache::instance(), lat, lon, ttl,
+        ) {
             // Offline fallback only: the cached DWD area name can stand in until
             // reverse geocoding resolves the main place name.
+            let mut s = self.state.borrow_mut();
             if s.automatic && !s.place_resolved && (s.place.is_empty() || s.place == tr("My location")) {
-                if let Some(place) = place_from_alerts(true, &v) {
+                if let Some(place) = place_from_alerts(true, &value) {
                     s.place = location::clean_area_name(&place);
                 }
             }
-            s.report_state = v.location.as_ref().and_then(|l| l.state.clone());
-            s.alerts = Some(v);
-            s.t_alerts = Some(t);
-        });
+            s.report_state = value.location.as_ref().and_then(|l| l.state.clone());
+            s.alerts = Some(value);
+            s.t_alerts = Some(saved);
+        }
         cached!("air", air::AirResponse, |s, v, t| {
             s.air = Some(v);
             s.t_air = Some(t);
@@ -1594,6 +1629,9 @@ impl Ctx {
         cached!("aurora", regenschirm_core::aurora::AuroraReport, |s, v, t| {
             s.aurora = Some(v);
             s.t_aurora = Some(t);
+            // A cached value is only "ok" until it ages; a failed refresh must
+            // be able to drop old cached text instead of keeping it forever.
+            s.t_aurora_ok = Some(t);
         });
         if let Some(normals) = regenschirm_core::climate::load_cached(crate::cache::instance(), lat, lon) {
             let mut s = self.state.borrow_mut();
@@ -1603,6 +1641,7 @@ impl Ctx {
         cached!("report", report::DwdReport, |s, v, t| {
             s.report = Some(v);
             s.t_report = Some(t);
+            s.t_report_ok = Some(t);
         });
         self.render_all();
     }
@@ -1640,7 +1679,11 @@ impl Ctx {
                 let s = c.state.borrow();
                 (s.have_location, s.lat, s.lon)
             };
-            if !have_location || (loc.lat - lat).abs() > 0.01 || (loc.lon - lon).abs() > 0.01 {
+            let moved = (loc.lat - lat).abs() > 0.01 || (loc.lon - lon).abs() > 0.01;
+            let warning_moved = have_location
+                && !moved
+                && regenschirm_core::provider::warning_region_changed(lat, lon, loc.lat, loc.lon);
+            if !have_location || moved || warning_moved {
                 let place = loc.city.unwrap_or_else(|| tr("My location"));
                 c.set_location(loc.lat, loc.lon, place, true, loc.ip);
             } else if refresh_if_same {
@@ -1812,6 +1855,9 @@ impl Ctx {
             map: map_visible,
             horizon_extend: s.weather.as_ref().is_some_and(|w| w.days4_10_open_meteo),
             flood: s.flood.is_some(),
+            flood_source: s.flood.as_ref().and_then(|_| {
+                regenschirm_core::flood::attribution_for(s.lat, s.lon)
+            }),
             hourly_open_meteo: s.weather.as_ref().is_some_and(|w| w.hourly_open_meteo),
             aurora: s.aurora.as_ref().is_some_and(|r| r.relevant()),
             confidence: self.settings.boolean("confidence-band")
@@ -1879,7 +1925,7 @@ impl Ctx {
             self.hourly.update(&w.weather, confidence, &units);
             self.daily.update(&w, w.days4_10_open_meteo, &units);
         }
-        if let Some(a) = &s.alerts { self.alerts.update(a, &units); }
+        if let Some(a) = &s.alerts { self.alerts.update(a, &units, &self.toast); }
         self.set_place(
             &s.place,
             s.place_state.as_deref().or(s.report_state.as_deref()),
@@ -2115,14 +2161,15 @@ impl Ctx {
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || {
-                let resp = regenschirm_core::provider::alerts(lat, lon, &tz)?;
+                let resp = regenschirm_core::provider::alerts_cached(
+                    crate::cache::instance(), lat, lon, &tz,
+                )?;
                 Ok::<_, String>(resp)
             }).await;
             c.fetch_gen.finish(&c.fetch_gen.alerts_flying, generation);
             if c.fetch_gen.alerts.get() != generation { return; }
             match res {
                 Ok(Ok(resp)) => {
-                    crate::cache::save("alerts", lat, lon, &resp);
                     let new_state = resp.location.as_ref().and_then(|l| l.state.clone());
                     let (units, place, hint, country, refetch_report) = {
                         let mut s = c.state.borrow_mut();
@@ -2158,7 +2205,7 @@ impl Ctx {
                         let widget_raw = { widget_place(&c.state.borrow()) };
                         c.sync_widget_config(Some((lat, lon, widget_raw.as_str())));
                     }
-                    c.alerts.update(&resp, &units);
+                    c.alerts.update(&resp, &units, &c.toast);
                     c.apply_weather_bg();
                     c.render_current();
                     if refetch_report {
@@ -2179,7 +2226,7 @@ impl Ctx {
                     if had {
                         let alerts = c.state.borrow().alerts.clone();
                         if let Some(alerts) = alerts {
-                            c.alerts.update(&alerts, &units);
+                            c.alerts.update(&alerts, &units, &c.toast);
                         }
                         c.apply_weather_bg();
                         c.render_current();
@@ -2893,5 +2940,32 @@ mod tests {
             serde_json::from_str(include_str!("../../tests/fixtures/alerts.json")).unwrap();
         assert_eq!(place_from_alerts(true, &alerts).as_deref(), Some("Berl. - Mitte"));
         assert_eq!(place_from_alerts(false, &alerts), None);
+    }
+
+    #[test]
+    fn fetch_gen_coalesces_supersedes_and_invalidates() {
+        let fetch_gen = FetchGen::default();
+        let (counter, flying) = (&fetch_gen.current, &fetch_gen.current_flying);
+
+        // First begin starts generation 1; a second begin while it flies is dropped.
+        assert_eq!(fetch_gen.begin(counter, flying), Some(1));
+        assert_eq!(fetch_gen.begin(counter, flying), None);
+        fetch_gen.finish(flying, 1);
+        assert_eq!(flying.get(), None);
+
+        // A supersede always starts a newer generation, even mid-flight.
+        assert_eq!(fetch_gen.begin(counter, flying), Some(2));
+        assert_eq!(fetch_gen.begin_supersede(counter, flying), Some(3));
+        // The superseded request's late finish must not clear the new flight.
+        fetch_gen.finish(flying, 2);
+        assert_eq!(flying.get(), Some(3));
+
+        // invalidate bumps every generation and clears the flight.
+        fetch_gen.invalidate();
+        assert_eq!(counter.get(), 4);
+        assert_eq!(flying.get(), None);
+        // A late finish for the invalidated request is ignored too.
+        fetch_gen.finish(flying, 3);
+        assert_eq!(flying.get(), None);
     }
 }

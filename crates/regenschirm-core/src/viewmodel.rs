@@ -192,16 +192,36 @@ pub fn description_for(kind: MetricKind, provider: Option<crate::provider::Provi
     if kind == MetricKind::Pollen && provider == Some(crate::provider::ProviderId::MeteoSwiss) {
         return tr("The MeteoSwiss pollen stations measure airborne pollen concentrations for seven species. The tile maps the latest daily average to a load class; it is an orientation, not a medical diagnosis.");
     }
-    if kind == MetricKind::Flood && provider == Some(crate::provider::ProviderId::Imgw) {
-        return tr("The nearest IMGW-PIB river gauge, shown only while the water level reaches the official warning threshold. The value is the water level at the gauge, not a forecast.");
+    if kind == MetricKind::Biowetter && provider == Some(crate::provider::ProviderId::Dhmz) {
+        return tr("DHMZ publishes a daily biometeorological forecast for five Croatian regions. It describes how the weather may affect sensitive people; it is not medical advice.");
+    }
+    if kind == MetricKind::FireDanger {
+        match provider {
+            Some(crate::provider::ProviderId::Dhmz) => return tr("DHMZ publishes a daily forest fire danger index for Croatia on a five-level scale from 1 (very low) to 5 (very high)."),
+            Some(crate::provider::ProviderId::Smhi) => return tr("SMHI publishes the Swedish forest fire danger index (FWIF) on a five-level scale from 1 (very low) to 5 (very high)."),
+            _ => {}
+        }
+    }
+    if kind == MetricKind::Flood {
+        return match provider {
+            Some(crate::provider::ProviderId::Imgw) => tr("The nearest IMGW-PIB river gauge, shown only while the water level reaches the official warning threshold. The value is the water level at the gauge, not a forecast."),
+            Some(crate::provider::ProviderId::Nws) => tr("The nearest NOAA NWPS river gauge, shown only while it reports an active flood category. The value is the water level at the gauge, not a forecast."),
+            Some(crate::provider::ProviderId::OpenMeteo) => tr("The nearest river gauge, shown only while an official flood warning or high-water threshold applies in your area. The value is the water level at the gauge, not a forecast."),
+            _ => description(kind),
+        };
     }
     description(kind)
 }
 
 /// Provider-aware "good to know" text (see `description_for`).
 pub fn good_to_know_for(kind: MetricKind, provider: Option<crate::provider::ProviderId>) -> String {
-    if kind == MetricKind::Flood && provider == Some(crate::provider::ProviderId::Imgw) {
-        return tr("IMGW-PIB warning and alarm thresholds are official hydrological thresholds. Follow regional flood warnings and instructions in an emergency.");
+    if kind == MetricKind::Flood {
+        return match provider {
+            Some(crate::provider::ProviderId::Imgw) => tr("IMGW-PIB warning and alarm thresholds are official hydrological thresholds. Follow regional flood warnings and instructions in an emergency."),
+            Some(crate::provider::ProviderId::Nws) => tr("NOAA flood categories and forecasts come from the National Water Prediction Service. Follow local emergency instructions in an emergency."),
+            Some(crate::provider::ProviderId::OpenMeteo) => tr("Flood warnings come from the national flood service. Follow regional flood warnings and instructions in an emergency."),
+            _ => good_to_know(kind),
+        };
     }
     good_to_know(kind)
 }
@@ -460,7 +480,7 @@ pub fn source_text_for(kind: MetricKind, has_official_uv: bool, provider: Option
     use crate::provider::ProviderId;
     if let Some(id) = provider.filter(|id| *id != ProviderId::Dwd) {
         return match kind {
-            MetricKind::Pressure if id == ProviderId::OpenMeteo => {
+            MetricKind::Pressure if matches!(id, ProviderId::OpenMeteo | ProviderId::Dpc) => {
                 tr("Open-Meteo; regional analysis: Open-Meteo")
             }
             MetricKind::Pressure => tr_fmt(
@@ -472,15 +492,15 @@ pub fn source_text_for(kind: MetricKind, has_official_uv: bool, provider: Option
                 &[("provider", id.display_name())],
             ),
             MetricKind::UvIndex | MetricKind::AirQuality => "Open-Meteo (CAMS)".to_string(),
-            MetricKind::Sun | MetricKind::Moon => "sunrise-sunset.org".to_string(),
-            MetricKind::Flood => {
-                if id == ProviderId::Imgw {
-                    "IMGW-PIB".to_string()
-                } else {
-                    "PEGELONLINE (WSV)".to_string()
-                }
-            }
+            MetricKind::Sun | MetricKind::Moon => tr("Local astronomical calculation"),
+            MetricKind::Flood => match id {
+                ProviderId::Imgw => "IMGW-PIB".to_string(),
+                ProviderId::Nws => "NOAA NWPS".to_string(),
+                ProviderId::OpenMeteo => tr("Regional flood service"),
+                _ => "PEGELONLINE (WSV)".to_string(),
+            },
             MetricKind::Aurora => "NOAA SWPC".to_string(),
+            _ if id == ProviderId::Dpc => "Open-Meteo".to_string(),
             _ => id.display_name().to_string(),
         };
     }
@@ -494,7 +514,7 @@ pub fn source_text_for(kind: MetricKind, has_official_uv: bool, provider: Option
             }
         }
         MetricKind::AirQuality => "Open-Meteo (CAMS)".to_string(),
-        MetricKind::Sun | MetricKind::Moon => "sunrise-sunset.org".to_string(),
+        MetricKind::Sun | MetricKind::Moon => tr("Local astronomical calculation"),
         MetricKind::Pollen | MetricKind::Biowetter | MetricKind::FireDanger => tr("Deutscher Wetterdienst (DWD)"),
         MetricKind::Flood => "PEGELONLINE (WSV)".to_string(),
         MetricKind::Aurora => "NOAA SWPC".to_string(),
@@ -702,7 +722,7 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
         if let Some(report) = input.flood {
             m.current_rows = vec![
                 (tr("Station"), format!("{} · {}", report.station, report.water)),
-                (tr("Level"), format!("{:.0} {}", report.level, report.unit)),
+                (tr("Level"), report.format_level(units)),
                 (tr("Updated"), report.updated.clone()),
             ];
         }
@@ -805,8 +825,9 @@ pub fn next_48(records: &[WeatherRecord], now: DateTime<FixedOffset>) -> Vec<Wea
         - chrono::Duration::minutes(now.minute() as i64)
         - chrono::Duration::seconds(now.second() as i64)
         - chrono::Duration::nanoseconds(now.nanosecond() as i64);
+    let end = hour + chrono::Duration::hours(48);
     records.iter()
-        .filter(|r| api::parse_ts(&r.timestamp).is_none_or(|ts| ts >= hour))
+        .filter(|r| api::parse_ts(&r.timestamp).is_none_or(|ts| ts >= hour && ts < end))
         .take(48)
         .cloned()
         .collect()
@@ -1267,6 +1288,29 @@ mod tests {
     }
 
     #[test]
+    fn the_chart_stops_after_48_hours_for_six_hourly_records() {
+        let start = api::parse_ts("2026-12-18T06:00:00+01:00").unwrap();
+        let records: Vec<_> = (0..23)
+            .map(|step| record_at(&(start + chrono::Duration::hours(step * 6)).to_rfc3339()))
+            .collect();
+        let now = api::parse_ts("2026-12-18T08:00:00+01:00").unwrap();
+        let shown = next_48(&records, now);
+        assert_eq!(shown.len(), 8);
+        let end = api::parse_ts("2026-12-20T08:00:00+01:00").unwrap();
+        assert!(shown.iter().all(|r| api::parse_ts(&r.timestamp).unwrap() < end));
+    }
+
+    #[test]
+    fn fire_danger_description_matches_provider() {
+        let dhmz = super::description_for(
+            MetricKind::FireDanger,
+            Some(crate::provider::ProviderId::Dhmz),
+        );
+        assert!(dhmz.contains("DHMZ"), "{dhmz}");
+        assert!(!dhmz.contains("DWD"), "{dhmz}");
+    }
+
+    #[test]
     fn hour_summary_keeps_the_probability_without_an_amount() {
         let mut record = record();
         record.precipitation = None;
@@ -1532,6 +1576,15 @@ mod tests {
         assert_eq!(
             source_text_for(MetricKind::Wind, false, Some(ProviderId::Smhi)),
             "SMHI"
+        );
+        // DPC has no stations: current values are Open-Meteo, not Radar-DPC.
+        assert_eq!(
+            source_text_for(MetricKind::Wind, false, Some(ProviderId::Dpc)),
+            "Open-Meteo"
+        );
+        assert_eq!(
+            source_text_for(MetricKind::Pressure, false, Some(ProviderId::Dpc)),
+            tr("Open-Meteo; regional analysis: Open-Meteo")
         );
         assert!(source_text_for(MetricKind::Pressure, false, Some(ProviderId::Dwd))
             .contains("DWD via Bright Sky"));

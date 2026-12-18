@@ -71,6 +71,7 @@ impl Settings {    pub fn new() -> Self {
             radar_coverage: self.string("radar-coverage"),
             notify_warnings: self.boolean("notify-warnings"),
             notify_warning_min_severity: self.string("notify-warning-min-severity"),
+            notify_saved_places: self.boolean("notify-saved-places"),
             notify_rain: self.boolean("notify-rain"),
             notify_storms: self.boolean("notify-storms"),
             notify_pollen: self.boolean("notify-pollen"),

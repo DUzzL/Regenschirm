@@ -487,6 +487,7 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<crate::api::AlertsResponse> {
                 area_desc: area.area_name.as_ref()
                     .and_then(|a| a.en.clone().or_else(|| a.sv.clone())),
                 sender_name: Some("SMHI".to_string()),
+                url: None,
                 is_cancel: false,
             });
         }
@@ -533,9 +534,12 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
                     .unwrap_or_default(),
                 description: ibww_desc(area, "INCIDENT").unwrap_or_default(),
                 instruction: ibww_desc(area, "AFFECT"),
+                onset: None,
                 expires: area.approximate_end.as_deref()
                     .map(|ts| crate::provider::to_local_rfc3339(ts, ProviderId::Smhi, lat, lon)),
                 polygons: polys,
+                hit_iso: None,
+                hit_emma_ids: Vec::new(),
             });
         }
     }
@@ -701,6 +705,7 @@ fn parse_sr_feed(body: &str, lat: f64, lon: f64) -> ApiResult<Vec<crate::api::Al
                 .and_then(|i| i.area.first())
                 .and_then(|ar| ar.area_desc.clone()),
             sender_name: Some("Sveriges Radio / Krisinformation".to_string()),
+            url: None,
             is_cancel: false,
         });
     }

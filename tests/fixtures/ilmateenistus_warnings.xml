@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<warnings>
+  <warning>
+    <timestamp>1797559869</timestamp>
+    <area_est>Harju maakond</area_est>
+    <area_eng>Harju County</area_eng>
+    <content_est>Udu. 2026-12-18 04:00 - 2026-12-18 16:00</content_est>
+    <content_eng>Fog 2026-12-18 04:00 - 2026-12-18 16:00</content_eng>
+  </warning>
+  <warning>
+    <timestamp>1797560409</timestamp>
+    <area_est>Ida-Viru maakond</area_est>
+    <area_eng>Ida-Viru County</area_eng>
+    <content_est>Udu. 2026-12-18 04:00 - 2026-12-18 18:00</content_est>
+    <content_eng>Fog. 2026-12-18 04:00 - 2026-12-18 18:00</content_eng>
+  </warning>
+</warnings>

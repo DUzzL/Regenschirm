@@ -79,6 +79,7 @@ internal object Keys {
     val radarCoverage = stringPreferencesKey("radar_coverage")
     val notifyWarnings = booleanPreferencesKey("notify_warnings")
     val notifyWarningMinSeverity = stringPreferencesKey("notify_warning_min_severity")
+    val notifySavedPlaces = booleanPreferencesKey("notify_saved_places")
     val notifyRain = booleanPreferencesKey("notify_rain")
     val notifyStorms = booleanPreferencesKey("notify_storms")
     val notifyPollen = booleanPreferencesKey("notify_pollen")
@@ -117,6 +118,7 @@ fun FfiAppSettings.toPreferences(): Preferences {
         Keys.radarCoverage to radarCoverage,
         Keys.notifyWarnings to notifyWarnings,
         Keys.notifyWarningMinSeverity to notifyWarningMinSeverity,
+        Keys.notifySavedPlaces to notifySavedPlaces,
         Keys.notifyRain to notifyRain,
         Keys.notifyStorms to notifyStorms,
         Keys.notifyPollen to notifyPollen,
@@ -158,6 +160,7 @@ fun ffiSettingsFrom(prefs: Preferences): FfiAppSettings {
         radarCoverage = prefs[Keys.radarCoverage] ?: d.radarCoverage,
         notifyWarnings = prefs[Keys.notifyWarnings] ?: d.notifyWarnings,
         notifyWarningMinSeverity = prefs[Keys.notifyWarningMinSeverity] ?: d.notifyWarningMinSeverity,
+        notifySavedPlaces = prefs[Keys.notifySavedPlaces] ?: d.notifySavedPlaces,
         notifyRain = prefs[Keys.notifyRain] ?: d.notifyRain,
         notifyStorms = prefs[Keys.notifyStorms] ?: d.notifyStorms,
         notifyPollen = prefs[Keys.notifyPollen] ?: d.notifyPollen,

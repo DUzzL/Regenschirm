@@ -63,6 +63,7 @@ pub fn start(app: &adw::Application, settings: Settings, background_mode: bool) 
                 key,
                 "notify-warnings"
                     | "notify-warning-min-severity"
+                    | "notify-saved-places"
                     | "notify-rain"
                     | "notify-storms"
                     | "notify-pollen"
@@ -162,6 +163,7 @@ fn check(app: &adw::Application, settings: &Settings, busy: &Rc<Cell<bool>>) {
 
 fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f64, lon: f64, key: LocKey) {
     let want_alerts = settings.boolean("notify-warnings");
+    let want_saved = want_alerts && settings.boolean("notify-saved-places");
     let want_rain = settings.boolean("notify-rain");
     let want_storms = settings.boolean("notify-storms");
     let want_pollen_switch = settings.boolean("notify-pollen");
@@ -180,12 +182,20 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
     };
     let tz_offset = *now.offset();
     let radar_coverage = settings.string("radar-coverage");
+    let saved_places = if want_saved {
+        let saved = location::parse_saved(&settings.string("saved-locations"));
+        regenschirm_core::notifications::saved_places_to_watch(&saved, lat, lon)
+    } else {
+        Vec::new()
+    };
 
     glib::MainContext::default().spawn_local(async move {
-        let (alerts, nowcast, storm_nc, pollen_rep, aurora_rep) = gio::spawn_blocking(move || {
+        let (alerts, saved_alerts, nowcast, storm_nc, pollen_rep, aurora_rep) = gio::spawn_blocking(move || {
             let utc_now = chrono::Utc::now();
             let alerts = if want_alerts {
-                match regenschirm_core::provider::alerts(lat, lon, &tz) {
+                match regenschirm_core::provider::alerts_cached(
+                    crate::cache::instance(), lat, lon, &tz,
+                ) {
                     Ok(v) => Some(v),
                     Err(e) => {
                         eprintln!("regenschirm: background alerts failed: {e}");
@@ -193,6 +203,24 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
                     }
                 }
             } else { None };
+            let saved_alerts: Vec<(regenschirm_core::location::SavedLocation, Option<regenschirm_core::api::AlertsResponse>)> =
+                if want_saved {
+                    regenschirm_core::provider::map_ordered(&saved_places, 4, |place| {
+                        let capped = regenschirm_core::provider::capabilities_for(place.lat, place.lon);
+                        let resp = if capped.warnings {
+                            match regenschirm_core::provider::alerts_cached(
+                                crate::cache::instance(), place.lat, place.lon, &tz,
+                            ) {
+                                Ok(v) => Some(v),
+                                Err(e) => {
+                                    eprintln!("regenschirm: background alerts for {} failed: {e}", place.name);
+                                    None
+                                }
+                            }
+                        } else { None };
+                        (place.clone(), resp)
+                    })
+                } else { Vec::new() };
             // Point nowcast via the provider facade (DWD radar crop,
             // GeoSphere INCA, MET Norway Nowcast).
             let nowcast = if want_rain {
@@ -237,8 +265,8 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
                     }
                 }
             } else { None };
-            (alerts, nowcast, storm_nc, pollen_rep, aurora_rep)
-        }).await.unwrap_or((None, None, None, None, None));
+            (alerts, saved_alerts, nowcast, storm_nc, pollen_rep, aurora_rep)
+        }).await.unwrap_or((None, Vec::new(), None, None, None, None));
         busy.set(false);
 
         // The user may have changed the location while the request ran; the
@@ -248,6 +276,7 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
         // A switch changed while this check was running. Its immediate check
         // was dropped, so run one more check with the new notification set.
         let switches_changed = want_alerts != settings.boolean("notify-warnings")
+            || want_saved != (want_alerts && settings.boolean("notify-saved-places"))
             || want_rain != settings.boolean("notify-rain")
             || want_storms != settings.boolean("notify-storms")
             || want_pollen_switch != settings.boolean("notify-pollen")
@@ -267,6 +296,17 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
             &app_settings, &units, chrono::Utc::now(), &today_str, chrono::Local::now().hour(),
             &place,
         );
+        let mut result = result;
+        for (saved_place, saved_resp) in saved_alerts {
+            let Some(response) = saved_resp else { continue; };
+            let saved_key = regenschirm_core::notifications::place_id(saved_place.lat, saved_place.lon);
+            let (events, seen) = regenschirm_core::notifications::check_saved_place_alerts(
+                &response, &app_settings, &units, chrono::Utc::now(),
+                &saved_key, &saved_place.name, &result.notified_alerts,
+            );
+            result.events.extend(events);
+            result.notified_alerts = seen;
+        }
         use regenschirm_core::notifications::NotificationChannel;
         let has_new_alerts = result.events.iter().any(|e| {
             matches!(

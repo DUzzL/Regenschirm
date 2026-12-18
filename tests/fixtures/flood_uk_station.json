@@ -1,0 +1,17 @@
+{
+  "notation": "2804TH",
+  "label": "Pinner, Eastcote Road",
+  "riverName": "River Pinn",
+  "lat": 51.589297,
+  "long": -0.381167,
+  "measures": [
+    {
+      "parameter": "level",
+      "unitName": "mASD",
+      "latestReading": {
+        "dateTime": "2026-12-17T19:30:00Z",
+        "value": 0.433
+      }
+    }
+  ]
+}

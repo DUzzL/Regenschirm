@@ -1,0 +1,42 @@
+[
+  {
+    "code": "kaunas",
+    "name": "Kaunas",
+    "administrativeDivision": "Kauno miesto savivaldybė",
+    "countryCode": "LT",
+    "coordinates": {
+      "latitude": 54.89821,
+      "longitude": 23.90448
+    }
+  },
+  {
+    "code": "klaipeda",
+    "name": "Klaipėda",
+    "administrativeDivision": "Klaipėdos miesto savivaldybė",
+    "countryCode": "LT",
+    "coordinates": {
+      "latitude": 55.71275,
+      "longitude": 21.13505
+    }
+  },
+  {
+    "code": "vilnius",
+    "name": "Vilnius",
+    "administrativeDivision": "Vilniaus miesto savivaldybė",
+    "countryCode": "LT",
+    "coordinates": {
+      "latitude": 54.68705,
+      "longitude": 25.28291
+    }
+  },
+  {
+    "code": "riga",
+    "name": "Riga",
+    "administrativeDivision": "",
+    "countryCode": "LV",
+    "coordinates": {
+      "latitude": 56.95,
+      "longitude": 24.11
+    }
+  }
+]

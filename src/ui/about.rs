@@ -30,7 +30,6 @@ pub fn build() -> adw::AboutDialog {
     about.add_link("FMI", "https://opendata.fmi.fi");
     about.add_link("Open-Meteo (CAMS)", "https://open-meteo.com");
     about.add_link("DWD Pollenflug", "https://www.dwd.de/DE/leistungen/pollenflug/pollenflug.html");
-    about.add_link("sunrise-sunset.org", "https://sunrise-sunset.org");
     about.add_link("OpenFreeMap", "https://openfreemap.org");
     about.add_link("OpenStreetMap", "https://www.openstreetmap.org/copyright");
     about.add_link("ipwho.is", "https://ipwho.is");
@@ -50,10 +49,6 @@ pub fn build() -> adw::AboutDialog {
     about.add_acknowledgement_section(
         Some(&tr("Health & environment")),
         &["Deutscher Wetterdienst (DWD)"],
-    );
-    about.add_acknowledgement_section(
-        Some(&tr("Sun and moon")),
-        &["sunrise-sunset.org"],
     );
     about.add_acknowledgement_section(
         Some(&tr("Maps")),

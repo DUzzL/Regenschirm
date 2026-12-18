@@ -2,15 +2,15 @@
 //! "already notified" state to persist. Platform adapters (GIO on Linux,
 //! Android notifications) only render the returned events.
 
-use crate::alerts::{is_civil, severity_rank, visible_alerts};
-use crate::api::{self, Alert, AlertsResponse};
+use crate::alerts::{alert_validity_text_at, is_civil, severity_rank, visible_alerts};
+use crate::api::{Alert, AlertsResponse};
 use crate::i18n::{tr, tr_fmt};
 use crate::pollen::{PollenKind, PollenLevel, PollenReport};
 use crate::radar::Nowcast;
 use crate::settings::AppSettings;
 use crate::storms::StormNowcast;
 use crate::units::Units;
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{DateTime, Utc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotificationChannel {
@@ -46,6 +46,29 @@ pub struct NotificationCheckResult {
 /// Stable place id for notification dedup: rounded like the disk cache (~1 km).
 pub fn place_id(lat: f64, lon: f64) -> String {
     format!("{lat:.2},{lon:.2}")
+}
+
+/// A saved place this close to the active location is already covered by the
+/// active-place checks and must not notify twice.
+pub const SAVED_PLACE_MIN_DISTANCE_KM: f64 = 2.0;
+
+const MAX_SEEN_ALERTS: usize = 300;
+
+/// Saved places that are far enough from the active location to need their
+/// own warning check.
+pub fn saved_places_to_watch(
+    saved: &[crate::location::SavedLocation],
+    active_lat: f64,
+    active_lon: f64,
+) -> Vec<crate::location::SavedLocation> {
+    saved
+        .iter()
+        .filter(|p| {
+            crate::pollen::distance_km(active_lat, active_lon, p.lat, p.lon)
+                >= SAVED_PLACE_MIN_DISTANCE_KM
+        })
+        .cloned()
+        .collect()
 }
 
 fn alert_key(a: &Alert) -> String {
@@ -94,6 +117,104 @@ fn alert_diff<'a>(active: Vec<&'a Alert>, seen: &[String], place: &str) -> (Vec<
 /// forgotten and re-notified when it qualifies again.
 fn all_alert_keys(resp: &AlertsResponse, now: DateTime<Utc>, place: &str) -> Vec<String> {
     visible_alerts(resp, now).iter().map(|a| scoped_alert_key(a, place)).collect()
+}
+
+/// Updated seen-key list for one place: this place's visible alerts first,
+/// preserved civil keys on a partial endpoint failure, and prior keys of other
+/// places. Trimming the tail keeps the list bounded while the current place
+/// survives.
+fn updated_seen_keys(
+    resp: &AlertsResponse,
+    prior: &[String],
+    now: DateTime<Utc>,
+    place: &str,
+) -> Vec<String> {
+    let mut seen = all_alert_keys(resp, now, place);
+    if resp.civil_failed {
+        // The civil endpoint failed for this check: keep the civil keys
+        // we already saw, otherwise its recovery re-notifies them all.
+        let civil_prefix = format!("{place}|nina:");
+        for key in prior {
+            if key.starts_with(&civil_prefix) && !seen.contains(key) {
+                seen.push(key.clone());
+            }
+        }
+    }
+    // Seen keys of other places survive this place's check, so switching back
+    // does not notify the same warnings again. Legacy unscoped keys (no '|')
+    // are dropped once.
+    let own_prefix = format!("{place}|");
+    for key in prior {
+        if !key.starts_with(&own_prefix) && key.contains('|') {
+            seen.push(key.clone());
+        }
+    }
+    seen.truncate(MAX_SEEN_ALERTS);
+    seen
+}
+
+fn alert_events(
+    new_alerts: Vec<&Alert>,
+    units: &Units,
+    now: DateTime<Utc>,
+    de: bool,
+    place_name: Option<&str>,
+    id_place: Option<&str>,
+) -> Vec<NotificationEvent> {
+    new_alerts
+        .into_iter()
+        .map(|a| {
+            let civil = is_civil(a);
+            let mut title = a.event(de);
+            if title.is_empty() { title = a.headline(de); }
+            if title.is_empty() { title = tr("Weather warning"); }
+            if let Some(name) = place_name.map(str::trim).filter(|s| !s.is_empty()) {
+                title = format!("{name}: {title}");
+            }
+            let mut body = a.headline(de);
+            if body.is_empty() { body = a.description(de); }
+            let validity = alert_validity_text_at(a, units, now);
+            if !validity.is_empty() {
+                body = if body.is_empty() { validity } else { format!("{}\n{}", body, validity) };
+            }
+            NotificationEvent {
+                channel: if civil { NotificationChannel::CivilAlerts } else { NotificationChannel::Warnings },
+                id: match id_place {
+                    Some(place) => format!("alert-{place}-{}", alert_key(a)),
+                    None => format!("alert-{}", alert_key(a)),
+                },
+                title,
+                body,
+                high_priority: civil
+                    || matches!(a.severity.as_deref(), Some("severe") | Some("extreme")),
+            }
+        })
+        .collect()
+}
+
+/// Decide notifications for one saved place, scoped to `place_key` so a
+/// warning at one place never suppresses another. Only weather/civil warnings
+/// are checked for saved places, and only when both warning notifications and
+/// the saved-places opt-in are enabled. `prior_seen` is the caller's current
+/// seen-key list; the returned list is the updated full list to persist.
+pub fn check_saved_place_alerts(
+    resp: &AlertsResponse,
+    settings: &AppSettings,
+    units: &Units,
+    now: DateTime<Utc>,
+    place_key: &str,
+    place_name: &str,
+    prior_seen: &[String],
+) -> (Vec<NotificationEvent>, Vec<String>) {
+    if !(settings.notify_warnings && settings.notify_saved_places) {
+        return (Vec::new(), prior_seen.to_vec());
+    }
+    let active = filter_alerts(resp, &settings.notify_warning_min_severity, now);
+    let (_, new) = alert_diff(active, prior_seen, place_key);
+    let seen = updated_seen_keys(resp, prior_seen, now, place_key);
+    let de = crate::i18n::lang().is_german();
+    let events = alert_events(new, units, now, de, Some(place_name), Some(place_key));
+    (events, seen)
 }
 
 /// Rain at 3 a.m. helps nobody (warnings still go out at night), and an event
@@ -156,53 +277,8 @@ pub fn check_notifications(
         if let Some(resp) = alerts {
             let active = filter_alerts(resp, &settings.notify_warning_min_severity, now);
             let (_, new) = alert_diff(active, &settings.notified_alerts, place);
-            let mut seen = all_alert_keys(resp, now, place);
-            if resp.civil_failed {
-                // The civil endpoint failed for this check: keep the civil keys
-                // we already saw, otherwise its recovery re-notifies them all.
-                let civil_prefix = format!("{place}|nina:");
-                for key in &settings.notified_alerts {
-                    if key.starts_with(&civil_prefix) && !seen.contains(key) {
-                        seen.push(key.clone());
-                    }
-                }
-            }
-            // Seen keys of other places survive this place's check, so
-            // switching back does not notify the same warnings again. Legacy
-            // unscoped keys (no '|') are dropped once.
-            let own_prefix = format!("{place}|");
-            for key in &settings.notified_alerts {
-                if !key.starts_with(&own_prefix) && key.contains('|') {
-                    seen.push(key.clone());
-                }
-            }
-            // Moving in automatic mode yields a new place id about every 1 km.
-            // Current-place keys are first, so trimming the tail only drops old
-            // places and keeps the list bounded forever.
-            const MAX_SEEN_ALERTS: usize = 300;
-            seen.truncate(MAX_SEEN_ALERTS);
-            result.notified_alerts = seen;
-            for a in new {
-                let civil = is_civil(a);
-                let mut title = a.event(de);
-                if title.is_empty() { title = a.headline(de); }
-                if title.is_empty() { title = tr("Weather warning"); }
-                let mut body = a.headline(de);
-                if body.is_empty() { body = a.description(de); }
-                if let Some(ts) = a.expires.as_deref().and_then(api::parse_ts) {
-                    let time = format!("{} {}", crate::viewmodel::weekday_short(ts.weekday()), units.clock(&ts));
-                    let until = tr_fmt("until {time}", &[("time", &time)]);
-                    body = if body.is_empty() { until } else { format!("{}\n{}", body, until) };
-                }
-                result.events.push(NotificationEvent {
-                    channel: if civil { NotificationChannel::CivilAlerts } else { NotificationChannel::Warnings },
-                    id: format!("alert-{}", alert_key(a)),
-                    title,
-                    body,
-                    high_priority: civil
-                        || matches!(a.severity.as_deref(), Some("severe") | Some("extreme")),
-                });
-            }
+            result.notified_alerts = updated_seen_keys(resp, &settings.notified_alerts, now, place);
+            result.events.extend(alert_events(new, units, now, de, None, None));
         }
     }
 
@@ -453,6 +529,7 @@ mod tests {
             external_id: None,
             area_desc: None,
             sender_name: None,
+            url: None,
             is_cancel: false,
         }
     }
@@ -546,6 +623,27 @@ mod tests {
     }
 
     #[test]
+    fn warning_notification_shows_upcoming_onset() {
+        let mut resp: AlertsResponse =
+            serde_json::from_str(include_str!("../../../tests/fixtures/alerts.json")).unwrap();
+        resp.alerts[0].onset = "2026-12-18T01:00:00+01:00".into();
+        resp.alerts[0].expires = Some("2026-12-18T23:59:00+01:00".into());
+        resp.alerts[0].severity = Some("moderate".into());
+        let mut settings = AppSettings::default();
+        settings.notify_warnings = true;
+        settings.notified_alerts.clear();
+        let now = crate::api::parse_ts("2026-12-17T20:00:00Z").unwrap().with_timezone(&Utc);
+        let r = check_notifications(
+            Some(&resp), None, None, None, None, &settings, &units(),
+            now, "2026-12-17", 21, "41.90,12.50",
+        );
+        assert_eq!(r.events.len(), 1);
+        let body = &r.events[0].body;
+        assert!(body.contains("01:00") && body.contains("23:59"), "{body}");
+        assert!(!body.contains("00:00"), "{body}");
+    }
+
+    #[test]
     fn civil_endpoint_failure_keeps_seen_civil_keys() {
         let mut resp: AlertsResponse =
             serde_json::from_str(include_str!("../../../tests/fixtures/alerts.json")).unwrap();
@@ -574,6 +672,95 @@ mod tests {
             Utc::now(), "2026-12-01", 12, "52.52,13.41",
         );
         assert_eq!(r.notified_alerts.len(), 300);
+    }
+
+    #[test]
+    fn saved_place_alerts_are_scoped_and_named() {
+        let mut resp: AlertsResponse =
+            serde_json::from_str(include_str!("../../../tests/fixtures/alerts.json")).unwrap();
+        resp.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
+        resp.alerts[0].severity = Some("moderate".into());
+        let mut settings = AppSettings::default();
+        settings.notify_warnings = true;
+        settings.notify_saved_places = true;
+        let now = Utc::now();
+        let units = units();
+
+        let (events, seen) = check_saved_place_alerts(
+            &resp, &settings, &units, now, "53.55,9.99", "Hamburg", &[],
+        );
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert!(events[0].title.starts_with("Hamburg: "), "{}", events[0].title);
+        assert!(events[0].id.starts_with("alert-53.55,9.99-"), "{}", events[0].id);
+        assert_eq!(events[0].channel, NotificationChannel::Warnings);
+        assert!(seen.iter().any(|k| k.starts_with("53.55,9.99|")));
+
+        // Same place and seen state stays quiet.
+        let (again, _) = check_saved_place_alerts(
+            &resp, &settings, &units, now, "53.55,9.99", "Hamburg", &seen,
+        );
+        assert!(again.is_empty(), "{again:?}");
+
+        // A warning at Berlin is not suppressed by Hamburg's seen keys.
+        let (berlin, seen_both) = check_saved_place_alerts(
+            &resp, &settings, &units, now, "52.52,13.41", "Berlin", &seen,
+        );
+        assert_eq!(berlin.len(), 1, "{berlin:?}");
+        assert!(berlin[0].title.starts_with("Berlin: "), "{}", berlin[0].title);
+        assert!(seen_both.iter().any(|k| k.starts_with("53.55,9.99|")));
+        assert!(seen_both.iter().any(|k| k.starts_with("52.52,13.41|")));
+
+        // Without the opt-in no saved-place alert fires.
+        settings.notify_saved_places = false;
+        let (off, unchanged) = check_saved_place_alerts(
+            &resp, &settings, &units, now, "53.55,9.99", "Hamburg", &[],
+        );
+        assert!(off.is_empty());
+        assert!(unchanged.is_empty());
+
+        // Civil alerts use the civil channel.
+        let mut civil_resp = resp.clone();
+        civil_resp.alerts[0].is_civil = Some(true);
+        let (civil, _) = check_saved_place_alerts(
+            &civil_resp, &settings_with_saved(), &units, now, "53.55,9.99", "Hamburg", &[],
+        );
+        assert_eq!(civil.len(), 1);
+        assert_eq!(civil[0].channel, NotificationChannel::CivilAlerts);
+    }
+
+    fn settings_with_saved() -> AppSettings {
+        let mut s = AppSettings::default();
+        s.notify_warnings = true;
+        s.notify_saved_places = true;
+        s
+    }
+
+    #[test]
+    fn saved_place_duplicates_near_the_active_place_are_skipped() {
+        let saved = vec![
+            crate::location::SavedLocation { name: "Berlin".into(), lat: 52.52, lon: 13.405 },
+            crate::location::SavedLocation { name: "Berlin nearby".into(), lat: 52.525, lon: 13.41 },
+            crate::location::SavedLocation { name: "Hamburg".into(), lat: 53.55, lon: 9.99 },
+        ];
+        let watched = saved_places_to_watch(&saved, 52.52, 13.405);
+        assert_eq!(watched.len(), 1);
+        assert_eq!(watched[0].name, "Hamburg");
+    }
+
+    #[test]
+    fn saved_place_alert_keys_stay_bounded() {
+        let mut resp: AlertsResponse =
+            serde_json::from_str(include_str!("../../../tests/fixtures/alerts.json")).unwrap();
+        resp.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
+        let prior: Vec<String> = (0..400)
+            .map(|i| format!("10.00,20.00|alert-{i}:minor"))
+            .collect();
+        let (_, seen) = check_saved_place_alerts(
+            &resp, &settings_with_saved(), &units(), Utc::now(),
+            "52.52,13.41", "Berlin", &prior,
+        );
+        assert_eq!(seen.len(), 300);
+        assert!(seen.first().is_some_and(|k| k.starts_with("52.52,13.41|")));
     }
 
     #[test]

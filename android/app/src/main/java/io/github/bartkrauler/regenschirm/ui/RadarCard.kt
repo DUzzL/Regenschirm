@@ -6,6 +6,15 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.view.MotionEvent
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas as ComposeCanvas
@@ -23,7 +32,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -35,6 +47,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
@@ -65,6 +79,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -139,7 +154,7 @@ private fun initMapLibre(context: Context) {
         val appContext = context.applicationContext
         val version = runCatching {
             appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
-        }.getOrNull() ?: "1.7.0"
+        }.getOrNull() ?: "1.8.0"
         val userAgent = "Regenschirm/$version (+https://github.com/bartkrauler/Regenschirm)"
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
@@ -287,10 +302,17 @@ fun RadarCard(
     }
 
     LaunchedEffect(mapShowWarnings, lat, lon, dataVersion, hasWarnings) {
-        warningsGeoJson = if (hasWarnings) {
-            withContext(Dispatchers.IO) { viewModel.warningMapGeojson() }
-        } else {
-            ""
+        if (!hasWarnings) {
+            warningsGeoJson = ""
+            return@LaunchedEffect
+        }
+        // Rebuild locally when a warning expires; no network request.
+        while (true) {
+            val geo = withContext(Dispatchers.IO) { viewModel.warningMapGeojson() }
+            warningsGeoJson = geo
+            val next = earliestWarningExpiryMillis(geo) ?: break
+            val wait = next - System.currentTimeMillis()
+            delay(wait.coerceAtLeast(0L) + 250L)
         }
     }
     LaunchedEffect(frameIndex, frameCount, dataVersion, hasStorms) {
@@ -732,10 +754,15 @@ private fun RadarMap(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val currentOnMapTap by rememberUpdatedState(onMapTap)
     var mapView by remember { mutableStateOf<MapView?>(null) }
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleReady by remember(dark) { mutableStateOf<Style?>(null) }
     var bearing by remember(dark) { mutableFloatStateOf(0f) }
+    var layersExpanded by remember { mutableStateOf(false) }
+    val anyLayer = hasRadar || hasStorms || hasWarnings || hasSatellite
+    LaunchedEffect(anyLayer) { if (!anyLayer) layersExpanded = false }
+    BackHandler(enabled = layersExpanded) { layersExpanded = false }
     // Theme flips replace the map; track destroyed views so pause/stop/destroy
     // never run twice and late async callbacks cannot touch a dead map.
     val destroyedViews = remember {
@@ -808,8 +835,13 @@ private fun RadarMap(
                                     .build()
                             }
                             map.addOnMapClickListener { latLng ->
-                                onMapTap(latLng.latitude, latLng.longitude)
-                                true
+                                if (layersExpanded) {
+                                    layersExpanded = false
+                                    true
+                                } else {
+                                    currentOnMapTap(latLng.latitude, latLng.longitude)
+                                    true
+                                }
                             }
                             // Own compass and attribution replace the built-in
                             // widgets so Linux and Android look identical.
@@ -844,73 +876,129 @@ private fun RadarMap(
             )
         }
 
-        // Floating layer pills (top-left) matching the GNOME radar overlay.
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (hasRadar) {
-                MapLayerPill(
-                    selected = showRain,
-                    icon = Icons.Filled.WaterDrop,
-                    label = tr("Rain"),
-                    onClick = onToggleRain,
-                )
-            }
-            if (hasStorms) {
-                MapLayerPill(
-                    selected = showStorms,
-                    icon = Icons.Filled.Thunderstorm,
-                    label = tr("Thunderstorm"),
-                    onClick = onToggleStorms,
-                )
-            }
-            if (hasWarnings) {
-                MapLayerPill(
-                    selected = showWarnings,
-                    icon = Icons.Filled.Warning,
-                    label = tr("Warnings"),
-                    onClick = onToggleWarnings,
-                )
-            }
-            if (hasSatellite) {
-                MapLayerPill(
-                    selected = showSatellite,
-                    icon = Icons.Filled.Cloud,
-                    label = tr("Satellite"),
-                    onClick = onToggleSatellite,
-                )
+        // Material Expressive layer button (bottom-left) with its options
+        // expanding upward, matching the GNOME map's layer popover.
+        if (anyLayer) {
+            val corner by animateDpAsState(
+                targetValue = if (layersExpanded) 24.dp else 16.dp,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+                label = "layerButtonCorner",
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(8.dp),
+                horizontalAlignment = Alignment.Start,
+            ) {
+                AnimatedVisibility(
+                    visible = layersExpanded,
+                    enter = fadeIn() + expandVertically(
+                        expandFrom = Alignment.Bottom,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ),
+                    exit = fadeOut() + shrinkVertically(
+                        shrinkTowards = Alignment.Bottom,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ),
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalAlignment = Alignment.Start,
+                    ) {
+                        if (hasRadar) {
+                            MapLayerOption(
+                                selected = showRain,
+                                icon = Icons.Filled.WaterDrop,
+                                label = tr("Rain"),
+                                onClick = onToggleRain,
+                            )
+                        }
+                        if (hasStorms) {
+                            MapLayerOption(
+                                selected = showStorms,
+                                icon = Icons.Filled.Thunderstorm,
+                                label = tr("Thunderstorm"),
+                                onClick = onToggleStorms,
+                            )
+                        }
+                        if (hasWarnings) {
+                            MapLayerOption(
+                                selected = showWarnings,
+                                icon = Icons.Filled.Warning,
+                                label = tr("Warnings"),
+                                onClick = onToggleWarnings,
+                            )
+                        }
+                        if (hasSatellite) {
+                            MapLayerOption(
+                                selected = showSatellite,
+                                icon = Icons.Filled.Cloud,
+                                label = tr("Satellite"),
+                                onClick = onToggleSatellite,
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    onClick = { layersExpanded = !layersExpanded },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .semantics {
+                            contentDescription = tr("Map layers")
+                            stateDescription = if (layersExpanded) tr("Expanded") else tr("Collapsed")
+                        },
+                    shape = RoundedCornerShape(corner),
+                    color = if (layersExpanded) {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    shadowElevation = 4.dp,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (layersExpanded) Icons.Filled.Close else Icons.Filled.Layers,
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
             }
         }
 
-        // Permanent compass (top-right): always visible, rotates with the map,
-        // and taps back to north.
+        // Permanent compass (top-right): same rounded language as the layers
+        // button; taps back to north.
         Surface(
+            onClick = {
+                mapLibreMap?.let { map ->
+                    val north = CameraPosition.Builder(map.cameraPosition)
+                        .bearing(0.0)
+                        .build()
+                    map.animateCamera(CameraUpdateFactory.newCameraPosition(north))
+                }
+            },
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(8.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                .padding(8.dp)
+                .size(48.dp)
+                .semantics { contentDescription = tr("Reset north") },
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
+            shadowElevation = 4.dp,
         ) {
-            IconButton(
-                onClick = {
-                    mapLibreMap?.let { map ->
-                        val north = CameraPosition.Builder(map.cameraPosition)
-                            .bearing(0.0)
-                            .build()
-                        map.animateCamera(CameraUpdateFactory.newCameraPosition(north))
-                    }
-                },
-                modifier = Modifier.size(36.dp),
-            ) {
-                ComposeCanvas(
-                    modifier = Modifier
-                        .size(20.dp)
-                        .semantics { contentDescription = tr("Reset north") },
-                ) {
+            Box(contentAlignment = Alignment.Center) {
+                ComposeCanvas(modifier = Modifier.size(24.dp)) {
                     val radius = size.minDimension / 2f
                     val half = radius * 0.38f
                     rotate(degrees = -bearing) {
@@ -939,33 +1027,38 @@ private fun RadarMap(
         }
 
         // Recenter (bottom-right): active place at the default zoom.
+        val canRecenter = centerLat != null && centerLon != null
         Surface(
+            onClick = {
+                if (centerLat != null && centerLon != null) {
+                    mapLibreMap?.let { map ->
+                        val home = CameraPosition.Builder(map.cameraPosition)
+                            .target(LatLng(centerLat, centerLon))
+                            .zoom(7.0)
+                            .build()
+                        map.animateCamera(CameraUpdateFactory.newCameraPosition(home))
+                    }
+                }
+            },
+            enabled = canRecenter,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(8.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
-            contentColor = MaterialTheme.colorScheme.onSurface,
+                .padding(8.dp)
+                .size(48.dp),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = if (canRecenter) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+            },
+            shadowElevation = 4.dp,
         ) {
-            IconButton(
-                onClick = {
-                    if (centerLat != null && centerLon != null) {
-                        mapLibreMap?.let { map ->
-                            val home = CameraPosition.Builder(map.cameraPosition)
-                                .target(LatLng(centerLat, centerLon))
-                                .zoom(7.0)
-                                .build()
-                            map.animateCamera(CameraUpdateFactory.newCameraPosition(home))
-                        }
-                    }
-                },
-                enabled = centerLat != null && centerLon != null,
-                modifier = Modifier.size(36.dp),
-            ) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
                     Icons.Filled.MyLocation,
                     contentDescription = tr("Center on location"),
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
@@ -1206,34 +1299,54 @@ private fun setupLayers(style: Style, context: Context, centerLat: Double?, cent
     }
 }
 
+internal fun earliestWarningExpiryMillis(geoJson: String): Long? =
+    Regex("\"expires\":\"([^\"]+)\"")
+        .findAll(geoJson)
+        .mapNotNull { match ->
+            runCatching { OffsetDateTime.parse(match.groupValues[1]).toInstant().toEpochMilli() }.getOrNull()
+        }
+        .minOrNull()
+
 @Composable
-private fun MapLayerPill(
+private fun MapLayerOption(
     selected: Boolean,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     onClick: () -> Unit,
 ) {
-    Surface(
+    FilterChip(
+        selected = selected,
         onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f)
+        shape = CircleShape,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            labelColor = MaterialTheme.colorScheme.onSurface,
+            iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onSurface,
+            selectedTrailingIconColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        label = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+            )
         },
-        contentColor = if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+        leadingIcon = {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
         },
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp))
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(text = label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-        }
-    }
+        trailingIcon = if (selected) {
+            {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        } else {
+            null
+        },
+    )
 }

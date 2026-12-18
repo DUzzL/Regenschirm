@@ -26,6 +26,7 @@ class SettingsMappingTest {
             notifiedAlerts = listOf("1:minor", "2:severe"),
             lastRainNotify = 42L,
             notifyWarnings = true,
+            notifySavedPlaces = true,
             horizonExtend = true,
         )
         val restored = ffiSettingsFrom(mutated.toPreferences())

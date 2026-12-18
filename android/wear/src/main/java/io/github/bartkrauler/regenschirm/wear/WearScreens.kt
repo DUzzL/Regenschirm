@@ -3,6 +3,7 @@ package io.github.bartkrauler.regenschirm.wear
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
 import android.speech.RecognizerIntent
@@ -110,6 +111,20 @@ private sealed interface WearOverlay {
 @Composable
 fun RegenschirmWearApp(viewModel: WearViewModel) {
     val state by viewModel.state.collectAsState()
+    // Ask for location only when automatic location is used, never in city mode.
+    val context = LocalContext.current
+    val locationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> if (granted) viewModel.onPermissionGranted() }
+    LaunchedEffect(state.settings?.locationMode) {
+        val mode = state.settings?.locationMode ?: return@LaunchedEffect
+        val granted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_COARSE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (mode != "city" && !granted) {
+            locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+    }
     val snapshot = state.snapshot
     val caps = snapshot?.capabilities
     val pages = WearPage.entries.filter { page ->
@@ -601,7 +616,9 @@ private fun HistoryPage(viewModel: WearViewModel, isActive: Boolean) {
     val listState = rememberScalingLazyListState()
     val state by viewModel.state.collectAsState()
     LaunchedEffect(isActive, state.lat, state.lon) {
-        if (isActive && state.lat != null) viewModel.loadHistoryIfNeeded()
+        // Also load without a location: the fetch fails fast and shows the
+        // retry button instead of an endless "Loading…".
+        if (isActive) viewModel.loadHistoryIfNeeded()
     }
     ScreenScaffold(scrollState = listState) { contentPadding ->
         ScalingLazyColumn(
@@ -1095,7 +1112,7 @@ private fun initWearMapLibre(context: android.content.Context) {
         val appContext = context.applicationContext
         val version = runCatching {
             appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
-        }.getOrNull() ?: "1.7.0"
+        }.getOrNull() ?: "1.8.0"
         val userAgent = "Regenschirm/$version (+https://github.com/bartkrauler/Regenschirm)"
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->

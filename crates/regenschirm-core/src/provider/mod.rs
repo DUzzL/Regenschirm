@@ -3,9 +3,18 @@
 //! honestly provide there. Frontends gate fetches and UI on
 //! `Capabilities` instead of guessing from missing data.
 
+pub mod anm;
+pub mod arso;
+pub mod chmi;
+pub mod dhmz;
 pub mod dmi;
+pub mod dpc;
 pub mod dwd;
 pub mod eccc;
+pub mod ilmateenistus;
+pub mod imo;
+pub mod rmi;
+pub(crate) mod emma;
 pub mod fmi;
 pub mod meteoswiss;
 pub mod met_eireann;
@@ -16,9 +25,13 @@ pub mod geo;
 pub mod geo_data;
 pub(crate) mod geo_eu_data;
 pub mod geosphere;
+pub mod hko;
 pub(crate) mod http_cache;
+pub mod lhmt;
 pub mod metno;
 pub(crate) mod meteoalarm;
+pub mod meteolux;
+pub mod nea;
 pub mod nws;
 pub mod open_meteo;
 pub(crate) mod projection;
@@ -48,21 +61,38 @@ fn dwd_day_window(now: DateTime<Utc>) -> (String, String) {
     )
 }
 
-/// Local calendar date of a place at an instant, using the same provider
-/// timezone rule as its forecasts.
+/// Local calendar date of a place at an instant, using the same timezone
+/// rule as `place_offset`.
 pub fn local_date(lat: f64, lon: f64, utc: DateTime<Utc>) -> NaiveDate {
+    utc.with_timezone(&place_offset(lat, lon, utc)).date_naive()
+}
+
+/// Local UTC offset for a place at an instant, for local calculations such as
+/// sun times that cannot take an offset from a provider timestamp.
+pub fn place_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
     let id = resolve(lat, lon);
-    let offset = if id == ProviderId::Dwd {
-        zone_minutes(60, is_eu_dst(utc))
-    } else {
-        local_offset(id, lat, lon, utc)
-    };
-    utc.with_timezone(&offset).date_naive()
+    match id {
+        ProviderId::Dwd => zone_minutes(60, is_eu_dst(utc)),
+        ProviderId::OpenMeteo => {
+            if let Some(iso) = geo::country_code(lat, lon) {
+                if meteoalarm::feed_slug(iso).is_some() {
+                    return meteoalarm::country_offset(iso, lon, utc);
+                }
+            }
+            // shortcut: non-European Open-Meteo places use rounded longitude
+            // (up to ±0.5 h standard time, DST misses 1 h). upgrade if tz data
+            // is bundled.
+            let hours = (lon / 15.0).round().clamp(-12.0, 14.0) as i32;
+            FixedOffset::east_opt(hours * 3600)
+                .unwrap_or_else(|| FixedOffset::east_opt(0).expect("UTC"))
+        }
+        _ => local_offset(id, lat, lon, utc),
+    }
 }
 
 /// Run `work` over `items` on at most `workers` threads and keep input order.
 /// Radar providers otherwise spawn 12–30 simultaneous downloads at once.
-pub(crate) fn map_ordered<T: Sync, R: Send>(
+pub fn map_ordered<T: Sync, R: Send>(
     items: &[T],
     workers: usize,
     work: impl Fn(&T) -> R + Sync,
@@ -121,6 +151,18 @@ pub enum ProviderId {
     MeteoSwiss,
     MetEireann,
     Imgw,
+    Lhmt,
+    MeteoLux,
+    Hko,
+    Nea,
+    Chmi,
+    Dhmz,
+    Arso,
+    Imo,
+    Rmi,
+    Ilmateenistus,
+    Anm,
+    Dpc,
     OpenMeteo,
 }
 
@@ -138,6 +180,18 @@ impl ProviderId {
             Self::MeteoSwiss => "meteoswiss",
             Self::MetEireann => "meteireann",
             Self::Imgw => "imgw",
+            Self::Lhmt => "lhmt",
+            Self::MeteoLux => "meteolux",
+            Self::Hko => "hko",
+            Self::Nea => "nea",
+            Self::Chmi => "chmi",
+            Self::Dhmz => "dhmz",
+            Self::Arso => "arso",
+            Self::Imo => "imo",
+            Self::Rmi => "rmi",
+            Self::Ilmateenistus => "ilmateenistus",
+            Self::Anm => "anm",
+            Self::Dpc => "dpc",
             Self::OpenMeteo => "openmeteo",
         }
     }
@@ -155,6 +209,18 @@ impl ProviderId {
             Self::MeteoSwiss => "MeteoSwiss",
             Self::MetEireann => "Met Éireann",
             Self::Imgw => "IMGW-PIB",
+            Self::Lhmt => "Lithuanian Hydrometeorological Service (LHMT)",
+            Self::MeteoLux => "MeteoLux",
+            Self::Hko => "Hong Kong Observatory",
+            Self::Nea => "National Environment Agency / MSS (Singapore)",
+            Self::Chmi => "Czech Hydrometeorological Institute (ČHMÚ)",
+            Self::Dhmz => "Croatian Meteorological and Hydrological Service (DHMZ)",
+            Self::Arso => "Slovenian Environment Agency (ARSO)",
+            Self::Imo => "Icelandic Meteorological Office (Veðurstofa Íslands)",
+            Self::Rmi => "Royal Meteorological Institute of Belgium (RMI / KMI)",
+            Self::Ilmateenistus => "Estonian Environment Agency (Ilmateenistus)",
+            Self::Anm => "Administrația Națională de Meteorologie (ANM)",
+            Self::Dpc => "Protezione Civile — Radar-DPC",
             Self::OpenMeteo => "Open-Meteo",
         }
     }
@@ -234,6 +300,13 @@ pub fn capabilities_for(lat: f64, lon: f64) -> Capabilities {
         caps.warnings = has_feed;
         caps.warning_map = has_feed;
     }
+    // River gauges: Environment Agency in Great Britain and Vigicrues/Hub'Eau
+    // in France (both use the Open-Meteo fallback).
+    if id == ProviderId::OpenMeteo
+        && matches!(geo::country_code(lat, lon), Some("GB") | Some("FR"))
+    {
+        caps.flood = true;
+    }
     caps
 }
 
@@ -277,7 +350,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: true, storms: false,
             lightning_map: false,
             history: true, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: true, horizon_extend: false,
         },
         ProviderId::Eccc => Capabilities {
             station: true, forecast_days: 7, radar: true,
@@ -335,6 +408,102 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             history: false, report: false, pollen: false, biowetter: false,
             fire_danger: false, map_layers: false, flood: true, horizon_extend: false,
         },
+        ProviderId::Lhmt => Capabilities {
+            station: true, forecast_days: 7, radar: false,
+            rain_nowcast: false, warnings: true,
+            warning_map: true, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: true, report: false, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+        },
+        ProviderId::MeteoLux => Capabilities {
+            station: true, forecast_days: 5, radar: false,
+            rain_nowcast: false, warnings: true,
+            warning_map: true, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: false, report: true, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+        },
+        ProviderId::Hko => Capabilities {
+            station: true, forecast_days: 9, radar: false,
+            rain_nowcast: false, warnings: true,
+            warning_map: false, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: true, report: true, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+        },
+        ProviderId::Nea => Capabilities {
+            station: true, forecast_days: 10, radar: false,
+            rain_nowcast: true, warnings: false,
+            warning_map: false, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: true, report: false, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+        },
+        ProviderId::Chmi => Capabilities {
+            station: true, forecast_days: 10, radar: true,
+            rain_nowcast: true, warnings: true,
+            warning_map: true, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: true, report: true, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+        },
+        ProviderId::Dhmz => Capabilities {
+            station: true, forecast_days: 7, radar: false,
+            rain_nowcast: false, warnings: true,
+            warning_map: true, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: false, report: false, pollen: false, biowetter: true,
+            fire_danger: true, map_layers: false, flood: false, horizon_extend: false,
+        },
+        ProviderId::Arso => Capabilities {
+            station: true, forecast_days: 5, radar: true,
+            rain_nowcast: false, warnings: true,
+            warning_map: true, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: false, report: true, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: true,
+        },
+        ProviderId::Imo => Capabilities {
+            station: true, forecast_days: 10, radar: false,
+            rain_nowcast: false, warnings: true,
+            warning_map: true, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: true, report: false, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+        },
+        ProviderId::Rmi => Capabilities {
+            station: true, forecast_days: 10, radar: false,
+            rain_nowcast: false, warnings: true,
+            warning_map: true, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: true, report: false, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+        },
+        ProviderId::Ilmateenistus => Capabilities {
+            station: true, forecast_days: 10, radar: false,
+            rain_nowcast: false, warnings: true,
+            warning_map: true, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: false, report: true, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+        },
+        ProviderId::Anm => Capabilities {
+            station: true, forecast_days: 10, radar: false,
+            rain_nowcast: false, warnings: true,
+            warning_map: true, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: false, report: false, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+        },
+        ProviderId::Dpc => Capabilities {
+            station: false, forecast_days: 10, radar: true,
+            rain_nowcast: false, warnings: true,
+            warning_map: true, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: true, report: false, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+        },
     }
 }
 
@@ -356,6 +525,27 @@ pub fn attribution(id: ProviderId) -> Vec<(&'static str, &'static str)> {
         ProviderId::MeteoSwiss => vec![("MeteoSwiss Open Data", "https://www.meteoswiss.admin.ch")],
         ProviderId::MetEireann => vec![("Met Éireann Open Data", "https://www.met.ie")],
         ProviderId::Imgw => vec![("IMGW-PIB (open data)", "https://danepubliczne.imgw.pl")],
+        ProviderId::Lhmt => vec![("LHMT / Meteo.lt (CC BY-SA 4.0)", "https://www.meteo.lt")],
+        ProviderId::MeteoLux => vec![("MeteoLux / ANA (CC0)", "https://metapi.ana.lu")],
+        ProviderId::Hko => vec![("Hong Kong Observatory (DATA.GOV.HK)", "https://data.gov.hk")],
+        ProviderId::Nea => vec![("NEA / MSS (Open Data)", "https://data.gov.sg")],
+        ProviderId::Chmi => vec![("ČHMÚ (CC BY 4.0)", "https://opendata.chmi.cz")],
+        ProviderId::Dhmz => vec![("DHMZ (Open Licence Croatia)", "https://meteo.hr")],
+        ProviderId::Arso => vec![("ARSO (CC BY 4.0)", "https://meteo.arso.gov.si")],
+        ProviderId::Imo => vec![("Veðurstofa Íslands / IMO (CC BY 4.0)", "https://www.vedur.is")],
+        ProviderId::Rmi => vec![("RMI / KMI Belgium (CC BY 4.0)", "https://opendata.meteo.be")],
+        ProviderId::Ilmateenistus => vec![(
+            "Estonian Environment Agency (CC BY 4.0)",
+            "https://www.ilmateenistus.ee",
+        )],
+        ProviderId::Anm => vec![(
+            "Administrația Națională de Meteorologie (CC BY 4.0)",
+            "https://www.meteoromania.ro",
+        )],
+        ProviderId::Dpc => vec![(
+            "Protezione Civile — Radar-DPC (CC BY-SA 4.0)",
+            "https://radar.protezionecivile.it",
+        )],
     }
 }
 
@@ -380,8 +570,12 @@ pub struct UsedSources {
     /// Days after the national horizon came from the opt-in Open-Meteo
     /// extension.
     pub horizon_extend: bool,
-    /// The river-level tile is showing a river gauge (PEGELONLINE or IMGW).
+    /// The river-level tile is showing a river gauge (PEGELONLINE, IMGW,
+    /// NOAA NWPS or the UK/French flood services).
     pub flood: bool,
+    /// Attribution pair for the flood service that produced the shown river
+    /// gauge (None when no gauge is shown).
+    pub flood_source: Option<(&'static str, &'static str)>,
     /// The forecast came from Open-Meteo (MeteoSwiss hourly chart, all IMGW
     /// forecasts).
     pub hourly_open_meteo: bool,
@@ -443,6 +637,72 @@ pub fn active_attribution(
         ProviderId::MetEireann => {
             out.push(("Met Éireann Open Data", "https://www.met.ie"));
         }
+        ProviderId::Lhmt => {
+            out.push(("LHMT / Meteo.lt (CC BY-SA 4.0)", "https://www.meteo.lt"));
+            if used.alerts {
+                out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
+            }
+        }
+        ProviderId::MeteoLux => {
+            out.push(("MeteoLux / ANA (CC0)", "https://metapi.ana.lu"));
+            if used.alerts {
+                out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
+            }
+        }
+        ProviderId::Chmi => {
+            out.push(("ČHMÚ (CC BY 4.0)", "https://opendata.chmi.cz"));
+            if used.alerts {
+                out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
+            }
+        }
+        ProviderId::Dhmz => {
+            out.push(("DHMZ (Open Licence Croatia)", "https://meteo.hr"));
+            if used.alerts {
+                out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
+            }
+        }
+        ProviderId::Arso => {
+            out.push(("ARSO (CC BY 4.0)", "https://meteo.arso.gov.si"));
+            if used.alerts {
+                out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
+            }
+        }
+        ProviderId::Imo => {
+            out.push(("Veðurstofa Íslands / IMO (CC BY 4.0)", "https://www.vedur.is"));
+        }
+        ProviderId::Rmi => {
+            out.push(("RMI / KMI Belgium (CC BY 4.0)", "https://opendata.meteo.be"));
+            if used.alerts {
+                out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
+            }
+        }
+        ProviderId::Ilmateenistus => {
+            out.push((
+                "Estonian Environment Agency (CC BY 4.0)",
+                "https://www.ilmateenistus.ee",
+            ));
+            if used.alerts {
+                out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
+            }
+        }
+        ProviderId::Anm => {
+            out.push((
+                "Administrația Națională de Meteorologie (CC BY 4.0)",
+                "https://www.meteoromania.ro",
+            ));
+            if used.alerts {
+                out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
+            }
+        }
+        ProviderId::Dpc => {
+            out.push((
+                "Protezione Civile — Radar-DPC (CC BY-SA 4.0)",
+                "https://radar.protezionecivile.it",
+            ));
+            if used.alerts {
+                out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
+            }
+        }
         ProviderId::OpenMeteo => {
             out.push(open_meteo_attribution(used.air));
             if used.alerts {
@@ -465,11 +725,13 @@ pub fn active_attribution(
     if used.aurora {
         out.push(("NOAA SWPC (public domain)", "https://www.swpc.noaa.gov"));
     }
-    if used.sun {
-        out.push(("sunrise-sunset.org", "https://sunrise-sunset.org"));
-    }
-    if used.flood && id == ProviderId::Dwd {
-        out.push(("PEGELONLINE (WSV, DL-DE-Zero-2.0)", "https://www.pegelonline.wsv.de"));
+    if used.flood {
+        if let Some((name, url)) = used.flood_source {
+            out.push((name, url));
+        } else if id == ProviderId::Dwd {
+            // Fallback for callers that only set the flood flag.
+            out.push(("PEGELONLINE (WSV, DL-DE-Zero-2.0)", "https://www.pegelonline.wsv.de"));
+        }
     }
     // Open-Meteo places only get a map when MeteoAlarm carried polygons; the
     // other providers' maps exist whenever their capabilities say so.
@@ -492,6 +754,13 @@ pub fn active_attribution(
         out.push(("ipwho.is", "https://ipwho.is"));
     }
     out
+}
+
+/// Station pressure at `elevation` m reduced to mean sea level using the
+/// barometric formula with the observed (or standard) temperature.
+pub(crate) fn sea_level_pressure(pressure: f64, elevation: f64, temp_c: Option<f64>) -> f64 {
+    let t_k = temp_c.unwrap_or(15.0) + 273.15;
+    (pressure * (9.80665 * elevation / (287.05 * t_k)).exp()).clamp(850.0, 1100.0)
 }
 
 /// Magnus dew point (°C) from temperature and relative humidity in percent.
@@ -582,9 +851,15 @@ pub(crate) fn local_offset(id: ProviderId, _lat: f64, lon: f64, utc: DateTime<Ut
             FixedOffset::east_opt(0).expect("UTC")
         }
         ProviderId::GeoSphere | ProviderId::Smhi | ProviderId::MetNo | ProviderId::MeteoSwiss
-        | ProviderId::Imgw => {
+        | ProviderId::Imgw | ProviderId::MeteoLux | ProviderId::Chmi | ProviderId::Dhmz
+        | ProviderId::Arso | ProviderId::Rmi | ProviderId::Dpc => {
             zone_minutes(60, is_eu_dst(utc))
         }
+        ProviderId::Lhmt | ProviderId::Ilmateenistus | ProviderId::Anm => {
+            zone_minutes(120, is_eu_dst(utc))
+        }
+        ProviderId::Hko | ProviderId::Nea => zone_minutes(480, false),
+        ProviderId::Imo => zone_minutes(0, false),
         ProviderId::MetEireann => zone_minutes(0, is_eu_dst(utc)),
         // shortcut: Greenland (Nuuk) stays at UTC-2 all year; east/north
         // Greenland uses other zones. upgrade to tz data if needed.
@@ -682,6 +957,65 @@ pub(crate) fn is_solar_day_ts(ts: &str, lon: f64) -> bool {
     crate::api::parse_ts(ts)
         .map(|t| is_solar_day(t.with_timezone(&Utc).hour() as i64, lon))
         .unwrap_or_else(|| is_solar_day(Utc::now().hour() as i64, lon))
+}
+
+/// Map an icon name (e.g. `rain`, `partly-cloudy-night`) back to its
+/// canonical condition key for provider daily rows.
+pub(crate) fn condition_from_icon(icon: Option<&str>) -> Option<String> {
+    let icon = icon?;
+    let condition = if icon.contains("thunder") {
+        "thunderstorm"
+    } else if icon.contains("rain") {
+        "rain"
+    } else if icon.contains("snow") {
+        "snow"
+    } else if icon.contains("sleet") {
+        "sleet"
+    } else if icon.contains("hail") {
+        "hail"
+    } else if icon == "fog" {
+        "fog"
+    } else {
+        "dry"
+    };
+    Some(condition.to_string())
+}
+
+/// Prepend today's row from the hourly records when a provider's daily
+/// forecast starts tomorrow (e.g. after the afternoon issuance update).
+pub(crate) fn ensure_today_daily(
+    mut daily: Vec<crate::api::DailyForecast>,
+    records: &[crate::api::WeatherRecord],
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> Vec<crate::api::DailyForecast> {
+    let today = local_date(lat, lon, now);
+    let today_str = today.to_string();
+    if daily.iter().any(|d| d.date == today_str) {
+        return daily;
+    }
+    if let Some(day) = crate::daily::aggregate(records)
+        .into_iter()
+        .find(|d| d.date == today)
+    {
+        let icon = day.icon.clone();
+        daily.insert(
+            0,
+            crate::api::DailyForecast {
+                date: today_str,
+                tmin: day.tmin,
+                tmax: day.tmax,
+                precipitation: day.precip_known.then_some(day.precip_sum),
+                precipitation_q10: None,
+                precipitation_q90: None,
+                sunshine_min: day.sunshine_min,
+                condition: condition_from_icon(icon.as_deref()),
+                icon,
+            },
+        );
+    }
+    daily
 }
 
 /// Shared precipitation/cloud icon for the OGC-EDR providers (DMI, FMI).
@@ -929,9 +1263,22 @@ pub fn current_weather(lat: f64, lon: f64, _tz: &str) -> ApiResult<CurrentRespon
         ProviderId::MeteoSwiss => meteoswiss::current_weather(lat, lon),
         ProviderId::MetEireann => met_eireann::current_weather(lat, lon),
         ProviderId::Imgw => imgw::current_weather(lat, lon),
+        ProviderId::Lhmt => lhmt::current_weather(lat, lon),
+        ProviderId::MeteoLux => meteolux::current_weather(lat, lon),
+        ProviderId::Hko => hko::current_weather(lat, lon),
+        ProviderId::Nea => nea::current_weather(lat, lon),
+        ProviderId::Chmi => chmi::current_weather(lat, lon),
+        ProviderId::Dhmz => dhmz::current_weather(lat, lon),
+        ProviderId::Arso => arso::current_weather(lat, lon),
+        ProviderId::Imo => imo::current_weather(lat, lon),
+        ProviderId::Rmi => rmi::current_weather(lat, lon),
+        ProviderId::Ilmateenistus => ilmateenistus::current_weather(lat, lon),
+        ProviderId::Anm => anm::current_weather(lat, lon),
+        ProviderId::Dpc => dpc::current_weather(lat, lon),
         ProviderId::OpenMeteo => open_meteo::current_weather(lat, lon),
     };
-    if id == ProviderId::OpenMeteo {
+    // DPC has no station network and already uses Open-Meteo for current conditions.
+    if matches!(id, ProviderId::OpenMeteo | ProviderId::Dpc) {
         return primary;
     }
     with_open_meteo_fallback(primary, || open_meteo::current_weather(lat, lon))
@@ -963,15 +1310,46 @@ pub fn weather(
         ProviderId::MeteoSwiss => meteoswiss::weather(cache, lat, lon, tz),
         ProviderId::MetEireann => met_eireann::weather(lat, lon),
         ProviderId::Imgw => imgw::weather(lat, lon),
+        ProviderId::Lhmt => lhmt::weather(lat, lon),
+        ProviderId::MeteoLux => meteolux::weather(lat, lon),
+        ProviderId::Hko => hko::weather(lat, lon),
+        ProviderId::Nea => nea::weather(lat, lon),
+        ProviderId::Chmi => chmi::weather(lat, lon),
+        ProviderId::Dhmz => dhmz::weather(lat, lon),
+        ProviderId::Arso => arso::weather(lat, lon),
+        ProviderId::Imo => imo::weather(lat, lon),
+        ProviderId::Rmi => rmi::weather(lat, lon),
+        ProviderId::Ilmateenistus => ilmateenistus::weather(lat, lon),
+        ProviderId::Anm => anm::weather(lat, lon),
+        ProviderId::Dpc => dpc::weather(lat, lon),
         ProviderId::OpenMeteo => open_meteo::weather(lat, lon),
     };
-    // Imgw forecasts come from Open-Meteo by design; no second fallback.
-    let result = if matches!(id, ProviderId::OpenMeteo | ProviderId::Imgw) {
+    // These providers use Open-Meteo for the hourly forecast by design; no second fallback.
+    let result = if matches!(
+        id,
+        ProviderId::OpenMeteo
+            | ProviderId::Imgw
+            | ProviderId::Chmi
+            | ProviderId::Imo
+            | ProviderId::Rmi
+            | ProviderId::Ilmateenistus
+            | ProviderId::Anm
+            | ProviderId::Dpc
+    ) {
         primary
     } else {
         let primary = with_open_meteo_fallback(primary, || open_meteo::weather(lat, lon));
         if !extend || !matches!(id, ProviderId::GeoSphere | ProviderId::Dmi) {
-            primary
+            if id == ProviderId::Arso && extend {
+                match primary {
+                    Ok(response) if !response.fallback => {
+                        Ok(arso::extend_horizon(response, lat, lon))
+                    }
+                    other => other,
+                }
+            } else {
+                primary
+            }
         } else {
             match primary {
                 // A fallback answer already covers ten days.
@@ -1055,10 +1433,22 @@ pub fn history_day(
         ProviderId::Dmi => dmi::history_day(lat, lon, day),
         ProviderId::Fmi => fmi::history_day(lat, lon, day),
         ProviderId::MeteoSwiss => meteoswiss::history_day(cache, lat, lon, day),
-        ProviderId::MetEireann | ProviderId::Imgw => Ok(None),
+        ProviderId::MetEireann | ProviderId::Imgw | ProviderId::MeteoLux | ProviderId::Dhmz
+        | ProviderId::Arso | ProviderId::Ilmateenistus | ProviderId::Anm => Ok(None),
+        ProviderId::Lhmt => lhmt::history_day(lat, lon, day),
+        ProviderId::Hko => hko::history_day(lat, lon, day),
+        ProviderId::Nea => nea::history_day(lat, lon, day),
+        ProviderId::Chmi => chmi::history_day(lat, lon, day),
+        ProviderId::Imo => imo::history_day(lat, lon, day),
+        ProviderId::Rmi => rmi::history_day(lat, lon, day),
+        ProviderId::Dpc => dpc::history_day(lat, lon, day),
         ProviderId::OpenMeteo => open_meteo::history_day(lat, lon, day),
     };
-    if id == ProviderId::OpenMeteo {
+    // These providers already use Open-Meteo for history by design; no second fallback.
+    if matches!(
+        id,
+        ProviderId::OpenMeteo | ProviderId::Nws | ProviderId::Hko | ProviderId::Nea | ProviderId::Dpc
+    ) {
         return primary;
     }
     match primary {
@@ -1083,12 +1473,79 @@ pub fn alerts(lat: f64, lon: f64, _tz: &str) -> ApiResult<AlertsResponse> {
         ProviderId::Nws => nws::alerts(lat, lon),
         ProviderId::Eccc => eccc::alerts(lat, lon),
         ProviderId::MetNo => metno::alerts(lat, lon),
-        ProviderId::Dmi | ProviderId::OpenMeteo | ProviderId::MeteoSwiss => {
+        ProviderId::Dmi | ProviderId::OpenMeteo | ProviderId::MeteoSwiss | ProviderId::Lhmt
+        | ProviderId::Chmi | ProviderId::Dhmz | ProviderId::Arso | ProviderId::Rmi
+        | ProviderId::Anm | ProviderId::Dpc => {
             meteoalarm::alerts(lat, lon)
         }
         ProviderId::MetEireann => met_eireann::alerts(lat, lon),
         ProviderId::Imgw => imgw::alerts(lat, lon),
         ProviderId::Fmi => fmi::alerts(lat, lon),
+        ProviderId::MeteoLux => meteolux::alerts(lat, lon),
+        ProviderId::Ilmateenistus => ilmateenistus::alerts(lat, lon),
+        ProviderId::Hko => hko::alerts(lat, lon),
+        ProviderId::Imo => imo::alerts(lat, lon),
+        ProviderId::Nea => Ok(AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false }),
+    }
+}
+
+/// True when moving between the two points crosses a provider, country or
+/// MeteoAlarm warning-region border, even when the move is shorter than the
+/// general GPS drift threshold.
+pub fn warning_region_changed(from_lat: f64, from_lon: f64, to_lat: f64, to_lon: f64) -> bool {
+    let from_provider = resolve(from_lat, from_lon);
+    if from_provider != resolve(to_lat, to_lon) {
+        return true;
+    }
+    let from_iso = geo::country_code(from_lat, from_lon);
+    let to_iso = geo::country_code(to_lat, to_lon);
+    if from_iso != to_iso {
+        return true;
+    }
+    if matches!(
+        from_provider,
+        ProviderId::Dmi | ProviderId::OpenMeteo | ProviderId::MeteoSwiss
+            | ProviderId::Lhmt | ProviderId::MeteoLux | ProviderId::Chmi
+            | ProviderId::Dhmz | ProviderId::Arso | ProviderId::Rmi
+            | ProviderId::Ilmateenistus | ProviderId::Anm | ProviderId::Dpc
+    ) {
+        let Some(iso) = to_iso else { return false; };
+        return emma::codes_for_point(iso, from_lat, from_lon)
+            != emma::codes_for_point(iso, to_lat, to_lon);
+    }
+    false
+}
+
+/// Fetch alerts and persist them in the provider's offline cache. MeteoAlarm
+/// keeps the raw feed per country so the next start can re-filter it at the
+/// exact current point; other providers keep their legacy `alerts` entry.
+pub fn alerts_cached(cache: &Cache, lat: f64, lon: f64, tz: &str) -> ApiResult<AlertsResponse> {
+    match resolve(lat, lon) {
+        ProviderId::Dmi | ProviderId::OpenMeteo | ProviderId::MeteoSwiss | ProviderId::Lhmt
+        | ProviderId::Chmi | ProviderId::Dhmz | ProviderId::Arso | ProviderId::Rmi
+        | ProviderId::Anm | ProviderId::Dpc => {
+            meteoalarm::alerts_cached(cache, lat, lon)
+        }
+        _ => {
+            let resp = alerts(lat, lon, tz)?;
+            cache.save("alerts", lat, lon, &resp);
+            Ok(resp)
+        }
+    }
+}
+
+/// Load alerts from the offline cache for `(lat, lon)`. MeteoAlarm feeds are
+/// re-filtered at the requested point so small GPS changes keep their warnings.
+pub fn cached_alerts(
+    cache: &Cache, lat: f64, lon: f64, max_age_secs: i64,
+) -> Option<(AlertsResponse, std::time::SystemTime)> {
+    match resolve(lat, lon) {
+        ProviderId::Dmi | ProviderId::OpenMeteo | ProviderId::MeteoSwiss | ProviderId::Lhmt
+        | ProviderId::Chmi | ProviderId::Dhmz | ProviderId::Arso | ProviderId::Rmi
+        | ProviderId::Anm | ProviderId::Dpc => {
+            meteoalarm::cached_alerts(cache, lat, lon, max_age_secs)
+        }
+        _ => cache.load("alerts", lat, lon, max_age_secs),
     }
 }
 
@@ -1119,18 +1576,40 @@ pub fn warning_map(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningM
         ProviderId::Eccc => eccc::warning_map(lat, lon),
         ProviderId::MetNo => metno::warning_map(lat, lon),
         ProviderId::Fmi => fmi::warning_map(lat, lon),
-        ProviderId::Dmi | ProviderId::OpenMeteo | ProviderId::MeteoSwiss => {
-            meteoalarm::warning_map(lat, lon)
+        ProviderId::Dmi | ProviderId::OpenMeteo | ProviderId::MeteoSwiss
+        | ProviderId::Lhmt | ProviderId::MeteoLux | ProviderId::Chmi
+        | ProviderId::Dhmz | ProviderId::Arso | ProviderId::Rmi
+        | ProviderId::Ilmateenistus | ProviderId::Anm | ProviderId::Dpc => {
+            meteoalarm::warning_map(lat, lon, now)
         }
         ProviderId::MetEireann => met_eireann::warning_map(lat, lon),
-        ProviderId::Imgw => Ok(WarningMap::default()),
+        ProviderId::Imo => imo::warning_map(lat, lon, now),
+        ProviderId::Imgw | ProviderId::Hko | ProviderId::Nea => Ok(WarningMap::default()),
     }
+}
+
+pub fn supports_official_uv(lat: f64, lon: f64) -> bool {
+    matches!(
+        resolve(lat, lon),
+        ProviderId::Dwd
+            | ProviderId::Eccc
+            | ProviderId::MeteoLux
+            | ProviderId::Hko
+            | ProviderId::Nea
+            | ProviderId::Dhmz
+            | ProviderId::Ilmateenistus
+    )
 }
 
 pub fn official_uv(lat: f64, lon: f64) -> ApiResult<Option<OfficialUvReport>> {
     match resolve(lat, lon) {
         ProviderId::Dwd => dwd::official_uv(lat, lon),
         ProviderId::Eccc => eccc::official_uv(lat, lon),
+        ProviderId::MeteoLux => meteolux::official_uv(lat, lon),
+        ProviderId::Hko => hko::official_uv(lat, lon),
+        ProviderId::Nea => nea::official_uv(lat, lon),
+        ProviderId::Dhmz => dhmz::official_uv(lat, lon),
+        ProviderId::Ilmateenistus => ilmateenistus::official_uv(lat, lon),
         _ => Ok(None),
     }
 }
@@ -1146,6 +1625,7 @@ pub fn pollen(lat: f64, lon: f64) -> ApiResult<Option<PollenReport>> {
 pub fn biowetter(lat: f64, lon: f64) -> ApiResult<Option<BiowetterReport>> {
     match resolve(lat, lon) {
         ProviderId::Dwd => dwd::biowetter(lat, lon),
+        ProviderId::Dhmz => dhmz::biowetter(lat, lon),
         _ => Ok(None),
     }
 }
@@ -1154,6 +1634,7 @@ pub fn fire_danger(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Option<FireDa
     match resolve(lat, lon) {
         ProviderId::Dwd => dwd::fire_danger(cache, lat, lon),
         ProviderId::Smhi => smhi::fire_danger(lat, lon),
+        ProviderId::Dhmz => dhmz::fire_danger(cache, lat, lon),
         _ => Ok(None),
     }
 }
@@ -1164,6 +1645,11 @@ pub fn report(lat: f64, lon: f64, state: Option<&str>) -> ApiResult<Option<DwdRe
         ProviderId::Nws => nws::report(lat, lon),
         ProviderId::Eccc => eccc::report(lat, lon),
         ProviderId::MetEireann => met_eireann::report(lat, lon),
+        ProviderId::MeteoLux => meteolux::report(lat, lon),
+        ProviderId::Hko => hko::report(lat, lon),
+        ProviderId::Chmi => chmi::report(lat, lon),
+        ProviderId::Arso => arso::report(lat, lon),
+        ProviderId::Ilmateenistus => ilmateenistus::report(lat, lon),
         _ => Ok(None),
     }
 }
@@ -1172,7 +1658,9 @@ pub fn report(lat: f64, lon: f64, state: Option<&str>) -> ApiResult<Option<DwdRe
 /// Poland. Both report only elevated water levels.
 pub fn flood(lat: f64, lon: f64) -> ApiResult<Option<crate::flood::FloodReport>> {
     match resolve(lat, lon) {
-        ProviderId::Dwd => crate::flood::report(lat, lon),
+        ProviderId::Dwd | ProviderId::Nws | ProviderId::OpenMeteo => {
+            crate::flood::report(lat, lon)
+        }
         ProviderId::Imgw => imgw::hydro_report(lat, lon),
         _ => Ok(None),
     }
@@ -1194,6 +1682,8 @@ pub fn rain_nowcast(
         ProviderId::GeoSphere => geosphere::rain_nowcast(lat, lon, now),
         ProviderId::MetNo => metno::rain_nowcast(lat, lon, now),
         ProviderId::Eccc => eccc::rain_nowcast(lat, lon, coverage, now),
+        ProviderId::Nea => nea::rain_nowcast(lat, lon, now),
+        ProviderId::Chmi => chmi::rain_nowcast(lat, lon, now),
         _ => Ok(None),
     }
 }
@@ -1226,6 +1716,9 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
         ProviderId::Smhi => smhi::radar_frames(lat, lon),
         ProviderId::Nws => nws::radar_frames(lat, lon, coverage),
         ProviderId::Eccc => eccc::radar_frames(lat, lon, coverage),
+        ProviderId::Chmi => chmi::radar_frames(lat, lon),
+        ProviderId::Arso => arso::radar_frames(lat, lon),
+        ProviderId::Dpc => dpc::radar_frames(lat, lon),
         _ => Ok(RadarFrames::default()),
     }
 }
@@ -1260,7 +1753,7 @@ mod tests {
         assert!(nws.iter().any(|n| n.contains("National Weather Service")), "{nws:?}");
         assert!(!nws.iter().any(|n| n.contains("DWD")), "{nws:?}");
         assert!(nws.iter().any(|n| n.contains("Open-Meteo")), "{nws:?}");
-        assert!(nws.iter().any(|n| n.contains("sunrise-sunset")), "{nws:?}");
+        assert!(!nws.iter().any(|n| n.contains("sunrise-sunset")), "{nws:?}");
         // NWS places have the radar map, so the map credits belong here.
         assert!(nws.iter().any(|n| n.contains("OpenFreeMap")), "map sources: {nws:?}");
 
@@ -1532,6 +2025,7 @@ mod tests {
     fn only_short_horizon_providers_offer_the_extension() {
         assert!(capabilities(ProviderId::GeoSphere).horizon_extend);
         assert!(capabilities(ProviderId::Dmi).horizon_extend);
+        assert!(capabilities(ProviderId::Arso).horizon_extend);
         assert!(!capabilities(ProviderId::Dwd).horizon_extend);
         assert!(!capabilities(ProviderId::Smhi).horizon_extend);
         assert!(!capabilities(ProviderId::OpenMeteo).horizon_extend);
@@ -1580,6 +2074,13 @@ mod tests {
     }
 
     #[test]
+    fn warning_region_changes_follow_borders_but_ignore_drift() {
+        assert!(!warning_region_changed(41.90280, 12.49640, 41.90286, 12.49640));
+        assert!(warning_region_changed(42.612, 11.734, 42.614, 11.726));
+        assert!(warning_region_changed(47.663, 9.175, 47.646, 9.178));
+    }
+
+    #[test]
     fn ireland_and_poland_capabilities_and_attribution() {
         let ie = capabilities_for(53.349, -6.260);
         assert!(ie.station && ie.warnings && ie.warning_map && ie.report);
@@ -1618,6 +2119,158 @@ mod tests {
         assert!(de_flood.iter().any(|n| n.contains("PEGELONLINE")), "{de_flood:?}");
         let pl_no_flood = names(active_attribution(Some(ProviderId::Imgw), UsedSources::default()));
         assert!(!pl_no_flood.iter().any(|n| n.contains("Open-Meteo")), "{pl_no_flood:?}");
+    }
+
+    #[test]
+    fn phase2_provider_capabilities_and_attribution() {
+        let lt = capabilities_for(54.687, 25.283);
+        assert_eq!(resolve(54.687, 25.283), ProviderId::Lhmt);
+        assert!(lt.station && lt.history && lt.warnings && lt.warning_map);
+        assert!(!lt.report && !lt.flood);
+        let names = |id, used| -> Vec<String> {
+            active_attribution(Some(id), used).into_iter().map(|(n, _)| n.to_string()).collect()
+        };
+        let lt_names = names(ProviderId::Lhmt, UsedSources { alerts: true, ..UsedSources::default() });
+        assert!(lt_names.iter().any(|n| n.contains("LHMT / Meteo.lt")), "{lt_names:?}");
+        assert!(lt_names.iter().any(|n| n.contains("MeteoAlarm")), "{lt_names:?}");
+
+        let lu = capabilities_for(49.6116, 6.1319);
+        assert_eq!(resolve(49.6116, 6.1319), ProviderId::MeteoLux);
+        assert!(lu.station && lu.report && lu.warnings && lu.warning_map);
+        assert!(!lu.history);
+        let lu_names = names(ProviderId::MeteoLux, UsedSources { alerts: true, ..UsedSources::default() });
+        assert!(lu_names.iter().any(|n| n.contains("MeteoLux / ANA")), "{lu_names:?}");
+        assert!(lu_names.iter().any(|n| n.contains("MeteoAlarm")), "{lu_names:?}");
+
+        let hk = capabilities_for(22.302, 114.174);
+        assert_eq!(resolve(22.302, 114.174), ProviderId::Hko);
+        assert!(hk.station && hk.report && hk.warnings && hk.history);
+        assert!(!hk.warning_map && !hk.rain_nowcast);
+        let hk_names = names(ProviderId::Hko, UsedSources { hourly_open_meteo: true, ..UsedSources::default() });
+        assert!(hk_names.iter().any(|n| n.contains("Hong Kong Observatory")), "{hk_names:?}");
+        assert!(hk_names.iter().any(|n| n.contains("Open-Meteo")), "{hk_names:?}");
+
+        let sg = capabilities_for(1.3521, 103.8198);
+        assert_eq!(resolve(1.3521, 103.8198), ProviderId::Nea);
+        assert!(sg.station && sg.rain_nowcast && sg.history);
+        assert!(!sg.warnings && !sg.warning_map);
+        let sg_names = names(ProviderId::Nea, UsedSources { hourly_open_meteo: true, ..UsedSources::default() });
+        assert!(sg_names.iter().any(|n| n.contains("NEA / MSS")), "{sg_names:?}");
+        assert!(sg_names.iter().any(|n| n.contains("Open-Meteo")), "{sg_names:?}");
+    }
+
+    #[test]
+    fn phase3_provider_capabilities_and_attribution() {
+        let cz = capabilities_for(50.0755, 14.4378);
+        assert_eq!(resolve(50.0755, 14.4378), ProviderId::Chmi);
+        assert!(cz.station && cz.radar && cz.rain_nowcast && cz.warnings && cz.warning_map);
+        assert!(cz.history && cz.report);
+        assert!(!cz.pollen && !cz.biowetter && !cz.fire_danger && !cz.flood);
+
+        let hr = capabilities_for(45.815, 15.9819);
+        assert_eq!(resolve(45.815, 15.9819), ProviderId::Dhmz);
+        assert!(hr.station && hr.warnings && hr.warning_map && hr.biowetter && hr.fire_danger);
+        assert!(!hr.history && !hr.report && !hr.radar);
+        assert_eq!(hr.forecast_days, 7);
+
+        let si = capabilities_for(46.0569, 14.5058);
+        assert_eq!(resolve(46.0569, 14.5058), ProviderId::Arso);
+        assert!(si.station && si.radar && si.warnings && si.warning_map && si.report);
+        assert!(!si.rain_nowcast && !si.history && si.horizon_extend);
+        assert_eq!(si.forecast_days, 5);
+
+        let is = capabilities_for(64.1466, -21.9426);
+        assert_eq!(resolve(64.1466, -21.9426), ProviderId::Imo);
+        assert!(is.station && is.warnings && is.warning_map && is.history);
+        assert!(!is.radar && !is.rain_nowcast && !is.report && is.forecast_days == 10);
+
+        let names = |id, used| -> Vec<String> {
+            active_attribution(Some(id), used).into_iter().map(|(n, _)| n.to_string()).collect()
+        };
+        let cz_names = names(
+            ProviderId::Chmi,
+            UsedSources { alerts: true, hourly_open_meteo: true, ..UsedSources::default() },
+        );
+        assert!(cz_names.iter().any(|n| n.contains("ČHMÚ")), "{cz_names:?}");
+        assert!(cz_names.iter().any(|n| n.contains("MeteoAlarm")), "{cz_names:?}");
+        assert!(cz_names.iter().any(|n| n.contains("Open-Meteo")), "{cz_names:?}");
+        let hr_names = names(ProviderId::Dhmz, UsedSources { alerts: true, ..UsedSources::default() });
+        assert!(hr_names.iter().any(|n| n.contains("DHMZ")), "{hr_names:?}");
+        assert!(hr_names.iter().any(|n| n.contains("MeteoAlarm")), "{hr_names:?}");
+        let si_names = names(
+            ProviderId::Arso,
+            UsedSources { alerts: true, hourly_open_meteo: true, ..UsedSources::default() },
+        );
+        assert!(si_names.iter().any(|n| n.contains("ARSO")), "{si_names:?}");
+        assert!(si_names.iter().any(|n| n.contains("MeteoAlarm")), "{si_names:?}");
+        assert!(si_names.iter().any(|n| n.contains("Open-Meteo")), "{si_names:?}");
+        let is_names = names(ProviderId::Imo, UsedSources { alerts: true, ..UsedSources::default() });
+        assert!(is_names.iter().any(|n| n.contains("IMO")), "{is_names:?}");
+        assert!(!is_names.iter().any(|n| n.contains("MeteoAlarm")), "{is_names:?}");
+
+        let winter = crate::api::parse_ts("2026-01-15T12:00:00Z").unwrap().with_timezone(&Utc);
+        let summer = crate::api::parse_ts("2026-07-15T12:00:00Z").unwrap().with_timezone(&Utc);
+        assert_eq!(local_offset(ProviderId::Chmi, 50.0, 14.4, winter).local_minus_utc(), 3600);
+        assert_eq!(local_offset(ProviderId::Chmi, 50.0, 14.4, summer).local_minus_utc(), 7200);
+        assert_eq!(local_offset(ProviderId::Dhmz, 45.8, 15.9, winter).local_minus_utc(), 3600);
+        assert_eq!(local_offset(ProviderId::Dhmz, 45.8, 15.9, summer).local_minus_utc(), 7200);
+        assert_eq!(local_offset(ProviderId::Arso, 46.0, 14.5, winter).local_minus_utc(), 3600);
+        assert_eq!(local_offset(ProviderId::Arso, 46.0, 14.5, summer).local_minus_utc(), 7200);
+        assert_eq!(local_offset(ProviderId::Imo, 64.1, -21.9, winter).local_minus_utc(), 0);
+        assert_eq!(local_offset(ProviderId::Imo, 64.1, -21.9, summer).local_minus_utc(), 0);
+    }
+
+    #[test]
+    fn phase4_provider_capabilities_and_attribution() {
+        let be = capabilities_for(50.8503, 4.3517);
+        assert_eq!(resolve(50.8503, 4.3517), ProviderId::Rmi);
+        assert!(be.station && be.warnings && be.warning_map && be.history);
+        assert!(!be.report && !be.radar && be.forecast_days == 10);
+
+        let ee = capabilities_for(59.437, 24.754);
+        assert_eq!(resolve(59.437, 24.754), ProviderId::Ilmateenistus);
+        assert!(ee.station && ee.warnings && ee.warning_map && ee.report);
+        assert!(!ee.history && !ee.radar && ee.forecast_days == 10);
+
+        let ro = capabilities_for(44.4268, 26.1025);
+        assert_eq!(resolve(44.4268, 26.1025), ProviderId::Anm);
+        assert!(ro.station && ro.warnings && ro.warning_map);
+        assert!(!ro.history && !ro.report && ro.forecast_days == 10);
+
+        let it = capabilities_for(41.9028, 12.4964);
+        assert_eq!(resolve(41.9028, 12.4964), ProviderId::Dpc);
+        assert!(!it.station && it.radar && it.warnings && it.warning_map && it.history);
+        assert_eq!(it.forecast_days, 10);
+
+        let names = |id, used| -> Vec<String> {
+            active_attribution(Some(id), used).into_iter().map(|(n, _)| n.to_string()).collect()
+        };
+        let be_names = names(ProviderId::Rmi, UsedSources { alerts: true, hourly_open_meteo: true, ..UsedSources::default() });
+        assert!(be_names.iter().any(|n| n.contains("RMI / KMI Belgium")), "{be_names:?}");
+        assert!(be_names.iter().any(|n| n.contains("MeteoAlarm")), "{be_names:?}");
+        assert!(be_names.iter().any(|n| n.contains("Open-Meteo")), "{be_names:?}");
+        let ee_names = names(ProviderId::Ilmateenistus, UsedSources { alerts: true, hourly_open_meteo: true, ..UsedSources::default() });
+        assert!(ee_names.iter().any(|n| n.contains("Estonian Environment Agency")), "{ee_names:?}");
+        assert!(ee_names.iter().any(|n| n.contains("MeteoAlarm")), "{ee_names:?}");
+        assert!(ee_names.iter().any(|n| n.contains("Open-Meteo")), "{ee_names:?}");
+        let ro_names = names(ProviderId::Anm, UsedSources { alerts: true, hourly_open_meteo: true, ..UsedSources::default() });
+        assert!(ro_names.iter().any(|n| n.contains("Administrația Națională de Meteorologie")), "{ro_names:?}");
+        assert!(ro_names.iter().any(|n| n.contains("MeteoAlarm")), "{ro_names:?}");
+        let it_names = names(ProviderId::Dpc, UsedSources { alerts: true, hourly_open_meteo: true, ..UsedSources::default() });
+        assert!(it_names.iter().any(|n| n.contains("Radar-DPC")), "{it_names:?}");
+        assert!(it_names.iter().any(|n| n.contains("MeteoAlarm")), "{it_names:?}");
+        assert!(it_names.iter().any(|n| n.contains("OpenFreeMap")), "{it_names:?}");
+
+        let winter = crate::api::parse_ts("2026-01-15T12:00:00Z").unwrap().with_timezone(&Utc);
+        let summer = crate::api::parse_ts("2026-07-15T12:00:00Z").unwrap().with_timezone(&Utc);
+        assert_eq!(local_offset(ProviderId::Rmi, 50.85, 4.35, winter).local_minus_utc(), 3600);
+        assert_eq!(local_offset(ProviderId::Rmi, 50.85, 4.35, summer).local_minus_utc(), 7200);
+        assert_eq!(local_offset(ProviderId::Ilmateenistus, 59.4, 24.7, winter).local_minus_utc(), 7200);
+        assert_eq!(local_offset(ProviderId::Ilmateenistus, 59.4, 24.7, summer).local_minus_utc(), 10800);
+        assert_eq!(local_offset(ProviderId::Anm, 44.4, 26.1, winter).local_minus_utc(), 7200);
+        assert_eq!(local_offset(ProviderId::Anm, 44.4, 26.1, summer).local_minus_utc(), 10800);
+        assert_eq!(local_offset(ProviderId::Dpc, 41.9, 12.5, winter).local_minus_utc(), 3600);
+        assert_eq!(local_offset(ProviderId::Dpc, 41.9, 12.5, summer).local_minus_utc(), 7200);
     }
 
     #[test]
@@ -1778,6 +2431,27 @@ mod tests {
         assert_eq!(offset(ProviderId::Nws, 21.3, -157.9, summer), -10);
         assert_eq!(offset(ProviderId::Nws, 61.2, -149.9, winter), -9);
         assert_eq!(offset(ProviderId::Nws, 61.2, -149.9, summer), -8);
+        assert_eq!(offset(ProviderId::Lhmt, 54.7, 25.3, winter), 2);
+        assert_eq!(offset(ProviderId::Lhmt, 54.7, 25.3, summer), 3);
+        assert_eq!(offset(ProviderId::MeteoLux, 49.6, 6.1, winter), 1);
+        assert_eq!(offset(ProviderId::MeteoLux, 49.6, 6.1, summer), 2);
+        assert_eq!(offset(ProviderId::Hko, 22.3, 114.2, winter), 8);
+        assert_eq!(offset(ProviderId::Nea, 1.35, 103.8, summer), 8);
+    }
+
+    #[test]
+    fn local_date_uses_place_offset_not_utc_fallback() {
+        use chrono::NaiveDate;
+        let late = crate::api::parse_ts("2026-12-17T23:30:00Z").unwrap().with_timezone(&Utc);
+        // Paris is UTC+1 in winter, so 23:30 UTC is already 18 December.
+        assert_eq!(
+            local_date(48.8566, 2.3522, late),
+            NaiveDate::from_ymd_opt(2026, 12, 18).unwrap()
+        );
+        assert_eq!(
+            local_date(52.52, 13.405, late),
+            NaiveDate::from_ymd_opt(2026, 12, 18).unwrap()
+        );
     }
 
     #[test]

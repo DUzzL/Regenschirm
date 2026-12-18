@@ -55,6 +55,10 @@ const TINTS: &str = "
 .briefing-civil { background-color: color-mix(in srgb, #e01b24 22%, @window_bg_color); }
 .alert-badge { padding: 1px 8px; border-radius: 999px; background-color: alpha(@window_fg_color, 0.1); font-size: 0.8em; font-weight: 600; }
 .alert-badge-civil { background-color: alpha(#e01b24, 0.3); color: @window_fg_color; }
+.alert-badge-minor { background-color: alpha(#3584e4, 0.3); }
+.alert-badge-moderate { background-color: alpha(#f6d32d, 0.35); }
+.alert-badge-severe { background-color: alpha(#ff7800, 0.35); }
+.alert-badge-extreme { background-color: alpha(#e01b24, 0.35); }
 .alert-card-minor    { background-color: color-mix(in srgb, #3584e4 20%, @card_bg_color); }
 .alert-card-moderate { background-color: color-mix(in srgb, #f6d32d 20%, @card_bg_color); }
 .alert-card-severe   { background-color: color-mix(in srgb, #ff7800 22%, @card_bg_color); }
@@ -64,14 +68,8 @@ const TINTS: &str = "
 .hourly-tabs { background-color: alpha(@window_fg_color, 0.06); border-radius: 999px; padding: 2px; }
 .hourly-tabs togglebutton { border-radius: 999px; padding: 3px 10px; min-height: 0; }
 .hourly-tabs togglebutton:checked { background-color: alpha(@window_fg_color, 0.14); font-weight: 600; }
-.map-layers { background-color: alpha(@window_bg_color, 0.94); border-radius: 999px;
-              border: 1px solid alpha(@window_fg_color, 0.12); padding: 3px; }
-.map-layers .map-layer-toggle { border-radius: 999px; padding: 4px 9px; }
-.map-layers .map-layer-toggle:checked { background-color: alpha(@window_fg_color, 0.14); }
-.map-layers .map-layer-toggle label { opacity: 0.72; }
-.map-layers .map-layer-toggle image { opacity: 0.75; }
-.map-layers .map-layer-toggle:checked label { opacity: 1; font-weight: 600; }
-.map-layers .map-layer-toggle:checked image { opacity: 1; }
+.map-layer-row { border-radius: 8px; padding: 6px 10px; min-height: 0; }
+.map-layer-row:checked { background-color: alpha(@window_fg_color, 0.12); }
 .map-playbar { padding: 6px 10px; }
 .map-playbar scale { padding: 6px 4px; }
 .map-playbar scale > trough { min-height: 4px; border-radius: 999px;

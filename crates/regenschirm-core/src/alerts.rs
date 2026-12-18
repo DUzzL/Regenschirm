@@ -114,6 +114,9 @@ fn same_phenomenon(a: &Alert, b: &Alert) -> bool {
         && is_civil(a) == is_civil(b)
         && alert_source_label(a) == alert_source_label(b)
         && phenomenon_text(a) == phenomenon_text(b)
+        // MeteoAlarm publishes distinct warnings (e.g. coast vs. mountains)
+        // under the same headline; only merge entries of the same CAP id.
+        && (alert_source_label(a) != "MeteoAlarm" || a.external_id == b.external_id)
 }
 
 /// Visible alerts for display, with consecutive follow-up warnings merged.
@@ -270,18 +273,82 @@ pub fn severity_color(s: Option<&str>) -> (f64, f64, f64) {
     }
 }
 
+fn alert_time_text(s: &str, units: &crate::units::Units) -> Option<String> {
+    api::parse_ts(s).map(|ts| {
+        format!("{} {}", crate::viewmodel::weekday_short(ts.weekday()), units.clock(&ts))
+    })
+}
+
+/// `"until {time}"` / `"from {time}"` validity label for a warning window.
+pub fn validity_text_at(
+    onset: Option<&str>,
+    expires: Option<&str>,
+    units: &crate::units::Units,
+    now: DateTime<Utc>,
+) -> String {
+    let start = onset.and_then(|s| alert_time_text(s, units));
+    let end = expires.and_then(|s| alert_time_text(s, units));
+    let upcoming = onset
+        .and_then(api::parse_ts)
+        .is_some_and(|t| t.with_timezone(&Utc) > now);
+    match (upcoming, start, end) {
+        (true, Some(start), Some(end)) => format!(
+            "{} · {}",
+            tr_fmt("from {time}", &[("time", &start)]),
+            tr_fmt("until {time}", &[("time", &end)]),
+        ),
+        (_, _, Some(end)) => tr_fmt("until {time}", &[("time", &end)]),
+        (_, Some(start), None) => tr_fmt("from {time}", &[("time", &start)]),
+        _ => String::new(),
+    }
+}
+
 /// `"until {time}"` / `"from {time}"` validity label for an alert card.
 pub fn alert_validity_text(a: &Alert, units: &crate::units::Units) -> String {
-    let fmt = |s: &str| -> Option<String> {
-        api::parse_ts(s).map(|ts| format!("{} {}", crate::viewmodel::weekday_short(ts.weekday()), units.clock(&ts)))
-    };
-    if let Some(exp) = a.expires.as_deref().and_then(fmt) {
-        tr_fmt("until {time}", &[("time", &exp)])
-    } else if let Some(on) = fmt(&a.onset) {
-        tr_fmt("from {time}", &[("time", &on)])
-    } else {
-        String::new()
+    alert_validity_text_at(a, units, Utc::now())
+}
+
+pub fn alert_validity_text_at(a: &Alert, units: &crate::units::Units, now: DateTime<Utc>) -> String {
+    validity_text_at(Some(&a.onset), a.expires.as_deref(), units, now)
+}
+
+/// Plain-text warning suitable for the clipboard or a share sheet.
+pub fn format_share_text(a: &Alert, units: &crate::units::Units, de: bool) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    let badge = if a.is_cancel { tr("All-clear") } else { alert_source_label(a) };
+    let mut title = a.headline(de);
+    if title.trim().is_empty() {
+        title = a.event(de);
     }
+    if title.trim().is_empty() {
+        title = tr("Weather warning");
+    }
+    if badge.trim().is_empty() {
+        lines.push(title);
+    } else {
+        lines.push(format!("{badge}: {title}"));
+    }
+    if let Some(area) = a.area_desc.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        lines.push(area.to_string());
+    }
+    let validity = alert_validity_text(a, units);
+    if !validity.is_empty() {
+        lines.push(validity);
+    }
+    let description = a.description(de);
+    if !description.trim().is_empty() {
+        lines.push(String::new());
+        lines.push(description.trim().to_string());
+    }
+    if let Some(instruction) = a.instruction(de).filter(|s| !s.trim().is_empty()) {
+        lines.push(String::new());
+        lines.push(instruction.trim().to_string());
+    }
+    if let Some(url) = a.url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        lines.push(String::new());
+        lines.push(url.to_string());
+    }
+    lines.join("\n").trim().to_string()
 }
 
 
@@ -400,6 +467,77 @@ mod tests {
         assert!(area.contains("Flussgebiet Ilse") && area.contains("Flussgebiet Bode"), "{area}");
         let body = merged[0].description_de.as_deref().unwrap();
         assert!(body.contains("Ilse steigt") && body.contains("Bode steigt"), "{body}");
+    }
+
+    #[test]
+    fn validity_shows_upcoming_onset_in_the_alerts_timezone() {
+        let units = crate::units::Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+        let mut a = alert(1, AlertSource::Dwd, "moderate", false);
+        a.onset = "2026-12-18T01:00:00+01:00".into();
+        a.expires = Some("2026-12-18T23:59:00+01:00".into());
+        let now = api::parse_ts("2026-12-17T20:00:00Z").unwrap().with_timezone(&Utc);
+        let text = alert_validity_text_at(&a, &units, now);
+        assert!(text.contains("01:00") && text.contains("23:59"), "{text}");
+        assert!(!text.contains("00:00"), "onset must keep its +01:00 offset: {text}");
+        // An already running warning keeps the compact "until" label.
+        let active_now = api::parse_ts("2026-12-18T02:00:00+01:00").unwrap().with_timezone(&Utc);
+        assert!(!alert_validity_text_at(&a, &units, active_now).contains("01:00"));
+    }
+
+    #[test]
+    fn share_text_contains_source_content_and_links() {
+        let units = crate::units::Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+        let mut a = alert(1, AlertSource::Dwd, "moderate", false);
+        a.onset = "2026-12-16T03:00:00+01:00".into();
+        a.expires = Some("2026-12-16T14:00:00+01:00".into());
+        a.headline_de = Some("Amtliche WARNUNG vor WINDBÖEN".into());
+        a.headline_en = Some("Official WARNING of WIND GUSTS".into());
+        a.description_de = Some("Es treten Sturmböen auf.".into());
+        a.description_en = Some("Gale gusts are expected.".into());
+        a.instruction_en = Some("Secure loose objects.".into());
+        a.area_desc = Some("Berlin".into());
+        a.url = Some("https://example.org/warning".into());
+        let en = format_share_text(&a, &units, false);
+        assert!(en.contains("DWD: Official WARNING of WIND GUSTS"), "{en}");
+        assert!(en.contains("Berlin"), "{en}");
+        assert!(en.contains("14:00"), "{en}");
+        assert!(en.contains("Gale gusts are expected."), "{en}");
+        assert!(en.contains("Secure loose objects."), "{en}");
+        assert!(en.contains("https://example.org/warning"), "{en}");
+        let de = format_share_text(&a, &units, true);
+        assert!(de.contains("Amtliche WARNUNG vor WINDBÖEN"), "{de}");
+        assert!(de.contains("Es treten Sturmböen auf."), "{de}");
+        // A cancellation uses the localized all-clear badge and still shares text.
+        let mut cancel = a.clone();
+        cancel.is_cancel = true;
+        let text = format_share_text(&cancel, &units, false);
+        assert!(text.contains("All-clear"), "{text}");
+    }
+
+    #[test]
+    fn meteoalarm_warnings_stay_separate_by_cap_identifier() {
+        let units = crate::units::Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+        let mut a = alert(1, AlertSource::Dwd, "moderate", false);
+        a.onset = "2026-12-17T18:00:00+01:00".into();
+        a.expires = Some("2026-12-17T23:59:00+01:00".into());
+        a.headline_de = Some("Gelb Wind".into());
+        a.headline_en = Some("Yellow Wind".into());
+        a.alert_source_label = Some("MeteoAlarm".into());
+        a.external_id = Some("2.49.0.0.380.3.IT.261217114632.069".into());
+        let mut b = a.clone();
+        b.id = 2;
+        b.onset = "2026-12-17T18:00:00+01:00".into();
+        b.expires = Some("2026-12-19T18:59:00+01:00".into());
+        b.external_id = Some("2.49.0.0.380.3.IT.261217114632.070".into());
+        let now = api::parse_ts("2026-12-17T19:00:00+01:00").unwrap().with_timezone(&Utc);
+        let resp = AlertsResponse { alerts: vec![a.clone(), b], location: None, civil_failed: false };
+        assert_eq!(grouped_visible_alerts(&resp, now, &units).len(), 2);
+        // Same CAP id merges its overlapping windows.
+        let mut same_id = a.clone();
+        same_id.id = 3;
+        same_id.expires = Some("2026-12-18T18:00:00+01:00".into());
+        let resp = AlertsResponse { alerts: vec![a, same_id], location: None, civil_failed: false };
+        assert_eq!(grouped_visible_alerts(&resp, now, &units).len(), 1);
     }
 
     fn alert(id: i64, source: AlertSource, severity: &str, is_cancel: bool) -> Alert {

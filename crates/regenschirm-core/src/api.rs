@@ -446,6 +446,8 @@ pub struct Alert {
     #[serde(default)] pub external_id: Option<String>,
     #[serde(default)] pub area_desc: Option<String>,
     #[serde(default)] pub sender_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     #[serde(default)] pub is_cancel: bool,
 }
 

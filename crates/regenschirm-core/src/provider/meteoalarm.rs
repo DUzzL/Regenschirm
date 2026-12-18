@@ -11,12 +11,16 @@
 //! The OGC EDR API is not used: its access control requires an API key.
 
 use crate::api::{Alert, AlertSource, AlertsResponse, ApiResult, parse_ts};
+use crate::cache::Cache;
+use crate::provider::emma;
 use crate::warning_map::{WarningArea, WarningMap, WarningPoly};
 use chrono::{DateTime, FixedOffset, Utc};
 use std::collections::BTreeMap;
+use std::time::SystemTime;
 
 const FEED_BASE: &str = "https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-";
 const BODY_LIMIT: u64 = 16 * 1024 * 1024;
+const FEED_CACHE_PREFIX: &str = "meteoalarm_feed_";
 
 /// ISO 3166-1 alpha-2 -> MeteoAlarm feed slug (feeds.meteoalarm.org list).
 pub(crate) fn feed_slug(iso: &str) -> Option<&'static str> {
@@ -69,15 +73,19 @@ fn feed_for(lat: f64, lon: f64) -> Option<(&'static str, &'static str)> {
     feed_slug(iso).map(|slug| (iso, slug))
 }
 
+fn fetch_origin(slug: &str) -> ApiResult<crate::provider::http_cache::FetchedBody> {
+    crate::provider::http_cache::revalidating_get_with_origin(&format!("{FEED_BASE}{slug}"), BODY_LIMIT)
+}
+
 fn fetch(slug: &str) -> ApiResult<String> {
-    crate::provider::http_cache::revalidating_get(&format!("{FEED_BASE}{slug}"), BODY_LIMIT)
+    fetch_origin(slug).map(|fetched| fetched.body)
 }
 
 /// Local wall clock for the feed's UTC stamps. EU DST rules apply to every
 /// member except Iceland.
 /// shortcut: Israel's DST dates differ from the EU rule; upgrade to tz data
 /// if the one-hour offset there ever matters.
-fn country_offset(iso: &str, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
+pub(crate) fn country_offset(iso: &str, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
     let (base, dst) = match iso {
         // The Azores (west of -25°) keep UTC-1/UTC+0 while the mainland and
         // Madeira run UTC+0/+1.
@@ -132,18 +140,10 @@ fn later(a: Option<String>, b: Option<String>) -> Option<String> {
 }
 
 fn entries(xml: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut rest = xml;
-    while let Some(index) = rest.find("<entry>") {
-        let segment = &rest[index..];
-        let Some(end) = segment.find("</entry>") else { break };
-        out.push(&segment[..end + "</entry>".len()]);
-        rest = &segment[end + "</entry>".len()..];
-    }
-    out
+    crate::provider::xml::blocks(xml, "<entry>", "</entry>")
 }
 
-fn parse_polygon(raw: &str) -> Option<WarningPoly> {
+pub(crate) fn parse_polygon(raw: &str) -> Option<WarningPoly> {
     let ring = crate::provider::xml::polygon_ring(raw);
     if ring.len() < 3 {
         return None;
@@ -159,6 +159,242 @@ fn parse_polygon(raw: &str) -> Option<WarningPoly> {
     Some(WarningPoly { bbox: (min_lat, max_lat, min_lon, max_lon), rings: vec![ring] })
 }
 
+struct Entry {
+    identifier: String,
+    event: String,
+    title: String,
+    severity: &'static str,
+    onset: Option<String>,
+    expires: Option<String>,
+    area: Option<String>,
+    polygons: Vec<WarningPoly>,
+    emma_ids: Vec<String>,
+    url: Option<String>,
+    is_cancel: bool,
+    is_actual: bool,
+}
+
+fn warning_cap_url(url: &str) -> bool {
+    const BASE: &str = "https://feeds.meteoalarm.org";
+    if !crate::provider::trusted_provider_url(BASE, url) {
+        return false;
+    }
+    let path = url[BASE.len()..].split(['?', '#']).next().unwrap_or("");
+    let mut parts = path.trim_start_matches('/').split('/');
+    let (Some("api"), Some("v1"), Some("warnings"), Some(feed), Some(id), None) = (
+        parts.next(), parts.next(), parts.next(), parts.next(), parts.next(), parts.next(),
+    ) else {
+        return false;
+    };
+    feed.starts_with("feeds-") && feed.len() > "feeds-".len() && !id.is_empty()
+}
+
+fn entry_url(entry: &str) -> Option<String> {
+    let mut rest = entry;
+    while let Some(index) = rest.find("application/cap+xml") {
+        let tag_start = rest[..index].rfind("<link").unwrap_or(0);
+        let tag = &rest[tag_start..];
+        let end = tag.find('>')?;
+        let tag = &tag[..end];
+        if let Some(href) = tag.find("href=\"") {
+            let after = &tag[href + "href=\"".len()..];
+            if let Some(quote) = after.find('"') {
+                let url = crate::provider::xml::unescape(&after[..quote]);
+                if warning_cap_url(&url) {
+                    return Some(url);
+                }
+            }
+        }
+        rest = &rest[index + "application/cap+xml".len()..];
+    }
+    None
+}
+
+fn push_unique(out: &mut Vec<String>, code: &str) {
+    let code = code.trim();
+    if !code.is_empty() && !out.iter().any(|existing| existing == code) {
+        out.push(code.to_string());
+    }
+}
+
+/// EMMA_ID codes of an entry: from `cap:geocode` blocks and from the
+/// `meteoalarm.org?geocode=EMMA_ID:FR035` link (feeds that publish NUTS,
+/// FIPS or other codes still name the EMMA_ID there).
+fn entry_emma_ids(entry: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = entry;
+    while let Some(index) = rest.find("<cap:geocode>") {
+        let block = &rest[index..];
+        let Some(end) = block.find("</cap:geocode>") else { break };
+        let content = &block[..end];
+        let is_emma = crate::provider::xml::text(content, "valueName")
+            .is_some_and(|name| name.trim().eq_ignore_ascii_case("EMMA_ID"));
+        if is_emma {
+            if let Some(code) = crate::provider::xml::text(content, "value") {
+                push_unique(&mut out, &code);
+            }
+        }
+        rest = &block[end + "</cap:geocode>".len()..];
+    }
+    let mut rest = entry;
+    while let Some(index) = rest.find("geocode=EMMA_ID:") {
+        let after = &rest[index + "geocode=EMMA_ID:".len()..];
+        let code: String = after
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .collect();
+        push_unique(&mut out, &code);
+        rest = after;
+    }
+    out
+}
+
+fn entries_parsed(xml: &str) -> Vec<Entry> {
+    let mut out = Vec::new();
+    for entry in entries(xml) {
+        let Some(identifier) =
+            crate::provider::xml::text(entry, "identifier").filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let is_actual = crate::provider::xml::text(entry, "status")
+            .is_none_or(|status| status.eq_ignore_ascii_case("Actual"));
+        let severity =
+            severity_from_cap(&crate::provider::xml::text(entry, "severity").unwrap_or_default());
+        let polygons: Vec<WarningPoly> = crate::provider::xml::all(entry, "polygon")
+            .iter()
+            .filter_map(|raw| parse_polygon(raw))
+            .collect();
+        out.push(Entry {
+            identifier,
+            event: crate::provider::xml::text(entry, "event").unwrap_or_default(),
+            title: crate::provider::xml::text(entry, "title").unwrap_or_default(),
+            severity,
+            onset: crate::provider::xml::text(entry, "onset"),
+            expires: crate::provider::xml::text(entry, "expires"),
+            area: crate::provider::xml::text(entry, "areaDesc").filter(|a| !a.is_empty()),
+            polygons,
+            emma_ids: entry_emma_ids(entry),
+            url: entry_url(entry),
+            is_cancel: crate::provider::xml::text(entry, "message_type")
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("Cancel")),
+            is_actual,
+        });
+    }
+    out
+}
+
+struct Group {
+    identifier: String,
+    event: String,
+    title: String,
+    severity: &'static str,
+    onset: Option<String>,
+    expires: Option<String>,
+    areas: Vec<String>,
+    inline_polygons: Vec<WarningPoly>,
+    emma_ids: Vec<String>,
+    url: Option<String>,
+    is_cancel: bool,
+}
+
+/// Group feed entries by CAP identifier and title (one group per warning
+/// area). Inline polygons win over EMMA_ID outlines for the same group, so
+/// list and map use the same authoritative geometry.
+fn groups_from_feed(xml: &str, iso: &str) -> Vec<Group> {
+    let mut map: BTreeMap<(String, String), Group> = BTreeMap::new();
+    for entry in entries_parsed(xml) {
+        if !entry.is_actual {
+            continue;
+        }
+        let key = (entry.identifier.clone(), entry.title.clone());
+        let group = map.entry(key).or_insert_with(|| Group {
+            identifier: entry.identifier.clone(),
+            event: entry.event.clone(),
+            title: entry.title.clone(),
+            severity: entry.severity,
+            onset: None,
+            expires: None,
+            areas: Vec::new(),
+            inline_polygons: Vec::new(),
+            emma_ids: Vec::new(),
+            url: None,
+            is_cancel: false,
+        });
+        if group.url.is_none() {
+            group.url = entry.url;
+        }
+        if crate::alerts::severity_rank(Some(entry.severity))
+            > crate::alerts::severity_rank(Some(group.severity))
+        {
+            group.severity = entry.severity;
+        }
+        if group.event.is_empty() {
+            group.event = entry.event;
+        }
+        group.onset = earlier(group.onset.take(), entry.onset);
+        group.expires = later(group.expires.take(), entry.expires);
+        let area = entry.area.or_else(|| entry.emma_ids.first().cloned());
+        if let Some(area) = area {
+            if !group.areas.contains(&area) {
+                group.areas.push(area);
+            }
+        }
+        if !entry.polygons.is_empty() {
+            group.inline_polygons.extend(entry.polygons);
+        }
+        for id in entry.emma_ids {
+            if id.starts_with(iso) && !group.emma_ids.contains(&id) {
+                group.emma_ids.push(id);
+            }
+        }
+        group.is_cancel |= entry.is_cancel;
+    }
+    map.into_values().collect()
+}
+
+fn group_matches(group: &Group, codes: &[&str], lat: f64, lon: f64) -> bool {
+    if !group.inline_polygons.is_empty() {
+        return crate::warning_map::point_in_polys(lat, lon, &group.inline_polygons);
+    }
+    group.emma_ids.iter().any(|id| codes.iter().any(|code| code == id))
+}
+
+fn region_polys(region: &emma::Region) -> Vec<WarningPoly> {
+    region
+        .polys
+        .iter()
+        .filter_map(|rings| {
+            let outer = rings.first()?;
+            let (mut min_lat, mut max_lat) = (f64::INFINITY, f64::NEG_INFINITY);
+            let (mut min_lon, mut max_lon) = (f64::INFINITY, f64::NEG_INFINITY);
+            for &(lat, lon) in outer {
+                min_lat = min_lat.min(lat);
+                max_lat = max_lat.max(lat);
+                min_lon = min_lon.min(lon);
+                max_lon = max_lon.max(lon);
+            }
+            Some(WarningPoly {
+                bbox: (min_lat, max_lat, min_lon, max_lon),
+                rings: rings.clone(),
+            })
+        })
+        .collect()
+}
+
+fn group_polygons(group: &Group, iso: &str) -> Vec<WarningPoly> {
+    if !group.inline_polygons.is_empty() {
+        return group.inline_polygons.clone();
+    }
+    group
+        .emma_ids
+        .iter()
+        .filter_map(|id| emma::region(id))
+        .filter(|region| region.country == iso.as_bytes())
+        .flat_map(region_polys)
+        .collect()
+}
+
 struct Merged {
     event: String,
     title: String,
@@ -166,57 +402,47 @@ struct Merged {
     onset: Option<String>,
     expires: Option<String>,
     areas: Vec<String>,
-    polygons: Vec<WarningPoly>,
+    url: Option<String>,
     is_cancel: bool,
 }
 
-/// One warning per CAP identifier: the feed has one entry per warning area,
-/// so entries with the same identifier are merged (dedup + area list).
-fn merged_entries(xml: &str) -> Vec<(String, Merged)> {
+/// One warning per CAP identifier: several area groups with the same
+/// identifier collapse into one list row with the combined area names.
+fn merged_groups(groups: Vec<Group>) -> Vec<(String, Merged)> {
     let mut map: BTreeMap<String, Merged> = BTreeMap::new();
-    for entry in entries(xml) {
-        let Some(identifier) = crate::provider::xml::text(entry, "identifier") else {
-            continue;
-        };
-        if identifier.is_empty() {
-            continue;
-        }
-        let severity = severity_from_cap(
-            &crate::provider::xml::text(entry, "severity").unwrap_or_default(),
-        );
-        let onset = crate::provider::xml::text(entry, "onset");
-        let expires = crate::provider::xml::text(entry, "expires");
-        let area = crate::provider::xml::text(entry, "areaDesc");
-        let polygons: Vec<WarningPoly> = crate::provider::xml::all(entry, "polygon")
-            .iter()
-            .filter_map(|raw| parse_polygon(raw))
-            .collect();
-        let is_cancel = crate::provider::xml::text(entry, "message_type")
-            .is_some_and(|kind| kind.eq_ignore_ascii_case("Cancel"));
-        let merged = map.entry(identifier.clone()).or_insert_with(|| Merged {
-            event: crate::provider::xml::text(entry, "event").unwrap_or_default(),
-            title: crate::provider::xml::text(entry, "title").unwrap_or_default(),
-            severity,
+    for group in groups {
+        let merged = map.entry(group.identifier).or_insert_with(|| Merged {
+            event: group.event.clone(),
+            title: group.title.clone(),
+            severity: group.severity,
             onset: None,
             expires: None,
             areas: Vec::new(),
-            polygons: Vec::new(),
+            url: None,
             is_cancel: false,
         });
-        if crate::alerts::severity_rank(Some(severity))
+        if merged.url.is_none() {
+            merged.url = group.url;
+        }
+        if crate::alerts::severity_rank(Some(group.severity))
             > crate::alerts::severity_rank(Some(merged.severity))
         {
-            merged.severity = severity;
+            merged.severity = group.severity;
         }
-        merged.onset = earlier(merged.onset.take(), onset);
-        merged.expires = later(merged.expires.take(), expires);
-        if let Some(area) = area.filter(|a| !a.is_empty()) {
+        if merged.event.is_empty() {
+            merged.event = group.event;
+        }
+        if merged.title.is_empty() {
+            merged.title = group.title;
+        }
+        merged.onset = earlier(merged.onset.take(), group.onset);
+        merged.expires = later(merged.expires.take(), group.expires);
+        for area in group.areas {
             if !merged.areas.contains(&area) {
                 merged.areas.push(area);
             }
         }
-        merged.polygons.extend(polygons);
-        merged.is_cancel |= is_cancel;
+        merged.is_cancel |= group.is_cancel;
     }
     map.into_iter().collect()
 }
@@ -225,16 +451,18 @@ fn empty_alerts() -> AlertsResponse {
     AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false }
 }
 
-/// Alerts for one place: where the feed carries polygons, only warnings whose
-/// polygon contains the point apply (same rule as MET Norway / ECCC / FMI).
-/// Polygon-less feeds (Denmark, France, …) stay list-only.
+/// Alerts for one place. Feeds carry polygons only for some members; the rest
+/// identify areas by EMMA_ID, resolved against the offline region outlines.
+/// Filtering happens per warning area so multi-area warnings keep the title
+/// of the region that actually applies.
 fn alerts_from_feed(xml: &str, iso: &str, lat: f64, lon: f64) -> Vec<Alert> {
-    merged_entries(xml)
+    let codes = emma::codes_for_point(iso, lat, lon);
+    let matching: Vec<Group> = groups_from_feed(xml, iso)
         .into_iter()
-        .filter(|(_, merged)| {
-            merged.polygons.is_empty()
-                || crate::warning_map::point_in_polys(lat, lon, &merged.polygons)
-        })
+        .filter(|group| group_matches(group, &codes, lat, lon))
+        .collect();
+    merged_groups(matching)
+        .into_iter()
         .map(|(identifier, merged)| Alert {
             id: crate::provider::fnv1a_id(&identifier),
             severity: Some(merged.severity.to_string()),
@@ -258,6 +486,7 @@ fn alerts_from_feed(xml: &str, iso: &str, lat: f64, lon: f64) -> Vec<Alert> {
             external_id: Some(identifier),
             area_desc: (!merged.areas.is_empty()).then(|| merged.areas.join(", ")),
             sender_name: Some("MeteoAlarm".to_string()),
+            url: merged.url,
             is_cancel: merged.is_cancel,
         })
         .collect()
@@ -272,36 +501,100 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
     Ok(AlertsResponse { alerts, location: None, civil_failed: false })
 }
 
-pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
+fn feed_cache_key(iso: &str) -> String {
+    format!("{FEED_CACHE_PREFIX}{iso}")
+}
+
+fn save_feed_if_newer(cache: &Cache, iso: &str, fetched_at: SystemTime, body: &str) {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::sync::{Mutex, OnceLock};
+
+    static WRITTEN: OnceLock<Mutex<HashMap<(PathBuf, String), SystemTime>>> = OnceLock::new();
+    let written = WRITTEN.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (cache.base_dir().to_path_buf(), iso.to_string());
+    let mut guard = written.lock().unwrap_or_else(|error| error.into_inner());
+    if guard.get(&key).is_some_and(|last| *last >= fetched_at) {
+        return;
+    }
+    cache.save_named_at(&feed_cache_key(iso), fetched_at, &body);
+    guard.insert(key, fetched_at);
+}
+
+pub(crate) fn alerts_cached(cache: &Cache, lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
     let Some((iso, slug)) = feed_for(lat, lon) else {
-        return Ok(WarningMap::default());
+        return Ok(empty_alerts());
     };
-    let body = fetch(slug)?;
-    let mut areas: Vec<WarningArea> = merged_entries(&body)
+    let fetched = fetch_origin(slug)?;
+    save_feed_if_newer(cache, iso, fetched.fetched_at, &fetched.body);
+    let alerts = alerts_from_feed(&fetched.body, iso, lat, lon);
+    Ok(AlertsResponse { alerts, location: None, civil_failed: false })
+}
+
+pub(crate) fn cached_alerts(
+    cache: &Cache, lat: f64, lon: f64, max_age_secs: i64,
+) -> Option<(AlertsResponse, SystemTime)> {
+    let (iso, _) = feed_for(lat, lon)?;
+    let (body, saved) = cache.load_named::<String>(&feed_cache_key(iso), max_age_secs)?;
+    let alerts = alerts_from_feed(&body, iso, lat, lon);
+    Some((AlertsResponse { alerts, location: None, civil_failed: false }, saved))
+}
+
+/// Map polygons for the whole feed: inline polygons when present, otherwise
+/// the EMMA_ID region outlines. Each area group keeps its own popup headline.
+fn warning_map_from_feed(
+    xml: &str, iso: &str, lon: f64, now: DateTime<Utc>,
+) -> Vec<WarningArea> {
+    let mut areas: Vec<WarningArea> = groups_from_feed(xml, iso)
         .into_iter()
-        .filter_map(|(_, merged)| {
-            if merged.is_cancel || merged.polygons.is_empty() {
+        .filter(|group| {
+            !group.is_cancel
+                && !group
+                    .expires
+                    .as_deref()
+                    .and_then(parse_ts)
+                    .is_some_and(|exp| exp.with_timezone(&Utc) <= now)
+        })
+        .filter_map(|group| {
+            let polygons = group_polygons(&group, iso);
+            if polygons.is_empty() {
                 return None;
             }
-            let (r, g, b) = crate::alerts::severity_color(Some(merged.severity));
+            let (hit_iso, hit_emma_ids) = if group.inline_polygons.is_empty() {
+                (Some(iso.to_string()), group.emma_ids.clone())
+            } else {
+                (None, Vec::new())
+            };
+            let (r, g, b) = crate::alerts::severity_color(Some(group.severity));
             Some(WarningArea {
-                event: if merged.event.is_empty() {
-                    merged.title.clone()
+                event: if group.event.is_empty() {
+                    group.title.clone()
                 } else {
-                    merged.event
+                    group.event
                 },
-                severity: merged.severity.to_string(),
+                severity: group.severity.to_string(),
                 color: (r, g, b),
-                headline: merged.title,
+                headline: group.title,
                 description: String::new(),
                 instruction: None,
-                expires: merged.expires.as_deref().and_then(|ts| local_stamp(ts, iso, lon)),
-                polygons: merged.polygons,
+                onset: group.onset.as_deref().and_then(|ts| local_stamp(ts, iso, lon)),
+                expires: group.expires.as_deref().and_then(|ts| local_stamp(ts, iso, lon)),
+                polygons,
+                hit_iso,
+                hit_emma_ids,
             })
         })
         .collect();
     areas.sort_by_key(|area| crate::alerts::severity_rank(Some(&area.severity)));
-    Ok(WarningMap { areas })
+    areas
+}
+
+pub fn warning_map(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningMap> {
+    let Some((iso, slug)) = feed_for(lat, lon) else {
+        return Ok(WarningMap::default());
+    };
+    let body = fetch(slug)?;
+    Ok(WarningMap { areas: warning_map_from_feed(&body, iso, lon, now) })
 }
 
 #[cfg(test)]
@@ -343,78 +636,225 @@ mod tests {
     }
 
     #[test]
-    fn denmark_feed_becomes_list_only_alerts() {
+    fn denmark_feed_uses_emma_regions() {
         let xml = include_str!("../../../../tests/fixtures/meteoalarm_denmark.xml");
-        let body = merged_entries(xml);
-        assert_eq!(body.len(), 11);
-        let merged: Merged = body.into_iter().next().unwrap().1;
-        assert_eq!(merged.severity, "moderate");
-        assert!(merged.onset.is_some());
-        assert!(merged.expires.is_some());
-        assert!(!merged.areas.is_empty());
-        assert!(merged.polygons.is_empty(), "DMI feed has no polygons");
-        assert!(parse_ts(&local_stamp(merged.onset.as_deref().unwrap(), "DK", 12.57).unwrap()).is_some());
+        let alerts = alerts_from_feed(xml, "DK", 55.6761, 12.5683);
+        assert_eq!(alerts.len(), 1);
+        assert!(alerts[0].area_desc.as_deref().unwrap_or("").contains("København"));
+        assert_eq!(alerts[0].severity.as_deref(), Some("moderate"));
+        assert!(!alerts[0].onset.is_empty());
+        assert!(alerts[0].expires.is_some());
+        assert!(parse_ts(&local_stamp("2026-12-14T15:00:00+00:00", "DK", 12.57).unwrap()).is_some());
         let stamp = local_stamp("2026-12-14T15:00:00+00:00", "DK", 12.57).unwrap();
         assert!(stamp.ends_with("+01:00"), "{stamp}");
+        let jutland = alerts_from_feed(xml, "DK", 56.0, 10.0);
+        assert!(jutland
+            .iter()
+            .all(|a| !a.area_desc.as_deref().unwrap_or("").contains("København")));
     }
 
     #[test]
-    fn france_entries_merge_per_identifier() {
+    fn france_entries_keep_region_titles() {
         let xml = include_str!("../../../../tests/fixtures/meteoalarm_france.xml");
-        let entries = entries(xml);
-        assert_eq!(entries.len(), 6);
-        let merged = merged_entries(xml);
-        assert_eq!(merged.len(), 3, "six area entries -> three warnings");
-        assert!(merged.iter().all(|(_, warning)| !warning.areas.is_empty()));
-        let areas: usize = merged.iter().map(|(_, warning)| warning.areas.len()).sum();
-        assert!(areas >= merged.len());
+        assert_eq!(entries(xml).len(), 6);
+        let groups = groups_from_feed(xml, "FR");
+        assert_eq!(groups.len(), 6, "multi-area identifiers stay split by region title");
+        assert!(groups.iter().any(|group| group.title.contains("Isère")));
     }
 
     #[test]
     fn netherlands_polygons_build_map_areas() {
         let xml = include_str!("../../../../tests/fixtures/meteoalarm_netherlands.xml");
-        let merged = merged_entries(xml);
-        assert!(merged.iter().any(|(_, warning)| !warning.polygons.is_empty()));
-
-        // Reproduce the map path without the network call.
-        let mut areas: Vec<WarningArea> = merged
-            .into_iter()
-            .filter_map(|(_, warning)| {
-                if warning.polygons.is_empty() {
-                    return None;
-                }
-                let (r, g, b) = crate::alerts::severity_color(Some(warning.severity));
-                Some(WarningArea {
-                    event: warning.event,
-                    severity: warning.severity.to_string(),
-                    color: (r, g, b),
-                    headline: warning.title,
-                    description: String::new(),
-                    instruction: None,
-                    expires: warning.expires.as_deref().and_then(|ts| local_stamp(ts, "NL", 4.90)),
-                    polygons: warning.polygons,
-                })
-            })
-            .collect();
-        areas.sort_by_key(|area| crate::alerts::severity_rank(Some(&area.severity)));
-        assert!(!areas.is_empty());
-        let map = WarningMap { areas };
+        let now = parse_ts("2026-12-14T18:00:00Z").unwrap().with_timezone(&Utc);
+        let map = WarningMap { areas: warning_map_from_feed(xml, "NL", 4.90, now) };
         // Texel polygon from the feed.
-        assert!(map.hit_test(52.90, 4.70).is_some(), "Hit inside the Waddenzee warning area");
-        assert!(map.hit_test(49.00, 2.00).is_none(), "No warning for France");
+        assert!(map.hit_test_at(52.90, 4.70, now).is_some(), "Hit inside the Waddenzee warning area");
+        assert!(map.hit_test_at(49.00, 2.00, now).is_none(), "No warning for France");
     }
 
     #[test]
-    fn alerts_are_filtered_to_the_place_when_polygons_exist() {
+    fn alerts_are_filtered_to_the_place() {
         let xml = include_str!("../../../../tests/fixtures/meteoalarm_netherlands.xml");
         // Same point as the map hit-test: inside the Texel warning polygon.
         let inside = alerts_from_feed(xml, "NL", 52.90, 4.70);
         assert!(!inside.is_empty());
         // Far away (France) no Dutch warning applies.
         assert!(alerts_from_feed(xml, "NL", 49.00, 2.00).is_empty());
-        // A polygon-less feed stays list-only (Denmark).
+        // EMMA_ID-only feeds filter to the place too (Denmark).
         let dk = include_str!("../../../../tests/fixtures/meteoalarm_denmark.xml");
-        assert!(!alerts_from_feed(dk, "DK", 56.0, 10.0).is_empty());
+        assert!(!alerts_from_feed(dk, "DK", 55.6761, 12.5683).is_empty());
+    }
+
+    #[test]
+    fn italy_rome_gets_only_lazio_warnings() {
+        let xml = include_str!("../../../../tests/fixtures/meteoalarm_italy.xml");
+        let alerts = alerts_from_feed(xml, "IT", 41.9028, 12.4964);
+        assert!(!alerts.is_empty());
+        assert!(
+            alerts.iter().all(|a| a.area_desc.as_deref().unwrap_or("").contains("Lazio")),
+            "Rome must only show Lazio warnings: {:?}",
+            alerts.iter().map(|a| a.area_desc.clone()).collect::<Vec<_>>()
+        );
+        assert!(alerts.iter().all(|a| a.headline_en.as_deref().unwrap_or("").contains("Lazio")));
+        assert!(alerts.iter().all(|a| a.url.as_deref().is_some_and(|u| u.contains("/api/v1/warnings/feeds-italy/"))));
+        // Foreign links and country feeds are dropped rather than shown as
+        // "Original warning"; only a single-warning CAP path is accepted.
+        let hostile = r#"<entry><link type="application/cap+xml" href="https://evil.example/phish"/></entry>"#;
+        assert_eq!(entry_url(hostile), None);
+        let country_feed = r#"<entry><link type="application/cap+xml" href="https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-italy"/></entry>"#;
+        assert_eq!(entry_url(country_feed), None);
+        let valid = r#"<entry><link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-italy/abc-123"/></entry>"#;
+        assert_eq!(entry_url(valid).as_deref(), Some("https://feeds.meteoalarm.org/api/v1/warnings/feeds-italy/abc-123"));
+        // Milan gets Lombardia, never Lazio.
+        let milan = alerts_from_feed(xml, "IT", 45.4642, 9.1900);
+        assert!(!milan.is_empty());
+        assert!(milan.iter().all(|a| a.area_desc.as_deref().unwrap_or("").contains("Lombardia")));
+    }
+
+    #[test]
+    fn multi_area_warning_keeps_matching_region_title() {
+        let xml = include_str!("../../../../tests/fixtures/meteoalarm_france.xml");
+        // Grenoble is in Isère (FR034), the third area of identifier 81875afc.
+        let alerts = alerts_from_feed(xml, "FR", 45.1885, 5.7245);
+        assert_eq!(alerts.len(), 1);
+        assert!(alerts[0].headline_en.as_deref().unwrap_or("").contains("Isère"));
+        assert_eq!(alerts[0].area_desc.as_deref(), Some("Isère"));
+    }
+
+    #[test]
+    fn netherlands_inline_polygon_is_not_duplicated_by_emma_region() {
+        let xml = include_str!("../../../../tests/fixtures/meteoalarm_netherlands.xml");
+        let now = parse_ts("2026-12-14T18:00:00Z").unwrap().with_timezone(&Utc);
+        let areas = warning_map_from_feed(xml, "NL", 4.70, now);
+        let texel: Vec<_> = areas.iter().filter(|a| a.headline.contains("Texel")).collect();
+        assert_eq!(texel.len(), 1);
+        assert_eq!(texel[0].polygons.len(), 1, "inline polygon wins over EMMA outline");
+        let alerts = alerts_from_feed(xml, "NL", 52.90, 4.70);
+        assert_eq!(alerts.len(), 1);
+        assert!(alerts[0].area_desc.as_deref().unwrap_or("").contains("Texel"));
+        assert!(alerts_from_feed(xml, "NL", 52.37, 4.90)
+            .iter()
+            .all(|a| !a.area_desc.as_deref().unwrap_or("").contains("Texel")));
+        // 52.8625, 4.70 lies inside the coarser EMMA outline NL804 but outside
+        // the feed's inline Texel polygon: the inline polygon is authoritative.
+        assert!(alerts_from_feed(xml, "NL", 52.8625, 4.70).is_empty());
+        let map = WarningMap { areas };
+        assert!(map.hit_test_at(52.8625, 4.70, now).is_none());
+    }
+
+    #[test]
+    fn emma_ids_drive_warning_map_and_expired_entries_are_dropped() {
+        let xml = include_str!("../../../../tests/fixtures/meteoalarm_italy.xml");
+        let active = parse_ts("2026-12-17T20:00:00Z").unwrap().with_timezone(&Utc);
+        let areas = warning_map_from_feed(xml, "IT", 12.4964, active);
+        assert!(!areas.is_empty());
+        assert!(areas.iter().any(|area| area.headline.contains("Lazio")));
+        assert!(
+            areas.iter().all(|area| !area.headline.contains("Fog")),
+            "expired 15/16 Dec fog entries must not reach the map"
+        );
+        assert!(areas.iter().all(|area| {
+            area.expires.as_deref().and_then(parse_ts).is_none_or(|exp| exp.with_timezone(&Utc) > active)
+        }));
+        let map = WarningMap { areas };
+        assert!(map.hit_test_at(41.9028, 12.4964, active).is_some(), "Rome is inside Lazio");
+        let rome = map.hit_test_at(41.9028, 12.4964, active).unwrap();
+        assert!(rome.headline.contains("Wind"), "active wind warning wins over future rain: {}", rome.headline);
+        assert!(map.hit_test_at(45.4642, 9.19, active).is_some(), "Milan is inside Lombardia");
+        assert!(map.hit_test_at(43.7696, 11.2558, active).is_some(), "Florence is inside Toscana mainland");
+        assert!(map.hit_test_at(42.8136, 10.3278, active).is_some(), "Portoferraio is inside Toscana island");
+        let later = parse_ts("2026-12-21T00:00:00Z").unwrap().with_timezone(&Utc);
+        assert!(warning_map_from_feed(xml, "IT", 12.4964, later).is_empty());
+    }
+
+    #[test]
+    fn map_hit_test_uses_exact_emma_geometry_at_the_coast() {
+        let xml = r#"<feed>
+            <entry>
+                <cap:identifier>HR023-test</cap:identifier>
+                <cap:event>Wind</cap:event>
+                <cap:severity>Moderate</cap:severity>
+                <cap:onset>2026-12-17T18:00:00+00:00</cap:onset>
+                <cap:expires>2026-12-19T22:59:00+00:00</cap:expires>
+                <cap:areaDesc>Zadarska</cap:areaDesc>
+                <cap:geocode><valueName>EMMA_ID</valueName><value>HR023</value></cap:geocode>
+                <title>Wind - Zadarska</title>
+            </entry>
+            <entry>
+                <cap:identifier>HR804-test</cap:identifier>
+                <cap:event>Wind</cap:event>
+                <cap:severity>Severe</cap:severity>
+                <cap:onset>2026-12-17T18:00:00+00:00</cap:onset>
+                <cap:expires>2026-12-19T22:59:00+00:00</cap:expires>
+                <cap:areaDesc>Sea zone</cap:areaDesc>
+                <cap:geocode><valueName>EMMA_ID</valueName><value>HR804</value></cap:geocode>
+                <title>Wind - Sea zone</title>
+            </entry>
+        </feed>"#;
+        let now = parse_ts("2026-12-17T20:00:00Z").unwrap().with_timezone(&Utc);
+        let alerts = alerts_from_feed(xml, "HR", 43.937, 15.165);
+        assert_eq!(alerts.len(), 1);
+        assert!(alerts[0].headline_en.as_deref().unwrap_or("").contains("Zadarska"));
+        let map = WarningMap { areas: warning_map_from_feed(xml, "HR", 15.165, now) };
+        let hit = map.hit_test_at(43.937, 15.165, now).expect("Sali hit");
+        assert!(hit.headline.contains("Zadarska"), "map hit must match the list: {}", hit.headline);
+    }
+
+    #[test]
+    fn cached_feed_keeps_the_network_fetch_timestamp() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-feed-timestamp-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Cache::new(dir.clone());
+        let now = SystemTime::now();
+        let older = now - std::time::Duration::from_secs(7200);
+        let newer = now - std::time::Duration::from_secs(3600);
+        let epoch = |time: SystemTime| time.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
+        save_feed_if_newer(&cache, "IT", older, "<old/>");
+        let (_, saved) = cache.load_named::<String>("meteoalarm_feed_IT", 86400).unwrap();
+        assert_eq!(epoch(saved), epoch(older));
+        save_feed_if_newer(&cache, "IT", newer, "<new/>");
+        let (body, saved) = cache.load_named::<String>("meteoalarm_feed_IT", 86400).unwrap();
+        assert_eq!(body, "<new/>");
+        assert_eq!(epoch(saved), epoch(newer));
+        // A slower parallel caller with an older fetch timestamp must not overwrite it.
+        save_feed_if_newer(&cache, "IT", older, "<stale/>");
+        let (body, saved) = cache.load_named::<String>("meteoalarm_feed_IT", 86400).unwrap();
+        assert_eq!(body, "<new/>");
+        assert_eq!(epoch(saved), epoch(newer));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cached_feed_refilters_at_new_coordinates() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-emma-cache-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Cache::new(dir.clone());
+        let xml = include_str!("../../../../tests/fixtures/meteoalarm_italy.xml");
+        cache.save_named(&feed_cache_key("IT"), &xml);
+        let lazio = cached_alerts(&cache, 42.612, 11.734, 86400).unwrap().0;
+        let toscana = cached_alerts(&cache, 42.614, 11.726, 86400).unwrap().0;
+        assert!(lazio.alerts.iter().all(|a| a.area_desc.as_deref().unwrap_or("").contains("Lazio")));
+        assert!(toscana.alerts.iter().all(|a| a.area_desc.as_deref().unwrap_or("").contains("Toscana")));
+        // A few metres of GPS drift still filter the same country feed.
+        let a = cached_alerts(&cache, 41.90280, 12.49640, 86400).unwrap().0;
+        let b = cached_alerts(&cache, 41.90286, 12.49640, 86400).unwrap().0;
+        assert!(!a.alerts.is_empty());
+        assert_eq!(a.alerts.len(), b.alerts.len());
+        let ids = |r: &AlertsResponse| r.alerts.iter().map(|x| x.id).collect::<Vec<_>>();
+        assert_eq!(ids(&a), ids(&b));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -430,9 +870,10 @@ mod tests {
             <cap:polygon>53.1,4.8 53.2,4.9 53.1,5.0 53.1,4.8</cap:polygon>
             <title>All clear</title>
         </entry></feed>"#;
-        let merged = merged_entries(xml);
-        assert!(merged[0].1.is_cancel);
+        let groups = groups_from_feed(xml, "NL");
+        assert_eq!(groups.len(), 1);
+        assert!(groups[0].is_cancel);
         // The alert keeps the cancellation flag; the map has no area for it.
-        assert!(merged.into_iter().all(|(_, warning)| warning.is_cancel));
+        assert!(warning_map_from_feed(xml, "NL", 4.8, Utc::now()).is_empty());
     }
 }

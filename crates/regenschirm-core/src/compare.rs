@@ -2,7 +2,7 @@
 //! the saved-place preview (`current`) plus the hourly forecast cache
 //! (`weather`), fetching missing entries only when asked to.
 
-use crate::api::{self, CurrentResponse, WeatherResponse};
+use crate::api::{self, AlertsResponse, CurrentResponse, WeatherResponse};
 use crate::cache::{Cache, weather_key};
 use crate::daily;
 use crate::location::SavedLocation;
@@ -27,6 +27,9 @@ pub struct PlaceComparison {
     pub temperature: Option<f64>,
     pub icon: Option<String>,
     pub condition: Option<String>,
+    pub alert_count: u32,
+    pub max_alert_severity: Option<String>,
+    pub has_civil_alert: bool,
     pub days: Vec<CompareDay>,
 }
 
@@ -38,13 +41,16 @@ fn load_or_fetch(
     extend: bool,
     confidence: bool,
     now: chrono::DateTime<Utc>,
-) -> (Option<CurrentResponse>, Option<WeatherResponse>) {
+) -> (Option<CurrentResponse>, Option<WeatherResponse>, Option<AlertsResponse>) {
     let mut current = cache
         .load::<CurrentResponse>("current", place.lat, place.lon, ttl::CURRENT_TTL_SECS as i64)
         .map(|(v, _)| v);
     let mut weather = cache
         .load::<WeatherResponse>(&weather_key(extend, confidence), place.lat, place.lon, ttl::WEATHER_TTL_SECS as i64)
         .map(|(v, _)| v);
+    let mut alerts = crate::provider::cached_alerts(
+        cache, place.lat, place.lon, ttl::ALERTS_TTL_SECS as i64,
+    ).map(|(v, _)| v);
     if fetch_stale && (current.is_none() || weather.is_none()) {
         if current.is_none() {
             current = api::current_weather(place.lat, place.lon, tz).ok();
@@ -64,7 +70,35 @@ fn load_or_fetch(
             }
         }
     }
-    (current, weather)
+    if fetch_stale && alerts.is_none()
+        && crate::provider::capabilities_for(place.lat, place.lon).warnings
+    {
+        alerts = crate::provider::alerts_cached(cache, place.lat, place.lon, tz).ok();
+    }
+    (current, weather, alerts)
+}
+
+fn alert_summary(resp: Option<&AlertsResponse>, now: chrono::DateTime<Utc>) -> (u32, Option<String>, bool) {
+    let Some(resp) = resp else { return (0, None, false) };
+    let mut count = 0u32;
+    let mut max_rank = -1;
+    let mut max_severity = None;
+    let mut civil = false;
+    for alert in crate::alerts::visible_alerts(resp, now) {
+        if alert.is_cancel {
+            continue;
+        }
+        count += 1;
+        if crate::alerts::is_civil(alert) {
+            civil = true;
+        }
+        let rank = crate::alerts::severity_rank(alert.severity.as_deref());
+        if rank > max_rank {
+            max_rank = rank;
+            max_severity = alert.severity.clone();
+        }
+    }
+    (count, max_severity, civil)
 }
 
 /// One entry per saved place (same order), with up to five forecast days.
@@ -77,56 +111,41 @@ pub fn compare_places(
     confidence: bool,
     now: chrono::DateTime<Utc>,
 ) -> Vec<PlaceComparison> {
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = places
-            .iter()
-            .map(|place| {
-                let cache = cache;
-                scope.spawn(move || {
-                    let (current, weather) =
-                        load_or_fetch(cache, place, tz, fetch_stale, extend, confidence, now);
-                    let days = weather
-                        .as_ref()
-                        .map(|w| {
-                            daily::days_for(w)
-                                .into_iter()
-                                .take(5)
-                                .map(|d| CompareDay {
-                                    date: d.date,
-                                    tmin: d.tmin,
-                                    tmax: d.tmax,
-                                    icon: d.icon,
-                                    precip_sum: d.precip_sum,
-                                    precip_known: d.precip_known,
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    PlaceComparison {
-                        name: place.name.clone(),
-                        lat: place.lat,
-                        lon: place.lon,
-                        temperature: current.as_ref().and_then(|c| c.weather.temperature),
-                        icon: current.as_ref().and_then(|c| c.weather.icon.clone()),
-                        condition: current.as_ref().and_then(|c| c.weather.condition.clone()),
-                        days,
-                    }
-                })
+    // Cap the fan-out: one thread per place would fire ~3 requests each at once.
+    crate::provider::map_ordered(places, 4, |place| {
+        let (current, weather, alerts) =
+            load_or_fetch(cache, place, tz, fetch_stale, extend, confidence, now);
+        let days = weather
+            .as_ref()
+            .map(|w| {
+                daily::days_for(w)
+                    .into_iter()
+                    .take(5)
+                    .map(|d| CompareDay {
+                        date: d.date,
+                        tmin: d.tmin,
+                        tmax: d.tmax,
+                        icon: d.icon,
+                        precip_sum: d.precip_sum,
+                        precip_known: d.precip_known,
+                    })
+                    .collect()
             })
-            .collect();
-        handles
-            .into_iter()
-            .zip(places.iter())
-            .map(|(h, place)| h.join().unwrap_or(PlaceComparison {
-                name: place.name.clone(),
-                lat: place.lat,
-                lon: place.lon,
-                temperature: None,
-                icon: None,
-                condition: None,
-                days: Vec::new(),
-            }))
-            .collect()
+            .unwrap_or_default();
+        let (alert_count, max_alert_severity, has_civil_alert) =
+            alert_summary(alerts.as_ref(), now);
+        PlaceComparison {
+            name: place.name.clone(),
+            lat: place.lat,
+            lon: place.lon,
+            temperature: current.as_ref().and_then(|c| c.weather.temperature),
+            icon: current.as_ref().and_then(|c| c.weather.icon.clone()),
+            condition: current.as_ref().and_then(|c| c.weather.condition.clone()),
+            alert_count,
+            max_alert_severity,
+            has_civil_alert,
+            days,
+        }
     })
 }
 
@@ -211,6 +230,11 @@ mod tests {
         cache.save("current", 52.52, 13.405, &current(4.5, "cloudy", "dry"));
         cache.save(&weather_key(false, false), 52.52, 13.405, &multi_day_weather(3.0));
         cache.save("current", 53.55, 9.99, &current(6.0, "rain", "rain"));
+        let mut alerts: AlertsResponse =
+            serde_json::from_str(include_str!("../../../tests/fixtures/alerts.json")).unwrap();
+        alerts.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
+        alerts.alerts[0].severity = Some("severe".into());
+        cache.save("alerts", 52.52, 13.405, &alerts);
         // No weather cache for Hamburg, fetch_stale=false keeps it empty.
         let now = DateTime::parse_from_rfc3339("2026-12-15T10:00:00Z")
             .unwrap()
@@ -220,6 +244,9 @@ mod tests {
         assert_eq!(snap[0].name, "Berlin");
         assert_eq!(snap[0].temperature, Some(4.5));
         assert_eq!(snap[0].icon.as_deref(), Some("cloudy"));
+        assert_eq!(snap[0].alert_count, 1);
+        assert_eq!(snap[0].max_alert_severity.as_deref(), Some("severe"));
+        assert!(!snap[0].has_civil_alert);
         assert_eq!(snap[0].days.len(), 5, "only three to five days are compared");
         assert_eq!(snap[0].days[0].date.to_string(), "2026-12-15");
         assert_eq!(snap[0].days[0].tmin, Some(3.0));
@@ -228,6 +255,9 @@ mod tests {
         assert_eq!(snap[0].days[4].date.to_string(), "2026-12-19");
         assert_eq!(snap[1].name, "Hamburg");
         assert_eq!(snap[1].temperature, Some(6.0));
+        assert_eq!(snap[1].alert_count, 0);
+        assert_eq!(snap[1].max_alert_severity, None);
+        assert!(!snap[1].has_civil_alert);
         assert!(snap[1].days.is_empty());
         let _ = std::fs::remove_dir_all(cache.base_dir());
     }

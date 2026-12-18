@@ -260,6 +260,7 @@ fn alert_from(item: &DashboardItem, detail: Option<&Warning>) -> Option<Alert> {
         external_id: Some(item.id.clone()),
         area_desc,
         sender_name,
+        url: None,
         is_cancel,
     })
 }

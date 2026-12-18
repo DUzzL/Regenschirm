@@ -5,19 +5,76 @@
 use crate::api::ApiResult;
 use chrono::{DateTime, Duration, Utc};
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Instant, SystemTime};
 
 struct CacheEntry {
     expires_at: Instant,
     inserted_at: Instant,
+    fetched_at: SystemTime,
     last_modified: Option<String>,
     body: String,
 }
 
-static HTTP_CACHE: OnceLock<Mutex<HashMap<String, CacheEntry>>> = OnceLock::new();
+#[derive(Clone)]
+pub(crate) struct FetchedBody {
+    pub body: String,
+    pub fetched_at: SystemTime,
+}
+
+struct Flight {
+    done: Mutex<Option<ApiResult<FetchedBody>>>,
+    cv: Condvar,
+}
+
+struct FlightGuard<'a> {
+    cell: &'a Mutex<HttpState>,
+    url: String,
+    flight: Arc<Flight>,
+    finished: bool,
+}
+
+impl FlightGuard<'_> {
+    fn finish(mut self, result: ApiResult<FetchedBody>) -> ApiResult<FetchedBody> {
+        self.publish(result.clone());
+        self.finished = true;
+        result
+    }
+
+    fn publish(&self, result: ApiResult<FetchedBody>) {
+        let mut state = self.cell.lock().unwrap_or_else(|e| e.into_inner());
+        state.flights.remove(&self.url);
+        let mut done = self.flight.done.lock().unwrap_or_else(|e| e.into_inner());
+        *done = Some(result);
+        self.flight.cv.notify_all();
+    }
+}
+
+impl Drop for FlightGuard<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.publish(Err("request interrupted".into()));
+        }
+    }
+}
+
+struct HttpState {
+    cache: HashMap<String, CacheEntry>,
+    flights: HashMap<String, Arc<Flight>>,
+}
+
+static HTTP_STATE: OnceLock<Mutex<HttpState>> = OnceLock::new();
 const MAX_HTTP_CACHE: usize = 64;
 const MAX_HTTP_CACHE_BYTES: usize = 32 * 1024 * 1024;
+
+fn state_cell() -> &'static Mutex<HttpState> {
+    HTTP_STATE.get_or_init(|| {
+        Mutex::new(HttpState {
+            cache: HashMap::new(),
+            flights: HashMap::new(),
+        })
+    })
+}
 
 fn http_date_to_instant(s: &str) -> Option<Instant> {
     let dt = DateTime::parse_from_rfc2822(s).ok()?
@@ -40,7 +97,7 @@ fn evict_http_cache(map: &mut HashMap<String, CacheEntry>, incoming_bytes: usize
         && (map.len() >= MAX_HTTP_CACHE || total + incoming_bytes > MAX_HTTP_CACHE_BYTES)
     {
         let Some(oldest) = map.iter().min_by_key(|(_, e)| e.inserted_at).map(|(k, _)| k.clone())
-        else { break };
+        else { break; };
         if let Some(removed) = map.remove(&oldest) {
             total = total.saturating_sub(removed.body.len());
         }
@@ -49,70 +106,114 @@ fn evict_http_cache(map: &mut HashMap<String, CacheEntry>, incoming_bytes: usize
 
 /// GET with an `Expires`-aware cache and `If-Modified-Since` revalidation.
 /// A 304 refreshes the expiry and serves the cached body; without an
-/// `Expires` header the entry lives for 10 minutes.
-pub(crate) fn revalidating_get(url: &str, limit: u64) -> ApiResult<String> {
-    let cell = HTTP_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let (cached_body, last_modified) = {
-        let guard = cell.lock().unwrap();
-        match guard.get(url) {
-            Some(e) if e.expires_at > Instant::now() => return Ok(e.body.clone()),
-            Some(e) => (Some(e.body.clone()), e.last_modified.clone()),
-            None => (None, None),
+/// `Expires` header the entry lives for 10 minutes. The timestamp is when the
+/// body was actually fetched from the network, even on a cached answer.
+pub(crate) fn revalidating_get_with_origin(url: &str, limit: u64) -> ApiResult<FetchedBody> {
+    let cell = state_cell();
+    let (cached_body, last_modified, flight, leader) = {
+        let mut state = cell.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = state.cache.get(url) {
+            if entry.expires_at > Instant::now() {
+                return Ok(FetchedBody {
+                    body: entry.body.clone(),
+                    fetched_at: entry.fetched_at,
+                });
+            }
+        }
+        if let Some(flight) = state.flights.get(url) {
+            (None, None, Arc::clone(flight), false)
+        } else {
+            let flight = Arc::new(Flight {
+                done: Mutex::new(None),
+                cv: Condvar::new(),
+            });
+            state.flights.insert(url.to_string(), Arc::clone(&flight));
+            let cached = state.cache.get(url)
+                .map(|entry| (Some(entry.body.clone()), entry.last_modified.clone()));
+            let (body, modified) = cached.unwrap_or((None, None));
+            (body, modified, flight, true)
         }
     };
-    let mut req = crate::api::http_agent().get(url);
-    if let Some(lm) = &last_modified {
-        req = req.header("If-Modified-Since", lm.as_str());
-    }
-    let mut resp = req
-        .call()
-        .map_err(|e| format!("request failed: {e}"))?;
-    if resp.status().as_u16() == 304 {
-        if let Some(body) = cached_body {
-            // Refresh expiry from the 304 response when offered.
-            let expires = resp.headers().get("Expires")
-                .and_then(|v| v.to_str().ok())
-                .and_then(http_date_to_instant)
-                .unwrap_or_else(|| Instant::now() + Duration::seconds(600).to_std().unwrap());
-            if let Some(entry) = cell.lock().unwrap().get_mut(url) {
-                entry.expires_at = expires;
+    if !leader {
+        let mut done = flight.done.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(result) = done.as_ref() {
+                return result.clone();
             }
-            return Ok(body);
+            done = flight.cv.wait(done).unwrap_or_else(|e| e.into_inner());
         }
-        return Err("request failed: 304 without cache".into());
     }
-    let expires_hdr = resp.headers().get("Expires")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string());
-    let lastmod_hdr = resp.headers().get("Last-Modified")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string());
-    let body = resp.body_mut()
-        .with_config()
-        .limit(limit)
-        .lossy_utf8(true)
-        .read_to_string()
-        .map_err(|e| format!("read failed: {e}"))?;
-    let expires = expires_hdr.as_deref()
-        .and_then(http_date_to_instant)
-        .unwrap_or_else(|| Instant::now() + Duration::seconds(600).to_std().unwrap());
-    if body.len() <= MAX_HTTP_CACHE_BYTES {
-        let mut map = cell.lock().unwrap();
-        evict_http_cache(&mut map, body.len());
-        map.insert(url.to_string(), CacheEntry {
-            expires_at: expires,
-            inserted_at: Instant::now(),
-            last_modified: lastmod_hdr,
-            body: body.clone(),
-        });
-    }
-    Ok(body)
+
+    let guard = FlightGuard {
+        cell,
+        url: url.to_string(),
+        flight,
+        finished: false,
+    };
+    let result = (|| -> ApiResult<FetchedBody> {
+        let mut req = crate::api::http_agent().get(url);
+        if let Some(lm) = &last_modified {
+            req = req.header("If-Modified-Since", lm.as_str());
+        }
+        let mut resp = req
+            .call()
+            .map_err(|e| format!("request failed: {e}"))?;
+        let fetched_at = SystemTime::now();
+        if resp.status().as_u16() == 304 {
+            if let Some(body) = cached_body {
+                // Refresh expiry from the 304 response when offered.
+                let expires = resp.headers().get("Expires")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(http_date_to_instant)
+                    .unwrap_or_else(|| Instant::now() + Duration::seconds(600).to_std().unwrap());
+                let mut state = cell.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(entry) = state.cache.get_mut(url) {
+                    entry.expires_at = expires;
+                    entry.fetched_at = fetched_at;
+                }
+                return Ok(FetchedBody { body, fetched_at });
+            }
+            return Err("request failed: 304 without cache".into());
+        }
+        let expires_hdr = resp.headers().get("Expires")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string());
+        let lastmod_hdr = resp.headers().get("Last-Modified")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string());
+        let body = resp.body_mut()
+            .with_config()
+            .limit(limit)
+            .lossy_utf8(true)
+            .read_to_string()
+            .map_err(|e| format!("read failed: {e}"))?;
+        let expires = expires_hdr.as_deref()
+            .and_then(http_date_to_instant)
+            .unwrap_or_else(|| Instant::now() + Duration::seconds(600).to_std().unwrap());
+        if body.len() <= MAX_HTTP_CACHE_BYTES {
+            let mut state = cell.lock().unwrap_or_else(|e| e.into_inner());
+            evict_http_cache(&mut state.cache, body.len());
+            state.cache.insert(url.to_string(), CacheEntry {
+                expires_at: expires,
+                inserted_at: Instant::now(),
+                fetched_at,
+                last_modified: lastmod_hdr,
+                body: body.clone(),
+            });
+        }
+        Ok(FetchedBody { body, fetched_at })
+    })();
+    guard.finish(result)
+}
+
+pub(crate) fn revalidating_get(url: &str, limit: u64) -> ApiResult<String> {
+    revalidating_get_with_origin(url, limit).map(|fetched| fetched.body)
 }
 
 #[cfg(test)]
 fn expire_cached(url: &str) {
-    let cell = HTTP_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(entry) = cell.lock().unwrap().get_mut(url) {
+    let mut state = state_cell().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(entry) = state.cache.get_mut(url) {
         entry.expires_at = Instant::now();
     }
 }
@@ -163,5 +264,109 @@ mod tests {
         expire_cached(&url);
         assert_eq!(revalidating_get(&url, 1024).unwrap(), "payload");
         server.join().unwrap();
+    }
+
+    #[test]
+    fn dropped_flight_unblocks_waiters_with_error() {
+        let cell = state_cell();
+        let url = "http://test.invalid/interrupted-flight".to_string();
+        let flight = Arc::new(Flight {
+            done: Mutex::new(None),
+            cv: Condvar::new(),
+        });
+        cell.lock().unwrap_or_else(|e| e.into_inner())
+            .flights
+            .insert(url.clone(), Arc::clone(&flight));
+        let waiter = {
+            let flight = Arc::clone(&flight);
+            std::thread::spawn(move || {
+                let mut done = flight.done.lock().unwrap();
+                loop {
+                    if let Some(result) = done.as_ref() {
+                        return result.clone();
+                    }
+                    done = flight.cv.wait(done).unwrap();
+                }
+            })
+        };
+        {
+            let _guard = FlightGuard {
+                cell,
+                url: url.clone(),
+                flight,
+                finished: false,
+            };
+        }
+        let result = waiter.join().unwrap();
+        assert!(result.is_err());
+        assert!(!cell.lock().unwrap_or_else(|e| e.into_inner()).flights.contains_key(&url));
+    }
+
+    #[test]
+    fn concurrent_requests_share_one_flight() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::{Arc, Barrier};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let requests = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let server = {
+            let requests = requests.clone();
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let mut served = false;
+                while !stop.load(Ordering::Relaxed) {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            requests.fetch_add(1, Ordering::Relaxed);
+                            let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(200)));
+                            let mut head = Vec::new();
+                            let mut byte = [0u8; 1];
+                            while !head.ends_with(b"\r\n\r\n") {
+                                if stream.read(&mut byte).unwrap_or(0) == 0 { break; }
+                                head.push(byte[0]);
+                            }
+                            if !served {
+                                std::thread::sleep(std::time::Duration::from_millis(120));
+                                let _ = stream.write_all(
+                                    b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nExpires: Wed, 21 Oct 2099 07:28:00 GMT\r\nConnection: close\r\n\r\npayload",
+                                );
+                                served = true;
+                            } else {
+                                let _ = stream.write_all(
+                                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                                );
+                            }
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(std::time::Duration::from_millis(5));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            })
+        };
+        let barrier = Arc::new(Barrier::new(2));
+        let threads: Vec<_> = (0..2)
+            .map(|_| {
+                let url = url.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    revalidating_get_with_origin(&url, 1024)
+                })
+            })
+            .collect();
+        let results: Vec<_> = threads.into_iter().map(|thread| thread.join().unwrap()).collect();
+        stop.store(true, Ordering::Relaxed);
+        server.join().unwrap();
+        for result in results {
+            assert_eq!(result.unwrap().body, "payload");
+        }
+        assert_eq!(requests.load(Ordering::Relaxed), 1);
     }
 }

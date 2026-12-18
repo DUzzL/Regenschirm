@@ -27,7 +27,7 @@ impl AlertsSection {
         self.section.error(msg, retry);
     }
 
-    pub fn update(&self, resp: &AlertsResponse, units: &Units) {
+    pub fn update(&self, resp: &AlertsResponse, units: &Units, toast: &adw::ToastOverlay) {
         let content = &self.section.content;
         while let Some(child) = content.first_child() { content.remove(&child); }
 
@@ -37,7 +37,7 @@ impl AlertsSection {
             return;
         }
         for a in &alerts {
-            content.append(&card(a, units));
+            content.append(&card(a, units, toast));
         }
         self.section.show();
         self.section.root.set_visible(true);
@@ -64,7 +64,7 @@ fn card_class(is_cancel: bool, civil: bool, severity: Option<&str>) -> Option<&'
     }
 }
 
-fn card(a: &Alert, units: &Units) -> gtk::Box {
+fn card(a: &Alert, units: &Units, toast: &adw::ToastOverlay) -> gtk::Box {
     let wrapper = gtk::Box::new(gtk::Orientation::Vertical, 0);
     wrapper.add_css_class("card");
     wrapper.add_css_class("alert-card");
@@ -136,6 +136,13 @@ fn card(a: &Alert, units: &Units) -> gtk::Box {
         il.add_css_class("dim-label");
         body.append(&il);
     }
+    if let Some(url) = a.url.as_deref().filter(|s| !s.is_empty()) {
+        let link = gtk::LinkButton::new(url);
+        link.set_label(&tr("Original warning"));
+        link.set_halign(gtk::Align::Start);
+        link.add_css_class("caption");
+        body.append(&link);
+    }
     if let Some(sender) = a.sender_name.as_deref().filter(|s| !s.is_empty()) {
         let sl = gtk::Label::new(Some(sender));
         sl.set_xalign(0.0);
@@ -144,6 +151,26 @@ fn card(a: &Alert, units: &Units) -> gtk::Box {
         sl.add_css_class("dim-label");
         body.append(&sl);
     }
+    let share_text = regenschirm_core::alerts::format_share_text(a, units, de);
+    // Weak reference: a strong clone would make button -> closure -> toast ->
+    // subtree -> button a reference cycle that never frees the window.
+    let toast = toast.downgrade();
+    let copy_btn = gtk::Button::new();
+    copy_btn.set_icon_name("edit-copy-symbolic");
+    let copy_label = tr("Copy");
+    copy_btn.set_tooltip_text(Some(&copy_label));
+    copy_btn.add_css_class("flat");
+    copy_btn.set_halign(gtk::Align::Start);
+    copy_btn.update_property(&[gtk::accessible::Property::Label(&copy_label)]);
+    copy_btn.connect_clicked(move |_| {
+        if let Some(display) = gtk::gdk::Display::default() {
+            display.clipboard().set_text(&share_text);
+            if let Some(toast) = toast.upgrade() {
+                toast.add_toast(adw::Toast::new(&tr("Copied to clipboard")));
+            }
+        }
+    });
+    body.append(&copy_btn);
     expander.set_child(Some(&body));
 
     wrapper.append(&expander);

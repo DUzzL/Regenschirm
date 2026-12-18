@@ -661,7 +661,7 @@ impl CurrentSection {
 
         // River level: only present while the nearest gauge is high.
         if let Some(report) = flood {
-            let text = format!("{:.0} {}", report.level, report.unit);
+            let text = report.format_level(units);
             let chip_text = format!("{} · {}", report.station, report.water);
             let detail = make_detail(MetricKind::Flood, text.clone(), Some(report.level));
             let chip = chip_text.clone();

@@ -133,7 +133,7 @@ impl BiowetterReport {
 /// Short, tile-friendly label for a DWD Biowetter effect name.
 pub fn short_effect_name(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
-    if lower.contains("allgemeine") {
+    if lower.contains("allgemeine") || lower.contains("biometeorolo") || lower.contains("opće") {
         tr("General well-being")
     } else if lower.contains("hypotone") {
         tr("Circulation (low BP)")
@@ -158,7 +158,7 @@ pub fn short_effect_name(name: &str) -> String {
 
 pub fn tile_effect_name(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
-    if lower.contains("allgemeine") {
+    if lower.contains("allgemeine") || lower.contains("biometeorolo") || lower.contains("opće") {
         tr("Well-being")
     } else if lower.contains("herz") || lower.contains("kreislauf") {
         tr("Circulation")

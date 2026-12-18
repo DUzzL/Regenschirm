@@ -46,10 +46,12 @@ fn system_clock_12h() -> bool {
     }
     // Cache a missing portal answer too. Otherwise every settings read blocks
     // the GTK main thread on the same 1-second portal timeout again.
-    let resolved = portal_clock_format()
-        .map(|format| format == "12h")
-        .unwrap_or_else(gsettings_clock_12h);
-    *FROM_PORTAL.get_or_init(|| resolved)
+    // Compute inside get_or_init so concurrent callers share one portal read.
+    *FROM_PORTAL.get_or_init(|| {
+        portal_clock_format()
+            .map(|format| format == "12h")
+            .unwrap_or_else(gsettings_clock_12h)
+    })
 }
 
 fn portal_clock_format() -> Option<String> {

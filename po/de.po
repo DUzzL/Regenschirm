@@ -145,6 +145,18 @@ msgstr "Standortdienste sind deaktiviert. Aktiviere sie in den Systemeinstellung
 msgid "Location estimated from your IP address"
 msgstr "Standort anhand der IP-Adresse geschätzt"
 
+msgid "Map layers"
+msgstr "Kartenebenen"
+
+msgid "Expanded"
+msgstr "Ausgeklappt"
+
+msgid "Collapsed"
+msgstr "Eingeklappt"
+
+msgid "Original warning"
+msgstr "Originalwarnung"
+
 msgid "Maps"
 msgstr "Karten"
 
@@ -1636,3 +1648,66 @@ msgstr "Keine gespeicherten Orte"
 
 msgid "Notifications are blocked in system settings"
 msgstr "Benachrichtigungen sind in den Systemeinstellungen blockiert"
+
+msgid "Also notify me about warnings at saved places"
+msgstr "Auch bei Warnungen für gespeicherte Orte benachrichtigen"
+
+msgid "Copied to clipboard"
+msgstr "In die Zwischenablage kopiert"
+
+msgid "Copy"
+msgstr "Kopieren"
+
+msgid "Copy report"
+msgstr "Bericht kopieren"
+
+msgid "DHMZ publishes a daily biometeorological forecast for five Croatian regions. It describes how the weather may affect sensitive people; it is not medical advice."
+msgstr "Der DHMZ veröffentlicht täglich eine biometeorologische Vorhersage für fünf kroatische Regionen. Sie beschreibt, wie das Wetter empfindliche Menschen beeinflussen kann; sie ist keine medizinische Beratung."
+
+msgid "DHMZ publishes a daily forest fire danger index for Croatia on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "Der DHMZ veröffentlicht täglich einen Waldbrandgefahrenindex für Kroatien auf einer fünfstufigen Skala von 1 (sehr gering) bis 5 (sehr hoch)."
+
+msgid "Dansk"
+msgstr "Dansk"
+
+msgid "Español"
+msgstr "Español"
+
+msgid "Flood warnings come from the national flood service. Follow regional flood warnings and instructions in an emergency."
+msgstr "Hochwasserwarnungen stammen vom nationalen Hochwasserdienst. Befolge regionale Hochwasserwarnungen und Anweisungen im Notfall."
+
+msgid "Français"
+msgstr "Français"
+
+msgid "Local astronomical calculation"
+msgstr "Lokale astronomische Berechnung"
+
+msgid "NOAA flood categories and forecasts come from the National Water Prediction Service. Follow local emergency instructions in an emergency."
+msgstr "NOAA-Hochwasserkategorien und -vorhersagen stammen vom National Water Prediction Service. Befolge örtliche Notfallanweisungen im Notfall."
+
+msgid "Norsk"
+msgstr "Norsk"
+
+msgid "Polski"
+msgstr "Polski"
+
+msgid "Regional flood service"
+msgstr "Regionaler Hochwasserdienst"
+
+msgid "SMHI publishes the Swedish forest fire danger index (FWIF) on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "SMHI veröffentlicht den schwedischen Waldbrandgefahrenindex (FWIF) auf einer fünfstufigen Skala von 1 (sehr gering) bis 5 (sehr hoch)."
+
+msgid "Share"
+msgstr "Teilen"
+
+msgid "Suomi"
+msgstr "Suomi"
+
+msgid "Svenska"
+msgstr "Svenska"
+
+msgid "The nearest NOAA NWPS river gauge, shown only while it reports an active flood category. The value is the water level at the gauge, not a forecast."
+msgstr "Der nächste NOAA-NWPS-Pegel, nur solange er eine aktive Hochwasserkategorie meldet. Der Wert ist der Wasserstand am Pegel, keine Vorhersage."
+
+msgid "The nearest river gauge, shown only while an official flood warning or high-water threshold applies in your area. The value is the water level at the gauge, not a forecast."
+msgstr "Der nächste Pegel, nur solange eine amtliche Hochwasserwarnung oder Hochwasserschwelle für dein Gebiet gilt. Der Wert ist der Wasserstand am Pegel, keine Vorhersage."

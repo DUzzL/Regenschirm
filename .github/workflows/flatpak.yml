@@ -167,6 +167,9 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
       - name: Publish GitHub Pages site
         id: deployment
         uses: actions/deploy-pages@v4
@@ -196,7 +199,9 @@ jobs:
           bundle="Regenschirm-${GITHUB_REF_NAME}-x86_64.flatpak"
           phone_apk="Regenschirm-${GITHUB_REF_NAME}-android.apk"
           wear_apk="Regenschirm-${GITHUB_REF_NAME}-wear.apk"
-          assets=("$bundle")
+          archive="MeteoAlarm_Geocodes_2026_11_13.json.xz"
+          cp "crates/regenschirm-core/data/$archive" "$archive"
+          assets=("$bundle" "$archive")
           if [ -f "$phone_apk" ]; then
             assets+=("$phone_apk")
           fi

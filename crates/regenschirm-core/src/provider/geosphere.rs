@@ -553,6 +553,7 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<crate::api::AlertsResponse> {
             external_id: Some(w.warnid.to_string()),
             area_desc: area.clone(),
             sender_name: Some("GeoSphere Austria".to_string()),
+            url: None,
             is_cancel: false,
         });
     }
@@ -646,11 +647,14 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
             headline: label,
             description: String::new(),
             instruction: None,
+            onset: None,
             expires: p.end.as_ref()
                 .and_then(epoch_value)
                 .and_then(epoch_secs_rfc3339)
                 .map(|s| crate::provider::to_local_rfc3339(&s, ProviderId::GeoSphere, lat, lon)),
             polygons: polys,
+            hit_iso: None,
+            hit_emma_ids: Vec::new(),
         });
     }
     areas.sort_by_key(|a| crate::alerts::severity_rank(Some(&a.severity)));

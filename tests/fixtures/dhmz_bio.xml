@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Bioprognoza>
+<Prognozirano>15.12.2026 u 10:44</Prognozirano>
+	<Podaci>
+		<Datum>17.12.2026</Datum>
+		<Tekst>S porastom naoblake i jačanjem juga na Jadranu te vjetra južnih smjerova u unutrašnjosti, utjecaj vremenskih prilika na zdravlje bit će nepovoljan. Kod meteoropata se može javiti glavobolja, razdražljivost, manjak energije i nedostatak koncentracije. Kroničnim bolesnicima podnošenje postojećih bolesti može biti otežano, stoga je potrebno izbjegavati suvišne napore i pridržavati se savjeta liječnika.</Tekst>
+		<station name="istocna">1</station>
+		<station name="sredisnja">1</station>
+		<station name="gorska">1</station>
+		<station name="sjevernijadran">1</station>
+		<station name="juznijadran">1</station>
+
+	</Podaci>
+	<Podaci>
+		<Datum>18.12.2026</Datum>
+		<Tekst>Pod utjecajem promjenjivog vremena i južine biometeorološke prilike bit će posvuda nepovoljne. Kronični bolesnici i meteoropati mogu osjećati pojačan umor, smanjenu koncentraciju i nedostatak radnog elana te im se savjetuje redovito uzimanje terapije i dodatan odmor.</Tekst>
+		<station name="istocna">1</station>
+		<station name="sredisnja">1</station>
+		<station name="gorska">1</station>
+		<station name="sjevernijadran">1</station>
+		<station name="juznijadran">1</station>
+
+	</Podaci>
+</Bioprognoza>

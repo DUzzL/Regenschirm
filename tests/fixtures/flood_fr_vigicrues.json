@@ -1,0 +1,22 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "CdEntCru": "F7000001",
+        "LbEntCru": "La Seine à Paris",
+        "NivInfViCr": 2
+      },
+      "geometry": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [2.25, 48.82],
+            [2.40, 48.87]
+          ]
+        ]
+      }
+    }
+  ]
+}

@@ -375,6 +375,7 @@ fn parse_alerts(features: &[serde_json::Value], lat: f64, lon: f64) -> Vec<crate
             external_id: Some(id_str),
             area_desc: get_str("area"),
             sender_name: Some("MET Norway".to_string()),
+            url: None,
             is_cancel: false,
         });
     }
@@ -401,8 +402,11 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
             headline: get_str("title").unwrap_or_default(),
             description: get_str("description").unwrap_or_default(),
             instruction: get_str("instruction"),
+            onset: None,
             expires,
             polygons: polys,
+            hit_iso: None,
+            hit_emma_ids: Vec::new(),
         });
     }
     areas.sort_by_key(|a| crate::alerts::severity_rank(Some(&a.severity)));

@@ -1,5 +1,6 @@
 package io.github.bartkrauler.regenschirm
 
+import io.github.bartkrauler.regenschirm.ui.earliestWarningExpiryMillis
 import io.github.bartkrauler.regenschirm.ui.frameLabel
 import io.github.bartkrauler.regenschirm.ui.frameLabelWidthCandidates
 import io.github.bartkrauler.regenschirm.ui.nowFrameIndex
@@ -17,6 +18,20 @@ class RadarCardTest {
         // A tie keeps the earlier frame.
         assertEquals(0, nowFrameIndex(frames, Instant.parse("2026-01-01T14:02:30Z")))
         assertEquals(0, nowFrameIndex(listOf("not a timestamp"), Instant.parse("2026-01-01T14:04:00Z")))
+    }
+
+    @Test
+    fun earliestWarningExpiryIncludesExpiredWarnings() {
+        val geo = """{"features":[
+            {"properties":{"expires":"2026-12-17T18:00:00+01:00"}},
+            {"properties":{"expires":"2026-12-17T20:00:00+01:00"}},
+            {"properties":{"expires":null}}
+        ]}"""
+        assertEquals(
+            Instant.parse("2026-12-17T17:00:00Z").toEpochMilli(),
+            earliestWarningExpiryMillis(geo),
+        )
+        assertEquals(null, earliestWarningExpiryMillis("""{"features":[]}"""))
     }
 
     @Test

@@ -1,0 +1,27 @@
+{
+  "details": [
+    {
+      "contents": [
+        "The Thunderstorm Warning issued at 11:40 a.m. on 24 Sep 2020 has been extended until 7:30 p.m. today. Thunderstorms are expected to occur over Hong Kong."
+      ],
+      "warningStatementCode": "WTS",
+      "updateTime": "2020-09-24T05:00:00+08:00"
+    },
+    {
+      "contents": [
+        "The Strong Wind Signal, No. 3, was issued at 11:15 a.m."
+      ],
+      "subtype": "TC3",
+      "warningStatementCode": "WTCSGNL",
+      "updateTime": "2020-09-24T11:15:00+08:00"
+    },
+    {
+      "contents": [
+        "Red Rainstorm Warning Signal has been issued at 11:15 a.m."
+      ],
+      "subtype": "WRAINR",
+      "warningStatementCode": "WRAIN",
+      "updateTime": "2020-09-24T11:15:00+08:00"
+    }
+  ]
+}

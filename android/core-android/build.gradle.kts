@@ -102,6 +102,7 @@ val generateUniFfiBindings = tasks.register<Exec>("generateUniFfiBindings") {
 android.sourceSets.named("main").configure {
     java.srcDir(generatedUniffiDir)
     jniLibs.setSrcDirs(listOf(generatedJniLibsDir))
+    assets.srcDir(rootProject.file("../crates/regenschirm-core/data"))
 }
 
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {

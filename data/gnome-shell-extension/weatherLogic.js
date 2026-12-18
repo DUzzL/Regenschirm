@@ -1,11 +1,10 @@
-/* Pure formatting and weather-data helpers for the Regenschirm shell widget.
+/* Pure formatting helpers for the Regenschirm shell widget.
+ * Consumes the WidgetSnapshot JSON built by the Rust core over D-Bus.
  * Kept free of GNOME Shell UI imports so `gjs -m` can run unit checks directly.
  */
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-
-export const RAIN_THRESHOLD = 2; // 0.01 mm / 5 min => 0.24 mm/h (matches src/radar.rs)
 
 const BEAUFORT_LIMITS = [0.2, 1.5, 3.3, 5.4, 7.9, 10.7, 13.8, 17.1, 20.7, 24.4, 28.4, 32.6];
 
@@ -66,10 +65,6 @@ export function detectSystemLanguage() {
         return normLang(lang);
     }
     return 'en';
-}
-
-export function detectSystemGerman() {
-    return detectSystemLanguage() === 'de';
 }
 
 export function resolveLanguage(config) {
@@ -205,15 +200,15 @@ export function weatherBgClass(apiIcon) {
     }
 }
 
-export function conditionText(cond, de) {
+export function conditionText(cond, lang) {
     if (!cond)
         return '';
-    return CONDITIONS[normLang(de)][cond] ?? '';
+    return CONDITIONS[normLang(lang)][cond] ?? '';
 }
 
-function fmtNum(val, dec, de) {
+function fmtNum(val, dec, lang) {
     const s = val.toFixed(dec);
-    return normLang(de) !== 'en' ? s.replace('.', ',') : s;
+    return normLang(lang) !== 'en' ? s.replace('.', ',') : s;
 }
 
 function convertTemp(celsius, unit) {
@@ -224,12 +219,12 @@ function convertTemp(celsius, unit) {
     return celsius;
 }
 
-export function formatHeroTemp(celsius, unit, de) {
+export function formatHeroTemp(celsius, unit, lang) {
     if (typeof celsius !== 'number' || Number.isNaN(celsius))
         return '–';
     const v = convertTemp(celsius, unit);
     const suffix = unit === 'f' ? '°F' : unit === 'k' ? 'K' : '°C';
-    return `${fmtNum(v, 1, de)} ${suffix}`;
+    return `${fmtNum(v, 1, lang)} ${suffix}`;
 }
 
 export function formatShortTemp(celsius, unit) {
@@ -250,16 +245,16 @@ export function beaufort(kmh) {
     return 12;
 }
 
-export function compass(deg, de) {
+export function compass(deg, lang) {
     if (typeof deg !== 'number' || Number.isNaN(deg))
         return '';
     const idx = Math.round((((deg % 360) + 360) % 360) / 45) % 8;
-    return COMPASS[normLang(de)][idx];
+    return COMPASS[normLang(lang)][idx];
 }
 
-export function formatWindSpeed(kmh, unit, de) {
+export function formatWindSpeed(kmh, unit, lang) {
     switch (unit) {
-    case 'ms': return `${fmtNum(kmh / 3.6, 1, de)} m/s`;
+    case 'ms': return `${fmtNum(kmh / 3.6, 1, lang)} m/s`;
     case 'mph': return `${Math.round(kmh * 0.621371)} mph`;
     case 'kn': return `${Math.round(kmh / 1.852)} kn`;
     case 'bft': return `${beaufort(kmh)} Bft`;
@@ -267,14 +262,14 @@ export function formatWindSpeed(kmh, unit, de) {
     }
 }
 
-export function formatWindSummary(speedKmh, dirDeg, gustKmh, unit, de) {
+export function formatWindSummary(speedKmh, dirDeg, gustKmh, unit, lang) {
     if (typeof gustKmh === 'number' && !Number.isNaN(gustKmh) &&
         gustKmh >= 40 && (typeof speedKmh !== 'number' || gustKmh >= speedKmh + 10))
-        return `${t('gusts', de)} ${formatWindSpeed(gustKmh, unit, de)}`;
+        return `${t('gusts', lang)} ${formatWindSpeed(gustKmh, unit, lang)}`;
     if (typeof speedKmh !== 'number' || Number.isNaN(speedKmh))
         return '';
-    const dir = compass(dirDeg, de);
-    const speed = formatWindSpeed(speedKmh, unit, de);
+    const dir = compass(dirDeg, lang);
+    const speed = formatWindSpeed(speedKmh, unit, lang);
     return dir ? `${dir} ${speed}` : speed;
 }
 
@@ -301,7 +296,7 @@ export function formatClock(ms, twelveHour = systemClock12h()) {
     return `${String(h).padStart(2, '0')}:${mm}`;
 }
 
-export function formatAlertExpiry(expiresIso, nowMs, de, twelveHour = systemClock12h()) {
+export function formatAlertExpiry(expiresIso, nowMs, lang, twelveHour = systemClock12h()) {
     if (!expiresIso)
         return '';
     const ms = Date.parse(expiresIso);
@@ -315,13 +310,14 @@ export function formatAlertExpiry(expiresIso, nowMs, de, twelveHour = systemCloc
     const clock = formatClock(ms, twelveHour);
     const timeStr = sameDay
         ? clock
-        : `${WEEKDAYS[normLang(de)][exp.getDay()]} ${clock}`;
-    return t('until', de).replace('{time}', timeStr);
+        : `${WEEKDAYS[normLang(lang)][exp.getDay()]} ${clock}`;
+    return t('until', lang).replace('{time}', timeStr);
 }
 
+/** Format the snapshot's next 5 hourly records (already in place-local time). */
 export function buildHourlyView(records, nowMs) {
     if (!Array.isArray(records) || records.length === 0)
-        return {slots: [], tmin: null, tmax: null};
+        return {slots: []};
 
     const parsed = [];
     for (const r of records) {
@@ -332,18 +328,6 @@ export function buildHourlyView(records, nowMs) {
     parsed.sort((a, b) => a.ms - b.ms);
 
     const end24 = nowMs + 24 * 60 * 60 * 1000;
-    const start24 = nowMs - 60 * 60 * 1000;
-    let tmin = null;
-    let tmax = null;
-    for (const {ms, r} of parsed) {
-        if (ms < start24 || ms > end24)
-            continue;
-        if (typeof r.temperature === 'number' && !Number.isNaN(r.temperature)) {
-            tmin = tmin === null ? r.temperature : Math.min(tmin, r.temperature);
-            tmax = tmax === null ? r.temperature : Math.max(tmax, r.temperature);
-        }
-    }
-
     const slots = [];
     for (const {ms, r} of parsed) {
         if (ms < nowMs || ms > end24)
@@ -362,7 +346,7 @@ export function buildHourlyView(records, nowMs) {
             break;
     }
 
-    return {slots, tmin, tmax};
+    return {slots};
 }
 
 function severityRank(sev) {
@@ -375,7 +359,7 @@ function severityRank(sev) {
     }
 }
 
-export function pickTopAlert(alertsResp, nowMs, de) {
+export function pickTopAlert(alertsResp, nowMs, lang) {
     const list = alertsResp?.alerts;
     if (!Array.isArray(list) || list.length === 0)
         return null;
@@ -391,13 +375,13 @@ export function pickTopAlert(alertsResp, nowMs, de) {
     if (active.length === 0)
         return null;
 
-    // Civil warnings outrank DWD, then severity within each group.
-    const weight = a => (a.source && a.source !== 'DWD' ? 10 : 0) + severityRank(a.severity);
+    // Civil warnings outrank provider warnings, then severity within each group.
+    const weight = a => (a.civil ? 10 : 0) + severityRank(a.severity);
     active.sort((a, b) => weight(b) - weight(a));
     const top = active[0];
-    const title = (normLang(de) === 'de' ? (top.event_de || top.event_en || top.headline_de || top.headline_en)
-        : (top.event_en || top.event_de || top.headline_en || top.headline_de)) || t('warning', de);
-    const until = formatAlertExpiry(top.expires, nowMs, de);
+    const title = (normLang(lang) === 'de' ? (top.event_de || top.event_en || top.headline_de || top.headline_en)
+        : (top.event_en || top.event_de || top.headline_en || top.headline_de)) || t('warning', lang);
+    const until = formatAlertExpiry(top.expires, nowMs, lang);
     const severity = ['minor', 'moderate', 'severe', 'extreme'].includes(top.severity)
         ? top.severity
         : 'minor';
@@ -405,208 +389,104 @@ export function pickTopAlert(alertsResp, nowMs, de) {
         title,
         until,
         severity,
-        civil: !!top.source && top.source !== 'DWD',
+        civil: !!top.civil,
         extraCount: active.length - 1,
     };
 }
 
-/** 9-digit DWD Warncell -> 12-digit ARS for the NINA dashboard. */
-export function arsFromWarnCell(warnCellId) {
-    const cell = String(warnCellId ?? '');
-    if (!/^[0-9]{9}$/.test(cell))
-        return null;
-    const first = cell[0];
-    if (first === '1' || first === '7' || first === '8')
-        return `${cell.slice(1, 6)}0000000`;
-    return null;
-}
-
-/**
- * Convert NINA dashboard entries into alert objects shaped like Bright Sky's.
- * DWD entries (Bright Sky already carries them) and cancellations are dropped.
- */
-export function civilAlertsFromDashboard(items) {
-    if (!Array.isArray(items))
-        return [];
-    return items.filter(item => {
-        const data = item?.payload?.data ?? {};
-        const id = String(item?.id ?? '');
-        if (String(data.provider ?? '').toUpperCase() === 'DWD')
-            return false;
-        if (id.toLowerCase().startsWith('dwd.'))
-            return false;
-        if (!/^[A-Za-z0-9._-]{1,160}$/.test(id))
-            return false;
-        const title = String(data.headline ?? item?.i18nTitle?.de ?? '');
-        if (String(data.msgType ?? '').toLowerCase() === 'cancel')
-            return false;
-        if (/^entwarnung/i.test(title))
-            return false;
-        return true;
-    }).map(item => {
-        const data = item.payload?.data ?? {};
-        const title = String(data.headline ?? item?.i18nTitle?.de ?? '');
-        return {
-            id: String(item.id),
-            severity: String(data.severity ?? 'minor').toLowerCase(),
-            onset: item.effective ?? item.onset ?? item.sent ?? '',
-            expires: item.expires ?? null,
-            event_de: title,
-            event_en: title,
-            headline_de: title,
-            headline_en: title,
-            source: String(data.provider ?? 'NINA').toUpperCase(),
-        };
-    });
-}
-
-export function inflateZlib(compressedBytes, expectedBytes) {
-    const mem = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(compressedBytes));
-    const decompressor = new Gio.ZlibDecompressor({
-        format: Gio.ZlibCompressorFormat.ZLIB,
-    });
-    const stream = new Gio.ConverterInputStream({
-        base_stream: mem,
-        converter: decompressor,
-    });
-    const chunks = [];
-    let total = 0;
-    while (true) {
-        const bytes = stream.read_bytes(4096, null);
-        const arr = bytes.toArray();
-        if (arr.length === 0)
-            break;
-        total += arr.length;
-        // A compression bomb must not allocate more than the grid itself.
-        if (total > expectedBytes)
-            throw new Error('radar payload too large');
-        chunks.push(arr);
-    }
-    const out = new Uint8Array(total);
-    let offset = 0;
-    for (const c of chunks) {
-        out.set(c, offset);
-        offset += c.length;
-    }
-    return out;
-}
-
-/**
- * Decode a Bright Sky compressed radar response at `latlon_position` and compute
- * the rain episode around `nowMs`, matching `src/radar.rs::nowcast`.
- */
-export function decodeRadarNowcast(radarResp, nowMs) {
-    const frames = radarResp?.radar;
-    const bbox = radarResp?.bbox;
-    const pos = radarResp?.latlon_position;
-    if (!Array.isArray(frames) || frames.length === 0 || frames.length > 64 ||
-        !Array.isArray(bbox) || bbox.length !== 4 ||
-        typeof pos?.x !== 'number' || typeof pos?.y !== 'number')
-        return null;
-
-    const width = bbox[3] - bbox[1] + 1;
-    const height = bbox[2] - bbox[0] + 1;
-    const col = Math.round(pos.x);
-    const row = Math.round(pos.y);
-    if (width <= 0 || height <= 0 || col < 0 || row < 0 || col >= width || row >= height)
-        return null;
-
-    const expectedBytes = width * height * 2;
-    // The widget asks for a ~1 km crop, so a real grid is tiny. Cap both the
-    // bytes and the frame count: this runs synchronously on the compositor
-    // thread and must never inflate a multi-gigabyte payload.
-    if (!Number.isSafeInteger(expectedBytes) || expectedBytes > 64 * 1024)
-        return null;
-    const byteOffset = (row * width + col) * 2;
-    // Decode each response once; _render() runs every minute while the
-    // calendar is open and must not re-inflate the same frames. Key the cache
-    // on the frame array so a spread/edited response is decoded again.
-    let samples;
-    const cached = radarResp.__regenschirmSamples;
-    if (cached && cached.frames === frames) {
-        samples = cached.samples;
-    } else {
-        samples = [];
-        for (const f of frames) {
-            const ms = Date.parse(f?.timestamp ?? '');
-            if (Number.isNaN(ms) || typeof f?.precipitation_5 !== 'string')
-                continue;
-            try {
-                const raw = inflateZlib(GLib.base64_decode(f.precipitation_5), expectedBytes);
-                if (raw.length !== expectedBytes)
-                    continue;
-                const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-                samples.push({ms, value: view.getInt16(byteOffset, true)});
-            } catch {
-                continue;
-            }
-        }
-        samples.sort((a, b) => a.ms - b.ms);
-        radarResp.__regenschirmSamples = {frames, samples};
-    }
-
-    if (samples.length === 0)
-        return null;
-
-    let current = -1;
-    for (let i = samples.length - 1; i >= 0; i--) {
-        if (samples[i].ms <= nowMs) {
-            current = i;
-            break;
-        }
-    }
-    if (current < 0)
-        return null;
-    if (nowMs - samples[current].ms > 15 * 60 * 1000)
-        return null;
-
-    if (samples[current].value >= RAIN_THRESHOLD) {
-        const end = samples.slice(current + 1).find(s => s.value < RAIN_THRESHOLD);
-        return {state: 'raining', endsAtMs: end?.ms ?? null};
-    }
-
-    const startIdx = samples.findIndex((s, i) => i > current && s.value >= RAIN_THRESHOLD);
-    if (startIdx < 0) {
-        // Bright Sky ends the frames 2 h after its newest radar run, which is up
-        // to ~9 min old: allow the same 15 min the current frame may be old.
-        const horizon = nowMs + (2 * 60 - 15) * 60 * 1000;
-        const future = samples.slice(current);
-        const covered = samples[samples.length - 1].ms >= horizon &&
-            future.every((s, i) => i === 0 || s.ms - future[i - 1].ms === 5 * 60 * 1000);
-        return covered ? {state: 'dry'} : null;
-    }
-
-    const startsInMin = Math.max(0, Math.floor((samples[startIdx].ms - nowMs) / 60000));
-    const end = samples.slice(startIdx + 1).find(s => s.value < RAIN_THRESHOLD);
-    return {state: 'starting', startsInMin, endsAtMs: end?.ms ?? null};
-}
-
-export function formatNowcast(nc, de) {
+/** Shift a relative "in N min" nowcast forward as the clock advances between snapshots. */
+export function ageNowcast(nc, updatedMs, nowMs) {
     if (!nc)
         return null;
+    if (typeof nc.starts_in_min !== 'number' || typeof updatedMs !== 'number' || Number.isNaN(updatedMs))
+        return nc;
+    const elapsedMin = Math.floor(Math.max(0, nowMs - updatedMs) / 60000);
+    return {...nc, starts_in_min: Math.max(0, nc.starts_in_min - elapsedMin)};
+}
+
+export function formatNowcast(nc, lang, nowMs = null) {
+    if (!nc)
+        return null;
+    if (typeof nowMs === 'number' && typeof nc.ends_at_ms === 'number' && nc.ends_at_ms <= nowMs)
+        return null;
     if (nc.state === 'dry')
-        return {active: false, text: t('dryNext2h', de)};
+        return {active: false, text: t('dryNext2h', lang)};
 
     let head;
     if (nc.state === 'raining')
-        head = t('raining', de);
-    else if (nc.startsInMin <= 5)
-        head = t('rainSoon', de);
+        head = t('raining', lang);
+    else if ((nc.starts_in_min ?? 0) <= 5)
+        head = t('rainSoon', lang);
     else
-        head = t('rainIn', de).replace('{m}', String(nc.startsInMin));
+        head = t('rainIn', lang).replace('{m}', String(nc.starts_in_min));
 
-    if (nc.endsAtMs) {
-        const tail = t('untilAbout', de).replace('{time}', formatClock(nc.endsAtMs));
+    if (nc.ends_at_ms) {
+        const tail = t('untilAbout', lang).replace('{time}', formatClock(nc.ends_at_ms));
         return {active: true, text: `${head} · ${tail}`};
     }
     return {active: true, text: head};
 }
 
-export function buildMetaLine(sunResp, airResp, nowMs, de, opts = {}) {
-    const {dwdUvResp = null, pollenResp = null, config = null, lat = null, lon = null} = opts;
+export function formatStormNowcast(nc, lang, nowMs = null) {
+    if (!nc)
+        return null;
+    if (typeof nowMs === 'number' && typeof nc.ends_at_ms === 'number' && nc.ends_at_ms <= nowMs)
+        return null;
+    const head = nc.state === 'active'
+        ? t('stormActive', lang)
+        : (nc.starts_in_min ?? 0) <= 5
+            ? t('stormSoon', lang)
+            : t('stormIn', lang).replace('{m}', String(nc.starts_in_min));
+    if (nc.ends_at_ms) {
+        const tail = t('untilAbout', lang).replace('{time}', formatClock(nc.ends_at_ms));
+        return `${head} · ${tail}`;
+    }
+    return head;
+}
+
+const POLLEN_NAMES = {
+    Hasel: {en: 'Hazel', de: 'Hasel', es: 'Avellano', fr: 'Noisetier', sv: 'Hassel', nb: 'Hassel', da: 'Hassel', fi: 'Pähkinä', pl: 'Leszczyna'},
+    Erle: {en: 'Alder', de: 'Erle', es: 'Aliso', fr: 'Aulne', sv: 'Al', nb: 'Or', da: 'El', fi: 'Leppä', pl: 'Olcha'},
+    Esche: {en: 'Ash', de: 'Esche', es: 'Fresno', fr: 'Frêne', sv: 'Ask', nb: 'Ask', da: 'Ask', fi: 'Saarni', pl: 'Jesion'},
+    Birke: {en: 'Birch', de: 'Birke', es: 'Abedul', fr: 'Bouleau', sv: 'Björk', nb: 'Bjørk', da: 'Birk', fi: 'Koivu', pl: 'Brzoza'},
+    Graeser: {en: 'Grasses', de: 'Gräser', es: 'Gramíneas', fr: 'Graminées', sv: 'Gräs', nb: 'Gress', da: 'Græs', fi: 'Heinäkasvit', pl: 'Trawy'},
+    Roggen: {en: 'Rye', de: 'Roggen', es: 'Centeno', fr: 'Seigle', sv: 'Råg', nb: 'Rug', da: 'Rug', fi: 'Ruis', pl: 'Żyto'},
+    Beifuss: {en: 'Mugwort', de: 'Beifuß', es: 'Artemisa', fr: 'Armoise', sv: 'Gråbo', nb: 'Burot', da: 'Bynke', fi: 'Pujo', pl: 'Bylica'},
+    Ambrosia: {en: 'Ragweed', de: 'Ambrosia', es: 'Ambrosía', fr: 'Ambroisie', sv: 'Ambrosia', nb: 'Ambrosia', da: 'Ambrosia', fi: 'Tuoksukki', pl: 'Ambrozja'},
+    Buche: {en: 'Beech', de: 'Buche', es: 'Haya', fr: 'Hêtre', sv: 'Bok', nb: 'Bøk', da: 'Bøg', fi: 'Pyökki', pl: 'Buk'},
+    Eiche: {en: 'Oak', de: 'Eiche', es: 'Roble', fr: 'Chêne', sv: 'Ek', nb: 'Eik', da: 'Eg', fi: 'Tammi', pl: 'Dąb'},
+};
+
+export function formatPollenBadge(pollen, lang) {
+    if (!pollen || typeof pollen.kind !== 'string')
+        return null;
+    let lvlKey;
+    let level;
+    switch (pollen.level) {
+    case 'high':
+        lvlKey = 'pollenHigh';
+        level = 'danger';
+        break;
+    case 'moderate-high':
+        lvlKey = 'pollenModHigh';
+        level = 'high';
+        break;
+    case 'moderate':
+        lvlKey = 'pollenMod';
+        level = 'warn';
+        break;
+    default:
+        return null;
+    }
+    const names = POLLEN_NAMES[pollen.kind];
+    const name = names?.[normLang(lang)] ?? names?.en ?? pollen.kind;
+    return {text: `${name} · ${t(lvlKey, lang)}`, level};
+}
+
+export function buildMetaLine(snapshot, nowMs, lang) {
     let sun = null;
-    const riseMs = sunResp?.sunrise ? Date.parse(sunResp.sunrise) : NaN;
-    const setMs = sunResp?.sunset ? Date.parse(sunResp.sunset) : NaN;
+    const riseMs = snapshot?.sun?.sunrise ? Date.parse(snapshot.sun.sunrise) : NaN;
+    const setMs = snapshot?.sun?.sunset ? Date.parse(snapshot.sun.sunset) : NaN;
     if (!Number.isNaN(riseMs) && nowMs < riseMs)
         sun = {icon: 'daytime-sunrise-symbolic', text: `↑ ${formatClock(riseMs)}`};
     else if (!Number.isNaN(setMs) && nowMs < setMs)
@@ -615,19 +495,13 @@ export function buildMetaLine(sunResp, airResp, nowMs, de, opts = {}) {
     // this morning's sunrise as if it were upcoming.
 
     let uv = null;
-    const rawUv = airResp?.current?.uv_index;
-    const curUv = (typeof rawUv === 'number' && !Number.isNaN(rawUv)) ? Math.round(rawUv) : null;
-    const peakUv = pickUvPeak(dwdUvResp, airResp, lat, lon, nowMs);
-    const hasUpcomingHourlyUv = Array.isArray(airResp?.hourly?.time) &&
-        Array.isArray(airResp?.hourly?.uv_index) &&
-        airResp.hourly.time.some((ts, i) => {
-            const ms = Date.parse(ts);
-            const v = airResp.hourly.uv_index[i];
-            return !Number.isNaN(ms) && ms >= nowMs && typeof v === 'number' && Math.round(v) >= 3;
-        });
+    const curUv = typeof snapshot?.uv_current === 'number' && !Number.isNaN(snapshot.uv_current)
+        ? Math.round(snapshot.uv_current) : null;
+    const peakUv = typeof snapshot?.uv_peak === 'number' && !Number.isNaN(snapshot.uv_peak)
+        ? Math.round(snapshot.uv_peak) : null;
     const beforeSunset = !Number.isNaN(setMs)
         ? nowMs < setMs
-        : (hasUpcomingHourlyUv || new Date(nowMs).getHours() < 18);
+        : new Date(nowMs).getHours() < 18;
     if (curUv !== null && curUv >= 3) {
         const level = curUv >= 8 ? 'danger' : curUv >= 6 ? 'high' : 'warn';
         uv = {text: `UV ${curUv}`, level};
@@ -637,7 +511,7 @@ export function buildMetaLine(sunResp, airResp, nowMs, de, opts = {}) {
     }
 
     let aqi = null;
-    const rawAqi = airResp?.current?.european_aqi;
+    const rawAqi = snapshot?.aqi;
     if (typeof rawAqi === 'number' && !Number.isNaN(rawAqi)) {
         const v = Math.round(rawAqi);
         if (v > 40) {
@@ -656,362 +530,12 @@ export function buildMetaLine(sunResp, airResp, nowMs, de, opts = {}) {
                 bandKey = 'aqiExtreme';
                 level = 'danger';
             }
-            aqi = {text: `AQI ${v} · ${t(bandKey, de)}`, level};
+            aqi = {text: `AQI ${v} · ${t(bandKey, lang)}`, level};
         }
     }
 
-    const pollen = pickPollenBadge(pollenResp, lat, lon, config?.pollen_filter, de);
-
+    const pollen = formatPollenBadge(snapshot?.pollen, lang);
     if (!sun && !uv && !aqi && !pollen)
         return null;
     return {sun, uv, aqi, pollen};
-}
-
-function distanceKm(aLat, aLon, bLat, bLon) {
-    const R = 6371.0088;
-    const toRad = d => d * Math.PI / 180;
-    const dLat = toRad(bLat - aLat);
-    const dLon = toRad(bLon - aLon);
-    const h = Math.sin(dLat / 2) ** 2 +
-        Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.sin(dLon / 2) ** 2;
-    return 2 * R * Math.asin(Math.sqrt(h));
-}
-
-export const UV_STATIONS = [
-    ['Arkona', 54.6817, 13.4367], ['Berlin', 52.5656, 13.3108], ['Bonn', 50.7, 7.0333],
-    ['Bremen', 53.0464, 8.7994], ['Cottbus', 51.7686, 14.3169], ['Dresden', 51.1292, 13.7561],
-    ['Düsseldorf', 51.2972, 6.77], ['Frankfurt/Main', 50.0464, 8.5986], ['Freiburg', 48.0017, 7.8461],
-    ['Großer Arber', 49.1139, 13.1353], ['Hahn', 49.9475, 7.2647], ['Hamburg', 53.635, 9.99],
-    ['Hannover', 52.4658, 9.6797], ['Kahler Asten', 51.1814, 8.4897], ['Kassel', 51.2978, 9.4436],
-    ['Kiel', 54.3778, 10.1447], ['Konstanz', 47.6781, 9.1911], ['Leipzig', 51.4358, 12.2408],
-    ['List auf Sylt', 55.0125, 8.4125], ['Magdeburg', 52.1033, 11.5844], ['Marienleuchte', 54.5, 11.2333],
-    ['München', 48.1642, 11.5442], ['Neubrandenburg', 53.5483, 13.1931], ['Norderney', 53.7139, 7.1525],
-    ['Nürnberg', 49.5044, 11.0569], ['Osnabrück', 52.2572, 8.0544], ['Regensburg', 49.0428, 12.1044],
-    ['Rostock', 54.1817, 12.0822], ['Sankt Peter-Ording', 54.3297, 8.6028], ['Seehausen', 52.8928, 11.7306],
-    ['Stuttgart', 48.8294, 9.2011], ['Ulm', 48.3847, 9.9539], ['Waren', 53.5228, 12.6669],
-    ['Weimar', 50.9756, 11.3094], ['Weinbiet', 49.3769, 8.1225], ['Wernigerode', 51.8478, 10.7697],
-    ['Würzburg', 49.7717, 9.9586], ['Zugspitze', 47.4222, 10.9867],
-];
-
-export function pickUvPeak(dwdUvResp, airResp, lat, lon, nowMs = Date.now()) {
-    if (Array.isArray(dwdUvResp?.content) && typeof lat === 'number' && typeof lon === 'number' &&
-        lat >= 47.2 && lat <= 55.1 && lon >= 5.8 && lon <= 15.1) {
-        let bestName = null;
-        let bestDist = Infinity;
-        for (const [name, sLat, sLon] of UV_STATIONS) {
-            const d = distanceKm(lat, lon, sLat, sLon);
-            if (d < bestDist) {
-                bestDist = d;
-                bestName = name;
-            }
-        }
-        if (bestDist <= 200 && bestName) {
-            const entry = dwdUvResp.content.find(c => c?.city === bestName);
-            const f = entry?.forecast;
-            if (f) {
-                let dayDiff = 0;
-                if (typeof dwdUvResp.forecast_day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dwdUvResp.forecast_day)) {
-                    const [y, m, d] = dwdUvResp.forecast_day.split('-').map(Number);
-                    const now = new Date(nowMs);
-                    const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-                    const issuedUtc = Date.UTC(y, m - 1, d);
-                    dayDiff = Math.round((todayUtc - issuedUtc) / 86400000);
-                }
-                const v = dayDiff === 0 ? f.today
-                    : dayDiff === 1 ? f.tomorrow
-                    : dayDiff === 2 ? f.dayafter_to
-                    : null;
-                if (typeof v === 'number' && !Number.isNaN(v))
-                    return Math.round(v);
-            }
-        }
-    }
-    const vals = airResp?.hourly?.uv_index;
-    if (!Array.isArray(vals))
-        return null;
-    let peak = 0;
-    for (const v of vals) {
-        if (typeof v === 'number' && !Number.isNaN(v))
-            peak = Math.max(peak, v);
-    }
-    return peak > 0 ? Math.round(peak) : null;
-}
-
-export const POLLEN_REGIONS = [
-    [10, 11, 54.4, 8.9], [10, 12, 54.0, 9.8], [20, -1, 53.7, 12.7],
-    [30, 31, 53.2, 8.3], [30, 32, 52.8, 10.3], [40, 41, 51.3, 6.8],
-    [40, 42, 51.9, 8.6], [40, 43, 51.0, 7.7], [50, -1, 52.4, 13.4],
-    [60, 61, 52.4, 11.9], [60, 62, 51.8, 10.6], [70, 71, 51.0, 10.9],
-    [70, 72, 50.6, 10.5], [80, 81, 51.3, 13.2], [80, 82, 50.6, 12.9],
-    [90, 91, 51.3, 9.5], [90, 92, 50.1, 8.7], [100, 101, 50.0, 7.4],
-    [100, 102, 49.7, 7.0], [100, 103, 49.4, 6.9], [110, 111, 48.7, 8.4],
-    [110, 112, 48.5, 9.5], [110, 113, 48.2, 8.8], [120, 121, 48.0, 11.5],
-    [120, 122, 48.6, 12.4], [120, 123, 49.5, 11.6], [120, 124, 49.9, 10.0],
-];
-
-const POLLEN_NAMES = {
-    Hasel: {en: 'Hazel', de: 'Hasel', es: 'Avellano', fr: 'Noisetier', sv: 'Hassel', nb: 'Hassel', da: 'Hassel', fi: 'Pähkinä', pl: 'Leszczyna'},
-    Erle: {en: 'Alder', de: 'Erle', es: 'Aliso', fr: 'Aulne', sv: 'Al', nb: 'Or', da: 'El', fi: 'Leppä', pl: 'Olcha'},
-    Esche: {en: 'Ash', de: 'Esche', es: 'Fresno', fr: 'Frêne', sv: 'Ask', nb: 'Ask', da: 'Ask', fi: 'Saarni', pl: 'Jesion'},
-    Birke: {en: 'Birch', de: 'Birke', es: 'Abedul', fr: 'Bouleau', sv: 'Björk', nb: 'Bjørk', da: 'Birk', fi: 'Koivu', pl: 'Brzoza'},
-    Graeser: {en: 'Grasses', de: 'Gräser', es: 'Gramíneas', fr: 'Graminées', sv: 'Gräs', nb: 'Gress', da: 'Græs', fi: 'Heinäkasvit', pl: 'Trawy'},
-    Roggen: {en: 'Rye', de: 'Roggen', es: 'Centeno', fr: 'Seigle', sv: 'Råg', nb: 'Rug', da: 'Rug', fi: 'Ruis', pl: 'Żyto'},
-    Beifuss: {en: 'Mugwort', de: 'Beifuß', es: 'Artemisa', fr: 'Armoise', sv: 'Gråbo', nb: 'Burot', da: 'Bynke', fi: 'Pujo', pl: 'Bylica'},
-    Ambrosia: {en: 'Ragweed', de: 'Ambrosia', es: 'Ambrosia', fr: 'Ambroisie', sv: 'Ambrosia', nb: 'Ambrosia', da: 'Ambrosia', fi: 'Tuoksukki', pl: 'Ambrosja'},
-};
-
-const POLLEN_RANK = {'0': 0, '0-1': 1, '1': 2, '1-2': 3, '2': 4, '2-3': 5, '3': 6};
-
-export function pickPollenBadge(pollenResp, lat, lon, filterKeys, de) {
-    if (!Array.isArray(pollenResp?.content) || !Array.isArray(filterKeys) || filterKeys.length === 0)
-        return null;
-    if (typeof lat !== 'number' || typeof lon !== 'number' ||
-        lat < 47.2 || lat > 55.1 || lon < 5.8 || lon > 15.1)
-        return null;
-
-    let best = null;
-    let bestDist = Infinity;
-    for (const [reg, part, rLat, rLon] of POLLEN_REGIONS) {
-        const d = distanceKm(lat, lon, rLat, rLon);
-        if (d < bestDist) {
-            bestDist = d;
-            best = [reg, part];
-        }
-    }
-    if (!best || bestDist > 160)
-        return null;
-
-    const entry = pollenResp.content.find(c => c.region_id === best[0] && c.partregion_id === best[1]);
-    if (!entry?.Pollen)
-        return null;
-
-    let topKey = null;
-    let topCode = null;
-    let topRank = -1;
-    for (const key of filterKeys) {
-        const code = entry.Pollen?.[key]?.today;
-        const rank = POLLEN_RANK[code] ?? -1;
-        if (rank >= 4 && rank > topRank) {
-            topRank = rank;
-            topKey = key;
-            topCode = code;
-        }
-    }
-    if (!topKey)
-        return null;
-
-    const name = POLLEN_NAMES[topKey]?.[normLang(de)] ?? topKey;
-    const lvlKey = topCode === '3' ? 'pollenHigh' : topCode === '2-3' ? 'pollenModHigh' : 'pollenMod';
-    const level = topCode === '3' ? 'danger' : topCode === '2-3' ? 'high' : 'warn';
-    return {text: `${name} · ${t(lvlKey, de)}`, level};
-}
-
-export function pointInRing(lat, lon, ring) {
-    if (!Array.isArray(ring) || ring.length < 3 ||
-        !ring.every(p => Array.isArray(p) && p.length >= 2 &&
-            Number.isFinite(p[0]) && Number.isFinite(p[1])))
-        return false;
-    let inside = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-        const [xi, yi] = ring[i]; // GeoJSON coordinates are [lon, lat]
-        const [xj, yj] = ring[j];
-        if ((yi > lat) !== (yj > lat)) {
-            const xInt = (xj - xi) * (lat - yi) / (yj - yi) + xi;
-            if (lon < xInt)
-                inside = !inside;
-        }
-    }
-    return inside;
-}
-
-function pointInGeoJsonPolygon(lat, lon, rings) {
-    if (!Array.isArray(rings) || rings.length === 0 || !pointInRing(lat, lon, rings[0]))
-        return false;
-    for (let i = 1; i < rings.length; i++) {
-        if (pointInRing(lat, lon, rings[i]))
-            return false;
-    }
-    return true;
-}
-
-export function decodeStormNowcast(fc, lat, lon, nowMs) {
-    const features = fc?.features;
-    if (!Array.isArray(features) || features.length === 0)
-        return null;
-    if (typeof lat !== 'number' || typeof lon !== 'number')
-        return null;
-
-    const current = Math.floor(nowMs / 300000);
-    const activeBuckets = new Set();
-    for (const f of features) {
-        if (f?.properties?.OBJECT_TYPE_ID !== 2)
-            continue;
-        const ms = Date.parse(f?.properties?.VALID_DATE ?? '');
-        if (Number.isNaN(ms))
-            continue;
-        const b = Math.floor(ms / 300000);
-        if (b < current - 1 || b > current + 24)
-            continue;
-        const geom = f.geometry;
-        if (!geom)
-            continue;
-        let hit = false;
-        if (geom.type === 'Polygon')
-            hit = pointInGeoJsonPolygon(lat, lon, geom.coordinates);
-        else if (geom.type === 'MultiPolygon' && Array.isArray(geom.coordinates))
-            hit = geom.coordinates.some(p => pointInGeoJsonPolygon(lat, lon, p));
-        if (hit)
-            activeBuckets.add(b);
-    }
-    if (activeBuckets.size === 0)
-        return null;
-
-    if (activeBuckets.has(current)) {
-        let endsAtMs = null;
-        for (let b = current + 1; b <= current + 21; b++) {
-            if (!activeBuckets.has(b)) {
-                endsAtMs = b * 300000;
-                break;
-            }
-        }
-        return {state: 'active', endsAtMs};
-    }
-
-    let start = null;
-    for (let b = current + 1; b <= current + 24; b++) {
-        if (activeBuckets.has(b)) {
-            start = b;
-            break;
-        }
-    }
-    if (start === null)
-        return null;
-
-    const startsInMin = Math.max(0, Math.floor((start * 300000 - nowMs) / 60000));
-    let endsAtMs = null;
-    for (let b = start + 1; b <= current + 21; b++) {
-        if (!activeBuckets.has(b)) {
-            endsAtMs = b * 300000;
-            break;
-        }
-    }
-    return {state: 'starting', startsInMin, endsAtMs};
-}
-
-export function formatStormNowcast(nc, de) {
-    if (!nc)
-        return null;
-    const head = nc.state === 'active'
-        ? t('stormActive', de)
-        : nc.startsInMin <= 5
-            ? t('stormSoon', de)
-            : t('stormIn', de).replace('{m}', String(nc.startsInMin));
-    if (nc.endsAtMs) {
-        const tail = t('untilAbout', de).replace('{time}', formatClock(nc.endsAtMs));
-        return `${head} · ${tail}`;
-    }
-    return head;
-}
-
-/** Bounding-box gate matching the dashboard's DWD coverage checks. */
-export function isInGermanyBbox(lat, lon) {
-    return typeof lat === 'number' && typeof lon === 'number' &&
-        lat >= 47.2 && lat <= 55.1 && lon >= 5.8 && lon <= 15.1;
-}
-
-/** The app writes the resolved provider; legacy configs guess from the bbox. */
-export function usesDwd(config, lat, lon) {
-    return config?.provider
-        ? config.provider === 'dwd'
-        : isInGermanyBbox(lat, lon);
-}
-
-/** WMO weather code -> canonical Regenschirm icon/condition. */
-export function wmoIcon(code, isDay) {
-    const day = isDay === undefined || isDay === null ? true : !!isDay;
-    switch (code) {
-    case 0: return {condition: 'dry', icon: day ? 'clear-day' : 'clear-night'};
-    case 1: case 2: return {condition: 'dry', icon: day ? 'partly-cloudy-day' : 'partly-cloudy-night'};
-    case 3: return {condition: 'dry', icon: 'cloudy'};
-    case 45: case 48: return {condition: 'fog', icon: 'fog'};
-    case 51: case 53: case 55: case 56: case 57:
-    case 61: case 63: case 65: case 66: case 67:
-    case 80: case 81: case 82: return {condition: 'rain', icon: 'rain'};
-    case 71: case 73: case 75: case 77: case 85: case 86:
-        return {condition: 'snow', icon: 'snow'};
-    case 95: case 96: case 99: return {condition: 'thunderstorm', icon: 'thunderstorm'};
-    default: return {condition: 'dry', icon: 'cloudy'};
-    }
-}
-
-function num(v) {
-    return typeof v === 'number' && !Number.isNaN(v) ? v : null;
-}
-
-/**
- * Open-Meteo with timezone=auto returns wall times without an offset plus
- * utc_offset_seconds. Append it, otherwise Date.parse() reads the wall time
- * as the *device's* zone and shifts every hour for foreign locations.
- */
-export function omStamp(t, offsetSeconds) {
-    if (typeof t !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(t))
-        return t;
-    if (/(Z|[+-]\d{2}:\d{2})$/.test(t))
-        return t;
-    const off = typeof offsetSeconds === 'number' && !Number.isNaN(offsetSeconds) ? offsetSeconds : 0;
-    const sign = off < 0 ? '-' : '+';
-    const abs = Math.abs(off);
-    const hh = String(Math.floor(abs / 3600)).padStart(2, '0');
-    const mm = String(Math.floor((abs % 3600) / 60)).padStart(2, '0');
-    const base = t.length === 16 ? `${t}:00` : t;
-    return `${base}${sign}${hh}:${mm}`;
-}
-
-/** Open-Meteo /v1/forecast response -> Bright Sky shaped current weather. */
-export function openMeteoCurrent(resp) {
-    const c = resp?.current;
-    if (!c)
-        return null;
-    const {condition, icon} = wmoIcon(c.weather_code ?? 3, c.is_day === 1);
-    return {weather: {
-        timestamp: omStamp(c.time ?? '', resp?.utc_offset_seconds),
-        temperature: num(c.temperature_2m),
-        dew_point: num(c.dew_point_2m),
-        relative_humidity: num(c.relative_humidity_2m),
-        pressure_msl: num(c.pressure_msl),
-        cloud_cover: num(c.cloud_cover),
-        precipitation_60: num(c.precipitation),
-        sunshine_60: null,
-        solar_60: num(c.shortwave_radiation) === null ? null : c.shortwave_radiation / 1000,
-        wind_speed_10: num(c.wind_speed_10m),
-        wind_direction_10: num(c.wind_direction_10m),
-        wind_gust_speed_10: num(c.wind_gusts_10m),
-        icon, condition,
-    }, sources: []};
-}
-
-/** Open-Meteo /v1/forecast response -> Bright Sky shaped hourly weather. */
-export function openMeteoWeather(resp) {
-    const h = resp?.hourly;
-    if (!h || !Array.isArray(h.time))
-        return null;
-    const at = (arr, i) => Array.isArray(arr) ? num(arr[i]) : null;
-    return {weather: h.time.map((t, i) => {
-        const {condition, icon} = wmoIcon(h.weather_code?.[i] ?? 3, h.is_day?.[i] === 1);
-        const solar = at(h.shortwave_radiation, i);
-        const sunshine = at(h.sunshine_duration, i);
-        return {
-            timestamp: omStamp(t, resp?.utc_offset_seconds),
-            temperature: at(h.temperature_2m, i),
-            precipitation: at(h.precipitation, i),
-            precipitation_probability: at(h.precipitation_probability, i),
-            relative_humidity: at(h.relative_humidity_2m, i),
-            condition, icon,
-            solar: solar === null ? null : solar / 1000,
-            sunshine: sunshine === null ? null : sunshine / 60,
-            wind_speed: at(h.wind_speed_10m, i),
-            wind_direction: at(h.wind_direction_10m, i),
-            wind_gust_speed: at(h.wind_gusts_10m, i),
-        };
-    })};
 }

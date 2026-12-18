@@ -25,8 +25,13 @@ pub struct WarningArea {
     pub headline: String,
     pub description: String,
     pub instruction: Option<String>,
+    pub onset: Option<String>,
     pub expires: Option<String>,
     pub polygons: Vec<WarningPoly>,
+    /// MeteoAlarm EMMA region code used for exact map tap tests instead of
+    /// the simplified display polygons; `None` tests `polygons` directly.
+    pub hit_iso: Option<String>,
+    pub hit_emma_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -35,21 +40,65 @@ pub struct WarningMap {
     pub areas: Vec<WarningArea>,
 }
 
+impl WarningArea {
+    pub fn is_expired(&self, now: DateTime<Utc>) -> bool {
+        self.expires
+            .as_deref()
+            .and_then(parse_ts)
+            .is_some_and(|exp| exp.with_timezone(&Utc) <= now)
+    }
+
+    pub fn onset_at(&self) -> Option<DateTime<Utc>> {
+        self.onset
+            .as_deref()
+            .and_then(parse_ts)
+            .map(|t| t.with_timezone(&Utc))
+    }
+}
+
 impl WarningMap {
     pub fn is_empty(&self) -> bool {
         self.areas.is_empty()
     }
 
-    /// Most severe active warning polygon containing `(lat, lon)`.
-    pub fn hit_test(&self, lat: f64, lon: f64) -> Option<&WarningArea> {
-        self.areas.iter().rev().find(|area| {
-            area.polygons.iter().any(|poly| {
-                let (min_lat, max_lat, min_lon, max_lon) = poly.bbox;
-                (min_lat..=max_lat).contains(&lat)
-                    && (min_lon..=max_lon).contains(&lon)
-                    && point_in_rings(lat, lon, &poly.rings)
-            })
-        })
+    /// Most severe active warning polygon containing `(lat, lon)`, preferring
+    /// warnings that have already started over announced future ones.
+    pub fn hit_test_at(&self, lat: f64, lon: f64, now: DateTime<Utc>) -> Option<&WarningArea> {
+        let key = |area: &WarningArea| {
+            let onset = area.onset_at();
+            let started = onset.is_none_or(|t| t <= now);
+            let onset_order = match (started, onset) {
+                (true, Some(t)) => t.timestamp(),
+                (true, None) => i64::MIN,
+                (false, Some(t)) => -t.timestamp(),
+                (false, None) => i64::MAX,
+            };
+            (started, severity_rank(Some(&area.severity)), onset_order)
+        };
+        let mut emma_cache: Option<(String, Vec<&'static str>)> = None;
+        let mut contains = |area: &WarningArea| {
+            if area.is_expired(now) {
+                return false;
+            }
+            if let Some(iso) = area.hit_iso.as_deref() {
+                if !matches!(&emma_cache, Some((cached, _)) if cached == iso) {
+                    emma_cache = Some((
+                        iso.to_string(),
+                        crate::provider::emma::codes_for_point(iso, lat, lon),
+                    ));
+                }
+                let codes = &emma_cache.as_ref().expect("filled").1;
+                area.hit_emma_ids
+                    .iter()
+                    .any(|id| codes.iter().any(|code| *code == id.as_str()))
+            } else {
+                point_in_polys(lat, lon, &area.polygons)
+            }
+        };
+        self.areas
+            .iter()
+            .filter(|area| contains(area))
+            .max_by_key(|area| key(area))
     }
 }
 
@@ -252,8 +301,11 @@ fn build(fc: FeatureCollection<Props>, now: DateTime<Utc>) -> WarningMap {
             headline: f.properties.headline.unwrap_or_default(),
             description: f.properties.description.unwrap_or_default(),
             instruction,
+            onset: None,
             expires: f.properties.expires,
             polygons: polys,
+            hit_iso: None,
+            hit_emma_ids: Vec::new(),
         });
     }
 
@@ -277,14 +329,41 @@ mod tests {
         assert!((map.areas[0].color.0 - 1.0).abs() < 1e-6);
 
         // Inside second polygon of first warning (near 50.30, 6.90), outside its hole.
-        let hit = map.hit_test(50.30, 6.90).expect("hit inside warning");
+        let hit = map.hit_test_at(50.30, 6.90, active_at).expect("hit inside warning");
         assert_eq!(hit.event, "FROST");
         // Outside Germany.
-        assert!(map.hit_test(48.85, 2.35).is_none());
+        assert!(map.hit_test_at(48.85, 2.35, active_at).is_none());
 
         // Past expiry hides expired warnings.
         let expired_at = parse_ts("2026-12-04T00:00:00Z").unwrap().with_timezone(&Utc);
         assert!(parse(json, expired_at).unwrap().is_empty());
+    }
+
+    #[test]
+    fn active_filters_expired_warnings() {
+        let expired = WarningArea {
+            event: "FROST".into(), severity: "moderate".into(), color: (1.0, 0.47, 0.0),
+            headline: "Old".into(), description: String::new(), instruction: None,
+            onset: None,
+            expires: Some("2026-12-17T18:00:00+00:00".into()),
+            polygons: vec![WarningPoly {
+                bbox: (50.0, 51.0, 8.0, 9.0),
+                rings: vec![vec![(50.0, 8.0), (50.0, 9.0), (51.0, 9.0), (51.0, 8.0), (50.0, 8.0)]],
+            }],
+            hit_iso: None,
+            hit_emma_ids: Vec::new(),
+        };
+        let map = WarningMap { areas: vec![expired] };
+        let before = parse_ts("2026-12-17T17:00:00Z").unwrap().with_timezone(&Utc);
+        let after = parse_ts("2026-12-17T19:00:00Z").unwrap().with_timezone(&Utc);
+        assert!(map.hit_test_at(50.5, 8.5, before).is_some());
+        assert!(map.hit_test_at(50.5, 8.5, after).is_none());
+        let before_json: serde_json::Value =
+            serde_json::from_str(&to_geojson_at(&map, before)).unwrap();
+        assert_eq!(before_json["features"].as_array().unwrap().len(), 1);
+        let after_json: serde_json::Value =
+            serde_json::from_str(&to_geojson_at(&map, after)).unwrap();
+        assert!(after_json["features"].as_array().unwrap().is_empty());
     }
 
     #[test]
@@ -305,21 +384,59 @@ mod tests {
             ]
         }"#;
         let map = parse(json, Utc::now()).unwrap();
-        let hit = map.hit_test(50.5, 8.5).expect("overlap hit");
+        let hit = map.hit_test_at(50.5, 8.5, Utc::now()).expect("overlap hit");
         assert_eq!(hit.event, "STURM");
+    }
+
+    #[test]
+    fn hit_test_prefers_started_warning_over_higher_future_severity() {
+        let rings = vec![vec![(41.0, 12.0), (41.0, 13.0), (42.0, 13.0), (42.0, 12.0), (41.0, 12.0)]];
+        let map = WarningMap { areas: vec![
+            WarningArea {
+                event: "WIND".into(), severity: "moderate".into(), color: (1.0, 0.8, 0.0),
+                headline: "Wind".into(), description: String::new(), instruction: None,
+                onset: Some("2026-12-17T19:00:00+01:00".into()), expires: None,
+                polygons: vec![WarningPoly { bbox: (41.0, 42.0, 12.0, 13.0), rings: rings.clone() }],
+                hit_iso: None,
+                hit_emma_ids: Vec::new(),
+            },
+            WarningArea {
+                event: "RAIN".into(), severity: "severe".into(), color: (1.0, 0.5, 0.0),
+                headline: "Rain".into(), description: String::new(), instruction: None,
+                onset: Some("2026-12-18T01:00:00+01:00".into()), expires: None,
+                polygons: vec![WarningPoly { bbox: (41.0, 42.0, 12.0, 13.0), rings }],
+                hit_iso: None,
+                hit_emma_ids: Vec::new(),
+            },
+        ]};
+        let now = parse_ts("2026-12-17T20:00:00Z").unwrap().with_timezone(&Utc);
+        let hit = map.hit_test_at(41.5, 12.5, now).expect("overlap hit");
+        assert_eq!(hit.event, "WIND");
     }
 }
 
 /// GeoJSON FeatureCollection for MapLibre fill/line layers. Properties:
 /// `severity`, `color_hex`, `area_index` (into `WarningMap.areas`), `event`, `headline`.
-pub fn to_geojson(map: &WarningMap) -> String {
+/// Expired areas are skipped without cloning the map first.
+pub fn to_geojson_at(map: &WarningMap, now: DateTime<Utc>) -> String {
     let mut features = Vec::new();
     for (area_index, area) in map.areas.iter().enumerate() {
+        if area.is_expired(now) {
+            continue;
+        }
         let to_hex = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         let color_hex = format!("#{:02x}{:02x}{:02x}", to_hex(area.color.0), to_hex(area.color.1), to_hex(area.color.2));
         for poly in &area.polygons {
             let rings: Vec<Vec<[f64; 2]>> = poly.rings.iter()
-                .map(|ring| ring.iter().map(|&(lat, lon)| [lon, lat]).collect()).collect();
+                .map(|ring| {
+                    let mut coords: Vec<[f64; 2]> = ring.iter().map(|&(lat, lon)| [lon, lat]).collect();
+                    if let (Some(&first), Some(&last)) = (coords.first(), coords.last()) {
+                        if first != last {
+                            coords.push(first);
+                        }
+                    }
+                    coords
+                }).collect();
             features.push(serde_json::json!({
                 "type": "Feature",
                 "geometry": { "type": "Polygon", "coordinates": rings },
@@ -329,6 +446,7 @@ pub fn to_geojson(map: &WarningMap) -> String {
                     "area_index": area_index,
                     "event": area.event,
                     "headline": area.headline,
+                    "expires": area.expires,
                 },
             }));
         }
@@ -344,16 +462,21 @@ mod geojson_tests {
     fn geojson_uses_lon_lat_order_and_properties() {
         let map = WarningMap { areas: vec![WarningArea {
             event: "STURM".into(), severity: "severe".into(), color: (1.0, 0.47, 0.0),
-            headline: "Storm".into(), description: String::new(), instruction: None, expires: None,
+            headline: "Storm".into(), description: String::new(), instruction: None,
+            onset: None, expires: None,
             polygons: vec![WarningPoly {
                 bbox: (50.0, 51.0, 8.0, 9.0),
-                rings: vec![vec![(50.0, 8.0), (50.0, 9.0), (51.0, 9.0), (51.0, 8.0), (50.0, 8.0)]],
+                rings: vec![vec![(50.0, 8.0), (50.0, 9.0), (51.0, 9.0), (51.0, 8.0)]],
             }],
+            hit_iso: None,
+            hit_emma_ids: Vec::new(),
         }]};
-        let v: serde_json::Value = serde_json::from_str(&to_geojson(&map)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&to_geojson_at(&map, Utc::now())).unwrap();
         assert_eq!(v["type"], "FeatureCollection");
         let f = &v["features"][0];
         assert_eq!(f["geometry"]["coordinates"][0][0], serde_json::json!([8.0, 50.0]));
+        let ring = f["geometry"]["coordinates"][0].as_array().unwrap();
+        assert_eq!(ring.first(), ring.last(), "GeoJSON linear rings must be closed");
         assert_eq!(f["properties"]["severity"], "severe");
         assert_eq!(f["properties"]["color_hex"], "#ff7800");
         assert_eq!(f["properties"]["area_index"], 0);

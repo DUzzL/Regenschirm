@@ -590,6 +590,13 @@ private fun NotificationsTab(
         onSelect = { value -> viewModel.applySettings { it.copy(notifyWarningMinSeverity = value) } },
     )
     SwitchRow(
+        title = tr("Saved places"),
+        subtitle = tr("Also notify me about warnings at saved places"),
+        checked = settings.notifySavedPlaces,
+        enabled = settings.notifyWarnings,
+        onChecked = { on -> setNotify(on) { it.copy(notifySavedPlaces = on) } },
+    )
+    SwitchRow(
         title = tr("Rain in the next hour"),
         subtitle = tr("Notify me when rain is expected within the next hour"),
         checked = settings.notifyRain,
@@ -638,6 +645,7 @@ private fun SwitchRow(
     checked: Boolean,
     onChecked: (Boolean) -> Unit,
     subtitle: String? = null,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = Modifier
@@ -646,7 +654,11 @@ private fun SwitchRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (subtitle != null) {
                 Text(
                     text = subtitle,
@@ -655,7 +667,7 @@ private fun SwitchRow(
                 )
             }
         }
-        Switch(checked = checked, onCheckedChange = onChecked)
+        Switch(checked = checked, onCheckedChange = onChecked, enabled = enabled)
     }
 }
 

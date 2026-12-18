@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<forecasts>
+    <forecast date="2026-12-18">
+        <night>
+            <phenomenon>Moderate rain</phenomenon>
+            <tempmin>-1</tempmin>
+            <tempmax>4</tempmax>
+            <text>Cloudy with some clear spells. Rain in many places, locally also sleet possible, by morning precipitation is reducing. In many places fog. Westerly wind 2-8, before midnight around Gulf of Riga and in southern part of mainland in gusts to 13 m/s. Air temperature -1..+4°C.</text>
+            <place>
+                <name>Harku</name>
+                <phenomenon>Mist</phenomenon>
+                <tempmin>0</tempmin>
+            </place>
+            <place>
+                <name>Jõhvi</name>
+                <phenomenon>Fog</phenomenon>
+                <tempmin>1</tempmin>
+            </place>
+            <place>
+                <name>Tartu</name>
+                <phenomenon>Moderate rain</phenomenon>
+                <tempmin>1</tempmin>
+            </place>
+            <place>
+                <name>Pärnu</name>
+                <phenomenon>Moderate rain</phenomenon>
+                <tempmin>1</tempmin>
+            </place>
+            <place>
+                <name>Kuressaare</name>
+                <phenomenon>Cloudy with clear spells</phenomenon>
+                <tempmin>2</tempmin>
+            </place>
+            <place>
+                <name>Türi</name>
+                <phenomenon>Moderate rain</phenomenon>
+                <tempmin>0</tempmin>
+            </place>
+            <wind>
+                <name>Kuusiku</name>
+                <direction>Westerly winds</direction>
+                <speedmin>2</speedmin>
+                <speedmax>4</speedmax>
+                <gust></gust>
+            </wind>
+            <wind>
+                <name>Väike-Maarja</name>
+                <direction>Westerly winds</direction>
+                <speedmin>2</speedmin>
+                <speedmax>7</speedmax>
+                <gust></gust>
+            </wind>
+            <wind>
+                <name>Võrtsjärv</name>
+                <direction>Westerly winds</direction>
+                <speedmin>3</speedmin>
+                <speedmax>8</speedmax>
+                <gust>12</gust>
+            </wind>
+            <sea>Forecast for Baltic Sea valid 24 hours from 07:00 UTC Dec 18 to 07:00 UTC Dec 19, 2026.&#13;
+&#13;
+No warnings.&#13;
+&#13;
+Weather summary: Ridge of High by day over Baltic Sea, next night eastern edge of Low expanding from Scandinavia to Baltic sea. &#13;
+&#13;
+Northern Baltic: westerly, by day becoming southerly 3-9 m/s, in evening southeast, south increasing 5-10, in gusts to 13 m/s, next night southeast increasing 6-12, in gusts to 16 m/s. Wave height at night 1-2.5 m. Locally light rain, tomorrow morning from south thicker rain. Visibility good to moderate, locally mist.&#13;
+&#13;
+Gulf of Finland: westerly, in afternoon from western waters becoming southerly 3-8, in evening in gusts to 11 m/s, at night southeast 6-12, in morning in gusts to 16 m/s. Wave height tomorrow morning 1-1.5 m. Locally light rain. Visibility moderate to poor, locally fog. &#13;
+&#13;
+Northern Gulf of Riga, Vainameri: westerly 2-8, around noon variable 1-5 m/s, by evening backing to south, southeast 3-8, in gusts to 11 m/s, after midnight southeast 6-12, in gusts to 16 m/s. Wave height at night 1-1.5 m. Locally light rain, tomorrow morning from south thicker rain. Visibility good to moderate, locally mist. &#13;
+</sea>
+            <peipsi>Before midnight mainly southwest wind 4-8, in gusts to 12 m/s, after midnight westerly wind decreasing 2-6 m/s. Wave height before midnight in ice-free waters 0.7-1.2 m, after midnight gradually decreasing. Before midnight rainy, after midnight rain is reducing, but fog forms. Visibility from moderate to poor. Air temperature +1..+2°C.</peipsi>
+        </night>
+        <day>
+            <phenomenon>Fog</phenomenon>
+            <tempmin>0</tempmin>
+            <tempmax>4</tempmax>
+            <text>Overcast. Fog in some places and light rain possible. Variable wind 1-7 m/s, by evening wind becoming southerly and on islands increasing in gusts to 11 m/s. Air temperature 0..+4°C.</text>
+            <place>
+                <name>Harku</name>
+                <phenomenon>Cloudy</phenomenon>
+                <tempmax>2</tempmax>
+            </place>
+            <place>
+                <name>Jõhvi</name>
+                <phenomenon>Mist</phenomenon>
+                <tempmax>1</tempmax>
+            </place>
+            <place>
+                <name>Tartu</name>
+                <phenomenon>Mist</phenomenon>
+                <tempmax>1</tempmax>
+            </place>
+            <place>
+                <name>Pärnu</name>
+                <phenomenon>Cloudy</phenomenon>
+                <tempmax>2</tempmax>
+            </place>
+            <place>
+                <name>Kuressaare</name>
+                <phenomenon>Cloudy</phenomenon>
+                <tempmax>3</tempmax>
+            </place>
+            <place>
+                <name>Türi</name>
+                <phenomenon>Mist</phenomenon>
+                <tempmax>0</tempmax>
+            </place>
+            <wind>
+                <name>Kuusiku</name>
+                <direction>South wind</direction>
+                <speedmin>1</speedmin>
+                <speedmax>3</speedmax>
+                <gust></gust>
+            </wind>
+            <wind>
+                <name>Väike-Maarja</name>
+                <direction>Southwest wind</direction>
+                <speedmin>1</speedmin>
+                <speedmax>3</speedmax>
+                <gust></gust>
+            </wind>
+            <wind>
+                <name>Võrtsjärv</name>
+                <direction>Southeast wind</direction>
+                <speedmin>1</speedmin>
+                <speedmax>3</speedmax>
+                <gust></gust>
+            </wind>
+            <sea></sea>
+            <peipsi>Variable wind 1-5 m/s. Wave height in ice-free waters up to 0.3 m. Locally gog and at times light rain possible. Visibility from moderate to poor. Air temperature 0..+1°C.&#13;
+&#13;
+</peipsi>
+        </day>
+    </forecast>
+    <forecast date="2026-12-19">
+        <night>
+            <phenomenon>Cloudy</phenomenon>
+            <tempmin>-1</tempmin>
+            <tempmax>4</tempmax>
+            <text>Cloudy. Light rain and sleet locally. Southeast wind  4-10, by morning increasing on coast in gusts to 15 m/s. Air temperature -1..+2, on islands coast up to +4°C.</text>
+        </night>
+        <day>
+            <phenomenon>Moderate sleet</phenomenon>
+            <tempmin>0</tempmin>
+            <tempmax>4</tempmax>
+            <text>Cloudy. Area of rain and sleet is spreading from south to north, northeast. Southeast wind 4-10, on coast in gusts to 15 m/s, decreasing in evening. Air temperature 0..+4°C.</text>
+        </day>
+    </forecast>
+    <forecast date="2026-12-20">
+        <night>
+            <phenomenon>Light rain</phenomenon>
+            <tempmin>0</tempmin>
+            <tempmax>4</tempmax>
+            <text>Cloudy. Before midnight in many places, after midnight locally rain and sleet. Southerly wind 3-9, before midnight in gusts to 13 m/s. Air temperature 0..+4°C.</text>
+        </night>
+        <day>
+            <phenomenon>Light rain</phenomenon>
+            <tempmin>1</tempmin>
+            <tempmax>5</tempmax>
+            <text>Cloudy. Locally rain, in southern and eastern part possible also sleet. Southerly wind 2-8 m/s. Air temperature 1..5°C.</text>
+        </day>
+    </forecast>
+    <forecast date="2026-12-21">
+        <night>
+            <phenomenon>Light shower</phenomenon>
+            <tempmin>0</tempmin>
+            <tempmax>4</tempmax>
+            <text>Cloudy with clear spells. Locally some rain, in eastern part possible also sleet.  Southeast wind 2-8 m/s. Air temperature 0..+4°C.</text>
+        </night>
+        <day>
+            <phenomenon>Light rain</phenomenon>
+            <tempmin>1</tempmin>
+            <tempmax>5</tempmax>
+            <text>Cloudy. Rain in many places, in eastern part possible also sleet. Southerly wind 2-8 m/s. Air temperature 1..5°C.</text>
+        </day>
+    </forecast>
+</forecasts>

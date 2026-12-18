@@ -1,0 +1,119 @@
+{
+  "licence": [
+    "Creative Commons",
+    "https://creativecommons.org/public-domain/cc0/"
+  ],
+  "docUrl": "/docs",
+  "data": [
+    {
+      "id": "s2dd_rwy060",
+      "value": 119
+    },
+    {
+      "id": "s2dd_rwy240",
+      "value": 133
+    },
+    {
+      "id": "s2dd_rwymd0",
+      "value": 134
+    },
+    {
+      "id": "s2ddgust_rwy060",
+      "value": 109
+    },
+    {
+      "id": "s2ddgust_rwy240",
+      "value": 174
+    },
+    {
+      "id": "s2ddgust_rwymd0",
+      "value": 140
+    },
+    {
+      "id": "s2ff_rwy060",
+      "value": 3.1
+    },
+    {
+      "id": "s2ff_rwy240",
+      "value": 1.0
+    },
+    {
+      "id": "s2ff_rwymd0",
+      "value": 2.6
+    },
+    {
+      "id": "s2ffgust_rwy060",
+      "value": 3.6
+    },
+    {
+      "id": "s2ffgust_rwy240",
+      "value": 1.5
+    },
+    {
+      "id": "s2ffgust_rwymd0",
+      "value": 3.1
+    },
+    {
+      "id": "sh_rwy060",
+      "value": 1615
+    },
+    {
+      "id": "sh_rwy240",
+      "value": 1654
+    },
+    {
+      "id": "spsl",
+      "value": 1010.6
+    },
+    {
+      "id": "sqfe",
+      "value": 965.7
+    },
+    {
+      "id": "sqnh",
+      "value": 1010.0
+    },
+    {
+      "id": "srr",
+      "value": 0.0
+    },
+    {
+      "id": "st",
+      "value": 7.0
+    },
+    {
+      "id": "stags",
+      "value": 6.3
+    },
+    {
+      "id": "std",
+      "value": 6.6
+    },
+    {
+      "id": "stw",
+      "value": 6.8
+    },
+    {
+      "id": "su",
+      "value": 97
+    },
+    {
+      "id": "svp",
+      "value": 9.7
+    },
+    {
+      "id": "svv",
+      "value": 9999
+    },
+    {
+      "id": "svv_rwy060",
+      "value": 9999
+    },
+    {
+      "id": "svv_rwy240",
+      "value": 9999
+    }
+  ],
+  "totalItemCount": 27,
+  "timestamp": "2026-12-17T20:53:00Z"
+}

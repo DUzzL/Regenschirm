@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -63,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,21 +100,10 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_FOCUS_RADAR = "io.github.bartkrauler.regenschirm.EXTRA_FOCUS_RADAR"
     }
 
-    private val coarseLocationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) viewModel.onPermissionGranted()
-        }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleDeepLinks(intent)
-        if (ContextCompat.checkSelfPermission(
-                this, Manifest.permission.ACCESS_COARSE_LOCATION,
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            coarseLocationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-        }
         setContent {
             RegenschirmApp(viewModel, deepLinkMetric, focusRadarToken)
         }
@@ -153,6 +144,21 @@ private fun RegenschirmApp(
     val state by viewModel.state.collectAsState()
     val settings = state.settings
     val snapshot = state.snapshot
+    // Ask for location only when automatic location is actually used, never in
+    // manual-city mode. Keyed on the mode so a later switch to auto asks too.
+    val context = LocalContext.current
+    val locationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> if (granted) viewModel.onPermissionGranted() }
+    LaunchedEffect(settings?.locationMode) {
+        val mode = settings?.locationMode ?: return@LaunchedEffect
+        val granted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_COARSE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (mode != "city" && !granted) {
+            locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+    }
     var showLocationSheet by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var showReport by remember { mutableStateOf(false) }

@@ -84,6 +84,7 @@ internal fun sameCheckPlace(
         fresh.cityLon == settings.cityLon &&
         sameCoords &&
         fresh.notifyWarnings == settings.notifyWarnings &&
+        fresh.notifySavedPlaces == settings.notifySavedPlaces &&
         fresh.notifyRain == settings.notifyRain &&
         fresh.notifyStorms == settings.notifyStorms &&
         fresh.notifyPollen == settings.notifyPollen &&
@@ -108,7 +109,9 @@ internal fun notifyStateAfterBlocked(
         .toSet()
     val oldSeen = settings.notifiedAlerts.toSet()
     return result.notifiedAlerts.filter { key ->
-        key in oldSeen || key.substringAfter('|', key) !in blockedAlertKeys
+        key in oldSeen ||
+            (key.substringAfter('|', key) !in blockedAlertKeys &&
+                key.replace('|', '-') !in blockedAlertKeys)
     }
 }
 

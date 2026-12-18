@@ -2,7 +2,9 @@
 //! Text is provided in German by DWD.
 
 use crate::api::{get_json_url, ApiResult};
+use crate::i18n::{tr, tr_fmt};
 use crate::pollen::distance_km;
+use crate::units::Units;
 use serde::{Deserialize, Serialize};
 
 pub const BASE: &str = "https://opendata.dwd.de/weather/text_forecasts/json";
@@ -174,6 +176,60 @@ fn parse_raw(region: &str, raw: RawReport) -> DwdReport {
     }
 }
 
+/// Plain-text version of a provider report for the clipboard or share sheet.
+pub fn format_share_text(report: &DwdReport, units: &Units) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    if report.area_name.trim().is_empty() {
+        lines.push(tr("Weather report"));
+    } else {
+        lines.push(tr_fmt(
+            "Weather report · {area}",
+            &[("area", &report.area_name)],
+        ));
+    }
+    if !report.headline.trim().is_empty() {
+        lines.push(report.headline.trim().to_string());
+    }
+    if !report.office.trim().is_empty() {
+        let issued = crate::api::parse_ts(&report.issued)
+            .map(|ts| units.clock(&ts))
+            .unwrap_or_default();
+        lines.push(if issued.is_empty() {
+            report.office.trim().to_string()
+        } else {
+            format!("{} · {}", report.office.trim(), issued)
+        });
+    }
+    if !report.synoptic.trim().is_empty() {
+        lines.push(String::new());
+        lines.push(tr("Synoptic situation"));
+        lines.push(report.synoptic.trim().to_string());
+    }
+    for forecast in &report.forecasts {
+        if forecast.title.trim().is_empty() && forecast.text.trim().is_empty() {
+            continue;
+        }
+        lines.push(String::new());
+        if !forecast.title.trim().is_empty() {
+            lines.push(forecast.title.trim().to_string());
+        }
+        if !forecast.text.trim().is_empty() {
+            lines.push(forecast.text.trim().to_string());
+        }
+    }
+    if !report.warn_short.trim().is_empty() || !report.warn_medium.trim().is_empty() {
+        lines.push(String::new());
+        lines.push(tr("Warning outlook"));
+        if !report.warn_short.trim().is_empty() {
+            lines.push(report.warn_short.trim().to_string());
+        }
+        if !report.warn_medium.trim().is_empty() {
+            lines.push(report.warn_medium.trim().to_string());
+        }
+    }
+    lines.join("\n").trim().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,5 +254,23 @@ mod tests {
         assert!(!report.synoptic.is_empty());
         assert!(!report.warn_short.is_empty());
         assert_eq!(report.forecasts.len(), 4);
+    }
+
+    #[test]
+    fn share_text_contains_report_sections() {
+        let raw: RawReport =
+            serde_json::from_str(include_str!("../../../tests/fixtures/vhdl01.json")).unwrap();
+        let report = parse_raw("Berlin", raw);
+        let units = Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+        let text = format_share_text(&report, &units);
+        assert!(text.contains("Weather report · Berlin"), "{text}");
+        assert!(text.contains(&report.headline), "{text}");
+        assert!(text.contains(&report.office), "{text}");
+        assert!(text.contains("Synoptic situation"), "{text}");
+        assert!(text.contains(&report.synoptic), "{text}");
+        assert!(text.contains(&report.forecasts[0].title), "{text}");
+        assert!(text.contains("Warning outlook"), "{text}");
+        assert!(text.contains(&report.warn_short), "{text}");
+        assert!(!text.contains("\n\n\n"), "no trailing blank blocks: {text:?}");
     }
 }

@@ -1,0 +1,54 @@
+{
+  "station": {
+    "code": "vilniaus-ams",
+    "name": "Vilniaus AMS",
+    "coordinates": {
+      "latitude": 54.625992,
+      "longitude": 25.107064
+    }
+  },
+  "observations": [
+    {
+      "observationTimeUtc": "2026-12-17 18:00:00",
+      "airTemperature": 2.5,
+      "feelsLikeTemperature": -0.7,
+      "windSpeed": 3.3,
+      "windGust": 8.3,
+      "windDirection": 184,
+      "cloudCover": 100,
+      "seaLevelPressure": 1014.9,
+      "relativeHumidity": 99,
+      "precipitation": 0,
+      "snowDepth": 2,
+      "conditionCode": "cloudy"
+    },
+    {
+      "observationTimeUtc": "2026-12-17 19:00:00",
+      "airTemperature": 2.5,
+      "feelsLikeTemperature": -1.1,
+      "windSpeed": 3.8,
+      "windGust": 7.4,
+      "windDirection": 194,
+      "cloudCover": 100,
+      "seaLevelPressure": 1015.1,
+      "relativeHumidity": 99,
+      "precipitation": 0,
+      "snowDepth": 1,
+      "conditionCode": "cloudy"
+    },
+    {
+      "observationTimeUtc": "2026-12-17 20:00:00",
+      "airTemperature": 2.5,
+      "feelsLikeTemperature": -0.7,
+      "windSpeed": 3.2,
+      "windGust": 6.1,
+      "windDirection": 194,
+      "cloudCover": 100,
+      "seaLevelPressure": 1015.4,
+      "relativeHumidity": 98,
+      "precipitation": 0,
+      "snowDepth": 1,
+      "conditionCode": "cloudy"
+    }
+  ]
+}

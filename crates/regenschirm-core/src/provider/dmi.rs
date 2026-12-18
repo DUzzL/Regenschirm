@@ -419,7 +419,7 @@ fn parse_climate_day(resp: &serde_json::Value, lat: f64, lon: f64, date: &str) -
     let rec = |hour: u32, temp: Option<f64>, precip: Option<f64>, sunshine: Option<f64>| WeatherRecord {
         timestamp: crate::provider::local_stamp(date, hour, off),
         temperature: temp,
-        precipitation: precip.or(Some(0.0)),
+        precipitation: precip,
         precipitation_probability: None,
         relative_humidity: None,
         condition: None,

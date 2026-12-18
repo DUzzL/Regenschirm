@@ -146,6 +146,18 @@ msgstr "Posisjonstjenester er deaktivert. Aktiver dem i systeminnstillingene, el
 msgid "Location estimated from your IP address"
 msgstr "Posisjon anslått fra IP-adressen din"
 
+msgid "Map layers"
+msgstr "Kartlag"
+
+msgid "Expanded"
+msgstr "Utvidet"
+
+msgid "Collapsed"
+msgstr "Skjult"
+
+msgid "Original warning"
+msgstr "Originalvarsel"
+
 msgid "Maps"
 msgstr "Kart"
 
@@ -1639,3 +1651,66 @@ msgstr "Ingen lagrede steder"
 
 msgid "Notifications are blocked in system settings"
 msgstr "Varsler er blokkert i systeminnstillingene"
+
+msgid "Also notify me about warnings at saved places"
+msgstr "Varsle meg også om varsler for lagrede steder"
+
+msgid "Copied to clipboard"
+msgstr "Kopiert til utklippstavlen"
+
+msgid "Copy"
+msgstr "Kopier"
+
+msgid "Copy report"
+msgstr "Kopier rapport"
+
+msgid "DHMZ publishes a daily biometeorological forecast for five Croatian regions. It describes how the weather may affect sensitive people; it is not medical advice."
+msgstr "DHMZ publiserer en daglig biometeorologisk prognose for fem kroatiske regioner. Den beskriver hvordan været kan påvirke følsomme personer; det er ikke medisinsk rådgivning."
+
+msgid "DHMZ publishes a daily forest fire danger index for Croatia on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "DHMZ publiserer daglig en skogbrannfareindeks for Kroatia på en femtrinns skala fra 1 (svært lav) til 5 (svært høy)."
+
+msgid "Dansk"
+msgstr "Dansk"
+
+msgid "Español"
+msgstr "Español"
+
+msgid "Flood warnings come from the national flood service. Follow regional flood warnings and instructions in an emergency."
+msgstr "Flomvarsler kommer fra den nasjonale flomtjenesten. Følg regionale flomvarsler og instrukser i en nødsituasjon."
+
+msgid "Français"
+msgstr "Français"
+
+msgid "Local astronomical calculation"
+msgstr "Lokal astronomisk beregning"
+
+msgid "NOAA flood categories and forecasts come from the National Water Prediction Service. Follow local emergency instructions in an emergency."
+msgstr "NOAAs flomkategorier og prognoser kommer fra National Water Prediction Service. Følg lokale nødinstrukser i en nødsituasjon."
+
+msgid "Norsk"
+msgstr "Norsk"
+
+msgid "Polski"
+msgstr "Polski"
+
+msgid "Regional flood service"
+msgstr "Regional flomtjeneste"
+
+msgid "SMHI publishes the Swedish forest fire danger index (FWIF) on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "SMHI publiserer den svenske skogbrannfareindeksen (FWIF) på en femtrinns skala fra 1 (svært lav) til 5 (svært høy)."
+
+msgid "Share"
+msgstr "Del"
+
+msgid "Suomi"
+msgstr "Suomi"
+
+msgid "Svenska"
+msgstr "Svenska"
+
+msgid "The nearest NOAA NWPS river gauge, shown only while it reports an active flood category. The value is the water level at the gauge, not a forecast."
+msgstr "Den nærmeste NOAA NWPS-målestasjonen, vises bare mens den rapporterer en aktiv flomkategori. Verdien er vannstanden ved målestasjonen, ikke en prognose."
+
+msgid "The nearest river gauge, shown only while an official flood warning or high-water threshold applies in your area. The value is the water level at the gauge, not a forecast."
+msgstr "Den nærmeste målestasjonen, vises bare mens en offisiell flomvarsel eller høyvannsterskel gjelder i ditt område. Verdien er vannstanden ved målestasjonen, ikke en prognose."

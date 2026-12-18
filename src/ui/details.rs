@@ -227,7 +227,7 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
 
     if detail.kind == MetricKind::Flood {
         if let Some(report) = &detail.flood {
-            page.add(&flood_group(report));
+            page.add(&flood_group(report, units));
         }
     }
 
@@ -476,8 +476,9 @@ fn biowetter_groups(report: &BiowetterReport, de: bool) -> Vec<adw::PreferencesG
         for eff in &today.effects {
             let row = action_row();
             row.set_title(&biowetter::short_effect_name(&eff.name));
-            let val_text = if de || eff.name.contains("Thermische") {
-                eff.raw_value.clone()
+            let raw_value = eff.raw_value.trim();
+            let val_text = if (de || eff.name.contains("Thermische")) && !raw_value.is_empty() {
+                raw_value.to_string()
             } else {
                 eff.level.label()
             };
@@ -738,7 +739,7 @@ fn scale_for(kind: MetricKind, units: Units) -> Vec<Band> {
     }
 }
 
-fn flood_group(report: &FloodReport) -> adw::PreferencesGroup {
+fn flood_group(report: &FloodReport, units: Units) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
     group.set_title(&tr("River gauge"));
     let station = action_row();
@@ -747,7 +748,7 @@ fn flood_group(report: &FloodReport) -> adw::PreferencesGroup {
     group.add(&station);
     let level = action_row();
     level.set_title(&tr("Level"));
-    level.set_subtitle(&format!("{:.0} {}", report.level, report.unit));
+    level.set_subtitle(&report.format_level(&units));
     group.add(&level);
     let updated = action_row();
     updated.set_title(&tr("Updated"));

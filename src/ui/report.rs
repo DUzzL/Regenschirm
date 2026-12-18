@@ -21,6 +21,31 @@ pub fn show_dialog(parent: &adw::ApplicationWindow, report: &DwdReport, units: U
 
     let page = adw::PreferencesPage::new();
 
+    let share_text = regenschirm_core::report::format_share_text(report, &units);
+    let actions = adw::PreferencesGroup::new();
+    let copy_row = adw::ActionRow::new();
+    copy_row.set_title(&tr("Copy report"));
+    copy_row.set_activatable(false);
+    let copy_btn = gtk::Button::new();
+    copy_btn.set_icon_name("edit-copy-symbolic");
+    let copy_label = tr("Copy");
+    copy_btn.set_tooltip_text(Some(&copy_label));
+    copy_btn.add_css_class("flat");
+    copy_btn.set_valign(gtk::Align::Center);
+    copy_btn.update_property(&[gtk::accessible::Property::Label(&copy_label)]);
+    let dialog = win.downgrade();
+    copy_btn.connect_clicked(move |_| {
+        if let Some(display) = gtk::gdk::Display::default() {
+            display.clipboard().set_text(&share_text);
+            if let Some(dialog) = dialog.upgrade() {
+                dialog.add_toast(adw::Toast::new(&tr("Copied to clipboard")));
+            }
+        }
+    });
+    copy_row.add_suffix(&copy_btn);
+    actions.add(&copy_row);
+    page.add(&actions);
+
     let mut meta = Vec::new();
     if !report.headline.is_empty() {
         meta.push(report.headline.clone());

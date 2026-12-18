@@ -1,0 +1,26 @@
+[
+  {
+    "code": "kauno-ams",
+    "name": "Kauno AMS",
+    "coordinates": {
+      "latitude": 54.88396,
+      "longitude": 23.83588
+    }
+  },
+  {
+    "code": "klaipedos-ams",
+    "name": "Klaipėdos AMS",
+    "coordinates": {
+      "latitude": 55.73135,
+      "longitude": 21.09157
+    }
+  },
+  {
+    "code": "vilniaus-ams",
+    "name": "Vilniaus AMS",
+    "coordinates": {
+      "latitude": 54.625992,
+      "longitude": 25.107064
+    }
+  }
+]

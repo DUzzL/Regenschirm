@@ -78,8 +78,9 @@ pub struct WidgetConfig {
     pub pollen_filter: Vec<String>,
     #[serde(default = "default_weather_background")]
     pub weather_background: bool,
-    /// Active weather provider key (e.g. "dwd", "smhi"); the shell widget
-    /// only implements DWD and falls back to Open-Meteo for everything else.
+    /// Active weather provider key (e.g. "dwd", "smhi") for the location.
+    /// Kept for older extensions; the current shell widget loads all data
+    /// from the Rust core over D-Bus (`WidgetData.GetSnapshot`).
     #[serde(default)]
     pub provider: Option<String>,
 }

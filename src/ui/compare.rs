@@ -78,6 +78,29 @@ pub fn show(parent: &adw::ApplicationWindow, settings: Settings, units: Units, t
             name.set_xalign(0.0);
             name.set_hexpand(true);
             head.append(&name);
+            if place.alert_count > 0 {
+                let badge = gtk::Label::new(Some(&place.alert_count.to_string()));
+                badge.add_css_class("alert-badge");
+                if place.has_civil_alert {
+                    badge.add_css_class("alert-badge-civil");
+                } else if let Some(severity) = place.max_alert_severity.as_deref() {
+                    let class = match severity {
+                        "extreme" => "alert-badge-extreme",
+                        "severe" => "alert-badge-severe",
+                        "moderate" => "alert-badge-moderate",
+                        "minor" => "alert-badge-minor",
+                        _ => "",
+                    };
+                    if !class.is_empty() {
+                        badge.add_css_class(class);
+                    }
+                }
+                let description = format!("{} · {}", place.alert_count, tr("Warnings"));
+                badge.set_tooltip_text(Some(&description));
+                badge.update_property(&[gtk::accessible::Property::Label(&description)]);
+                badge.set_valign(gtk::Align::Center);
+                head.append(&badge);
+            }
             let mut summary = Vec::new();
             if let Some(t) = place.temperature {
                 summary.push(units.temperature(t));

@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opasnost>
+  <datum>17.12.2026.</datum>
+  <vwdatum>0</vwdatum>
+  <postaja>
+    <code>14308</code>
+    <ime>Pazin</ime>
+    <temperatura>11.7</temperatura>
+    <vlaga>79</vlaga>
+    <vjetar>2</vjetar>
+    <oborina>0.0</oborina>
+    <ffmc>78</ffmc>
+    <dmc>8</dmc>
+    <dc>23</dc>
+    <isi>1</isi>
+    <bui>8</bui>
+    <fwi>1</fwi>
+    <indeks>vrlo mala</indeks>
+  </postaja>
+<postaja>
+    <code>14216</code>
+    <ime>Rijeka</ime>
+    <temperatura>11.1</temperatura>
+    <vlaga>85</vlaga>
+    <vjetar>1</vjetar>
+    <oborina>0.0</oborina>
+    <ffmc>81</ffmc>
+    <dmc>9</dmc>
+    <dc>29</dc>
+    <isi>2</isi>
+    <bui>10</bui>
+    <fwi>1</fwi>
+    <indeks>vrlo mala</indeks>
+  </postaja>
+<postaja>
+    <code>14314</code>
+    <ime>Mali Lošinj</ime>
+    <temperatura>13.7</temperatura>
+    <vlaga>81</vlaga>
+    <vjetar>4</vjetar>
+    <oborina>0.0</oborina>
+    <ffmc>83</ffmc>
+    <dmc>6</dmc>
+    <dc>17</dc>
+    <isi>3</isi>
+    <bui>7</bui>
+    <fwi>3</fwi>
+    <indeks>vrlo mala</indeks>
+  </postaja>
+<postaja>
+    <code>14321</code>
+    <ime>Rab</ime>
+    <temperatura>12.5</temperatura>
+    <vlaga>77</vlaga>
+    <vjetar>5</vjetar>
+    <oborina>0.0</oborina>
+    <ffmc>82</ffmc>
+    <dmc>9</dmc>
+    <dc>29</dc>
+    <isi>4</isi>
+    <bui>10</bui>
+    <fwi>4</fwi>
+    <indeks>vrlo mala</indeks>
+  </postaja>
+<postaja>
+    <code>14323</code>
+    <ime>Senj</ime>
+    <temperatura>12.7</temperatura>
+    <vlaga>81</vlaga>
+    <vjetar>2</vjetar>
+    <oborina>0.0</oborina>
+    <ffmc>82</ffmc>
+    <dmc>6</dmc>
+    <dc>20</dc>
+    <isi>2</isi>
+    <bui>7</bui>
+    <fwi>1</fwi>
+    <indeks>vrlo mala</indeks>
+  </postaja>
+<postaja>
+    <code>14428</code>
+    <ime>Zadar</ime>
+    <temperatura>13.4</temperatura>
+    <vlaga>86</vlaga>
+    <vjetar>6</vjetar>
+    <oborina>0.0</oborina>
+    <ffmc>80</ffmc>
+    <dmc>8</dmc>
+    <dc>30</dc>
+    <isi>3</isi>
+    <bui>10</bui>
+    <fwi>3</fwi>
+    <indeks>vrlo mala</indeks>
+  </postaja>
+<broj_postaja>35</broj_postaja>
+</opasnost>

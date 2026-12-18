@@ -1,0 +1,20 @@
+{
+  "gauges": [
+    {
+      "lid": "AGSI4",
+      "name": "Skunk River at Augusta",
+      "latitude": 40.7537,
+      "longitude": -91.2771,
+      "status": {
+        "observed": {
+          "primary": 4.62,
+          "primaryUnit": "ft",
+          "secondary": 3.16,
+          "secondaryUnit": "kcfs",
+          "floodCategory": "no_flooding",
+          "validTime": "2026-12-16T20:45:00Z"
+        }
+      }
+    }
+  ]
+}

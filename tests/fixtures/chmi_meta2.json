@@ -1,0 +1,19 @@
+{
+  "zaznamID": "fixture",
+  "datovyZdrojID": "meteorologie",
+  "datovyTokID": "Open.Data.Metadata",
+  "datumVytvoreni": "2026-12-17T00:01:00.607Z",
+  "verzeDat": "1.0",
+  "data": {
+    "type": "DataCollection",
+    "data": {
+      "header": "OBS_TYPE,WSI,EG_EL_ABBREVIATION,NAME,UN_DESCRIPTION,HEIGHT,SCHEDULE",
+      "values": [
+        ["10M", "0-20000-0-11406", "T", "Teplota", "°C", 2.0, "10M"],
+        ["10M", "0-20000-0-11406", "SRA10M", "Srážka-10M", "mm", 2.0, "10M"],
+        ["10M", "0-203-0-41502109601", "SRA10M", "Srážka-10M", "mm", 2.0, "10M"],
+        ["1H", "0-20000-0-11406", "T", "Teplota", "°C", 2.0, "1H"]
+      ]
+    }
+  }
+}

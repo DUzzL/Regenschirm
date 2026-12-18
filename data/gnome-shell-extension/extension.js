@@ -1,8 +1,8 @@
 /* Regenschirm GNOME Shell Extension
  *
  * Replaces GNOME Shell's built-in WeatherSection in the notification center
- * with an independent Regenschirm widget backed by DWD (Bright Sky),
- * Open-Meteo and sunrise-sunset.org.
+ * with an independent Regenschirm widget backed by the Rust core over D-Bus
+ * (`WidgetData.GetSnapshot`).
  */
 
 import Clutter from 'gi://Clutter';
@@ -12,7 +12,6 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
-import Soup from 'gi://Soup';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -21,31 +20,19 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Logic from './weatherLogic.js';
 
 try {
-    Gio._promisify(Soup.Session.prototype, 'send_async');
-} catch {
-    // Already promisified by GNOME Shell.
-}
-try {
-    Gio._promisify(Gio.InputStream.prototype, 'read_bytes_async');
-} catch {
-    // Already promisified by GNOME Shell.
-}
-try {
     Gio._promisify(Geoclue.Simple, 'new');
 } catch {
     // Already promisified by GNOME Shell.
 }
 
 const APP_DESKTOP_ID = 'io.github.bartkrauler.Regenschirm.desktop';
-const USER_AGENT = 'Regenschirm-Shell/1 (+https://github.com/bartkrauler/Regenschirm)';
-
-const TTL_SHORT_MS = 10 * 60 * 1000;   // current, alerts, radar, storms
-const TTL_HOURLY_MS = 30 * 60 * 1000;  // 24h hourly forecast
-const TTL_AIR_MS = 60 * 60 * 1000;     // UV & AQI
-const TTL_DWD_IDX_MS = 3 * 60 * 60 * 1000; // DWD uvi.json & pollen s31fg.json
-const TTL_SUN_MS = 6 * 60 * 60 * 1000; // sunrise/sunset
+const SEARCH_BUS_NAME = 'io.github.bartkrauler.Regenschirm.SearchProvider';
+const SEARCH_OBJECT_PATH = '/io/github/bartkrauler/Regenschirm/SearchProvider';
+const WIDGET_INTERFACE = 'io.github.bartkrauler.Regenschirm.WidgetData';
+const SNAPSHOT_TTL_MS = 10 * 60 * 1000;
+const SNAPSHOT_RETRY_MS = 60 * 1000;
 const NOWCAST_MAX_AGE_MS = 30 * 60 * 1000;
-const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+const D_BUS_TIMEOUT_MS = 20000;
 
 function configCandidates() {
     const home = GLib.get_home_dir();
@@ -93,34 +80,34 @@ function readLatestConfig() {
     return best;
 }
 
-function localTimeZoneId() {
-    const id = GLib.TimeZone.new_local().get_identifier();
-    return id && id.length > 0 ? id : 'Etc/UTC';
-}
-
-function toLocalIso(date) {
-    const pad = n => String(n).padStart(2, '0');
-    const tzMin = -date.getTimezoneOffset();
-    const sign = tzMin >= 0 ? '+' : '-';
-    const abs = Math.abs(tzMin);
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
-        `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}` +
-        `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
-}
-
-function sameLocalDate(aMs, bMs) {
-    const a = new Date(aMs);
-    const b = new Date(bMs);
-    return a.getFullYear() === b.getFullYear() &&
-        a.getMonth() === b.getMonth() &&
-        a.getDate() === b.getDate();
-}
-
 function validCoords(lat, lon, allowOrigin = false) {
     return typeof lat === 'number' && typeof lon === 'number' &&
         !Number.isNaN(lat) && !Number.isNaN(lon) &&
         lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180 &&
         (allowOrigin || lat !== 0 || lon !== 0);
+}
+
+function callWidgetData(method, parameters, cancellable, timeoutMs = D_BUS_TIMEOUT_MS) {
+    return new Promise((resolve, reject) => {
+        Gio.DBus.session.call(
+            SEARCH_BUS_NAME,
+            SEARCH_OBJECT_PATH,
+            WIDGET_INTERFACE,
+            method,
+            parameters,
+            null,
+            Gio.DBusCallFlags.NONE,
+            timeoutMs,
+            cancellable,
+            (connection, result) => {
+                try {
+                    resolve(connection.call_finish(result));
+                } catch (error) {
+                    reject(error);
+                }
+            }
+        );
+    });
 }
 
 const RegenschirmSection = GObject.registerClass(
@@ -138,10 +125,6 @@ class RegenschirmSection extends St.Button {
         this._destroyed = false;
         this._fetchGen = 0;
         this._cancellable = new Gio.Cancellable();
-        this._session = new Soup.Session({
-            user_agent: USER_AGENT,
-            timeout: 15,
-        });
 
         this._config = readLatestConfig() ?? {};
         this._location = null; // {lat, lon, place, source}
@@ -154,25 +137,11 @@ class RegenschirmSection extends St.Button {
         this._refreshTimerId = 0;
 
         this._data = {
-            current: null,
-            weather: null,
-            alerts: null,
-            radar: null,
-            storms: null,
-            air: null,
-            dwdUv: null,
-            pollen: null,
-            sun: null,
-            tCurrent: 0,
-            tWeather: 0,
-            tAlerts: 0,
-            tRadar: 0,
-            tStorms: 0,
-            tAir: 0,
-            tDwdUv: 0,
-            tPollen: 0,
-            tSun: 0,
+            snapshot: null,
+            tSnapshot: 0,
+            nextRefreshAt: 0,
             loading: false,
+            refreshPending: false,
         };
 
         this._locationSettings = null;
@@ -284,7 +253,7 @@ class RegenschirmSection extends St.Button {
         this._heroBox.add_child(heroRight);
         this._box.add_child(this._heroBox);
 
-        // 3. Active DWD warning pill (hidden when no active alerts)
+        // 3. Active warning pill (hidden when no active alerts)
         this._alertBox = new St.BoxLayout({
             style_class: 'regenschirm-alert',
             x_expand: true,
@@ -327,7 +296,7 @@ class RegenschirmSection extends St.Button {
         this._stormBox.add_child(this._stormLabel);
         this._box.add_child(this._stormBox);
 
-        // 4. Radar nowcast line
+        // 4. Rain nowcast line
         this._nowcastBox = new St.BoxLayout({
             style_class: 'regenschirm-nowcast',
             x_expand: true,
@@ -467,13 +436,26 @@ class RegenschirmSection extends St.Button {
             prev.place !== next.place ||
             prev.show_state !== next.show_state ||
             prev.show_country !== next.show_country;
+        const pollenChanged = JSON.stringify(prev.pollen_filter ?? []) !==
+            JSON.stringify(next.pollen_filter ?? []);
 
-        if (locChanged)
+        if (locChanged) {
+            // Force a fresh snapshot even when the coordinates did not move
+            // (e.g. show_state or location_mode changed the resolved place).
+            this._markSnapshotStale();
             this._resolveLocation(true);
-        else {
-            this._refreshIfStale();
-            this._render();
+            return;
         }
+        if (pollenChanged)
+            this._markSnapshotStale();
+        this._refreshIfStale();
+        this._render();
+    }
+
+    _markSnapshotStale() {
+        this._data.nextRefreshAt = 0;
+        if (this._data.loading)
+            this._data.refreshPending = true;
     }
 
     _startRefreshTimer() {
@@ -646,30 +628,34 @@ class RegenschirmSection extends St.Button {
         const loc = this._gclue?.location;
         if (!loc || !validCoords(loc.latitude, loc.longitude))
             return;
-        // A moved fix must not keep the previous city's name; the next alerts
-        // refresh fills the new DWD area name.
+        // A moved fix must not keep the previous city's name; the next snapshot
+        // fills the provider's warning-area name.
         this._setLocation(loc.latitude, loc.longitude, '', 'geoclue');
     }
 
     async _tryIpLocation() {
-        if (this._destroyed || Date.now() < this._ipNextTry)
+        if (this._destroyed || Date.now() < this._ipNextTry ||
+            (this._config.location_mode ?? 'auto') !== 'auto')
             return;
+        const gen = this._fetchGen;
         // Offline or without a usable answer: try again in 10 minutes, not every minute.
         this._ipNextTry = Date.now() + 10 * 60 * 1000;
         try {
-            const r = await this._getJson('https://ipwho.is/', {}, this._fetchGen);
-            if (this._destroyed)
+            const reply = await callWidgetData('GetIpLocation', null, this._cancellable, 15000);
+            if (this._destroyed || gen !== this._fetchGen ||
+                (this._config.location_mode ?? 'auto') !== 'auto')
                 return;
-            if (!r?.success || !validCoords(r.latitude, r.longitude)) {
+            const r = JSON.parse(reply.deepUnpack()[0]);
+            if (!validCoords(r?.lat, r?.lon)) {
                 this._render();
                 return;
             }
             if (!this._location) {
-                this._setLocation(r.latitude, r.longitude, r.city || '', 'ip');
+                this._setLocation(r.lat, r.lon, r.place || '', 'ip');
                 this._ipNextTry = 0;
             }
         } catch {
-            if (!this._destroyed)
+            if (!this._destroyed && gen === this._fetchGen)
                 this._render();
         }
     }
@@ -683,25 +669,11 @@ class RegenschirmSection extends St.Button {
 
     _resetData() {
         this._data = {
-            current: null,
-            weather: null,
-            alerts: null,
-            radar: null,
-            storms: null,
-            air: null,
-            dwdUv: null,
-            pollen: null,
-            sun: null,
-            tCurrent: 0,
-            tWeather: 0,
-            tAlerts: 0,
-            tRadar: 0,
-            tStorms: 0,
-            tAir: 0,
-            tDwdUv: 0,
-            tPollen: 0,
-            tSun: 0,
+            snapshot: null,
+            tSnapshot: 0,
+            nextRefreshAt: 0,
             loading: false,
+            refreshPending: false,
         };
     }
 
@@ -724,60 +696,6 @@ class RegenschirmSection extends St.Button {
         this._render();
     }
 
-    async _getJson(baseUrl, params, gen) {
-        const query = Object.entries(params)
-            .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
-            .join('&');
-        const url = query ? `${baseUrl}?${query}` : baseUrl;
-        const msg = Soup.Message.new('GET', url);
-        let stream = null;
-        try {
-            stream = await this._session.send_async(
-                msg, GLib.PRIORITY_DEFAULT, this._cancellable
-            );
-            if (this._destroyed || gen !== this._fetchGen)
-                return null;
-            const status = msg.get_status();
-            if (status === 404)
-                return {__notFound: true};
-            if (status < 200 || status >= 300)
-                throw new Error(`HTTP ${status}`);
-
-            const chunks = [];
-            let total = 0;
-            while (true) {
-                const bytes = await stream.read_bytes_async(
-                    64 * 1024, GLib.PRIORITY_DEFAULT, this._cancellable
-                );
-                const chunk = bytes.toArray();
-                if (chunk.length === 0)
-                    break;
-                total += chunk.length;
-                if (total > MAX_RESPONSE_BYTES)
-                    throw new Error(`response exceeds ${MAX_RESPONSE_BYTES} bytes`);
-                chunks.push(chunk);
-            }
-            if (this._destroyed || gen !== this._fetchGen)
-                return null;
-
-            const data = new Uint8Array(total);
-            let offset = 0;
-            for (const chunk of chunks) {
-                data.set(chunk, offset);
-                offset += chunk.length;
-            }
-            return JSON.parse(new TextDecoder().decode(data));
-        } finally {
-            if (stream) {
-                try {
-                    stream.close(null);
-                } catch {
-                    // Already closed or cancelled.
-                }
-            }
-        }
-    }
-
     _refreshIfStale() {
         if (this._destroyed)
             return;
@@ -789,342 +707,56 @@ class RegenschirmSection extends St.Button {
         }
         if (this._data.loading)
             return;
-
-        const now = Date.now();
-        const {lat, lon} = this._location;
-        const useDwd = Logic.usesDwd(this._config, lat, lon);
-        const inEurope = lat >= 30.0 && lat <= 69.0 && lon >= -16.0 && lon <= 36.0;
-        const wantPollen = useDwd &&
-            Array.isArray(this._config.pollen_filter) &&
-            this._config.pollen_filter.length > 0;
-
-        const needCurrent = now - this._data.tCurrent > TTL_SHORT_MS;
-        const needWeather = now - this._data.tWeather > TTL_HOURLY_MS;
-        const needAlerts = useDwd && (now - this._data.tAlerts > TTL_SHORT_MS);
-        const needRadar = useDwd && (now - this._data.tRadar > TTL_SHORT_MS);
-        const needStorms = useDwd && inEurope && (now - this._data.tStorms > TTL_SHORT_MS);
-        const needAir = now - this._data.tAir > TTL_AIR_MS;
-        const needDwdUv = useDwd && (now - this._data.tDwdUv > TTL_DWD_IDX_MS);
-        const needPollen = wantPollen && (now - this._data.tPollen > TTL_DWD_IDX_MS);
-        const needSun = !this._data.tSun ||
-            now - this._data.tSun > TTL_SUN_MS ||
-            !sameLocalDate(this._data.tSun, now);
-
-        if (!needCurrent && !needWeather && !needAlerts && !needRadar &&
-            !needStorms && !needAir && !needDwdUv && !needPollen && !needSun)
+        if (Date.now() < this._data.nextRefreshAt)
             return;
-
-        this._fetchAll({
-            needCurrent, needWeather, needAlerts, needRadar,
-            needStorms, needAir, needDwdUv, needPollen, needSun,
-        });
+        this._fetchSnapshot();
     }
 
-    async _fetchAll(needs) {
+    async _fetchSnapshot() {
+        if (this._destroyed || !this._location)
+            return;
         const gen = this._fetchGen;
-        const {lat, lon} = this._location;
-        const useDwd = Logic.usesDwd(this._config, lat, lon);
-        const tz = localTimeZoneId();
-        const now = new Date();
-        const nowMs = now.getTime();
-
+        const {lat, lon, place} = this._location;
+        const hadData = !!this._data.snapshot;
         this._data.loading = true;
-        if (!this._data.current && !this._data.weather)
+        if (!hadData)
             this._render();
 
-        const hourStart = new Date(nowMs);
-        hourStart.setMinutes(0, 0, 0);
-        const weatherEnd = new Date(hourStart.getTime() + 26 * 60 * 60 * 1000);
-        const radarStart = new Date(nowMs - 15 * 60 * 1000);
-        const radarEnd = new Date(nowMs + 2 * 60 * 60 * 1000);
-
-        const tasks = [];
-
-        const openMeteoCurrent = () => this._getJson('https://api.open-meteo.com/v1/forecast', {
-            latitude: lat, longitude: lon, timezone: 'auto',
-            current: 'temperature_2m,relative_humidity_2m,dew_point_2m,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,is_day,shortwave_radiation',
-        }, gen);
-        const openMeteoWeather = () => this._getJson('https://api.open-meteo.com/v1/forecast', {
-            latitude: lat, longitude: lon, timezone: 'auto', forecast_days: 2,
-            hourly: 'temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,shortwave_radiation,sunshine_duration,is_day',
-        }, gen);
-
-        if (needs.needCurrent) {
-            const currentReq = useDwd
-                ? this._getJson('https://api.brightsky.dev/current_weather', {lat, lon, tz}, gen)
-                    .catch(() => openMeteoCurrent().then(r => r ? {...r, __fallback: true} : r))
-                : openMeteoCurrent();
-            tasks.push(
-                currentReq
-                    .then(r => {
-                        if (!r)
-                            return;
-                        if (r.__notFound) {
-                            // No station here: respect the TTL instead of retrying
-                            // this endpoint on every calendar open.
-                            this._data.tCurrent = Date.now();
-                            return;
-                        }
-                        const converted = useDwd && !r.__fallback ? r : Logic.openMeteoCurrent(r);
-                        if (!converted?.weather)
-                            return;
-                        this._data.current = converted;
-                        this._data.tCurrent = Date.now();
-                    })
-                    .catch(() => {
-                        if (gen !== this._fetchGen)
-                            return;
-                        this._data.tCurrent = Date.now() - TTL_SHORT_MS + 60_000;
-                    })
+        let snapshot = null;
+        try {
+            const reply = await callWidgetData(
+                'GetSnapshot',
+                new GLib.Variant('(dds)', [lat, lon, place || '']),
+                this._cancellable
             );
+            if (this._destroyed || gen !== this._fetchGen)
+                return;
+            snapshot = JSON.parse(reply.deepUnpack()[0]);
+        } catch {
+            // Keep the last good snapshot; retry sooner than the full TTL.
         }
 
-        if (needs.needWeather) {
-            const weatherReq = useDwd
-                ? this._getJson('https://api.brightsky.dev/weather', {
-                    lat, lon, tz,
-                    date: toLocalIso(hourStart),
-                    last_date: toLocalIso(weatherEnd),
-                }, gen)
-                    .catch(() => openMeteoWeather().then(r => r ? {...r, __fallback: true} : r))
-                : openMeteoWeather();
-            tasks.push(
-                weatherReq
-                    .then(r => {
-                        if (!r)
-                            return;
-                        if (r.__notFound) {
-                            this._data.tWeather = Date.now();
-                            return;
-                        }
-                        const converted = useDwd && !r.__fallback ? r : Logic.openMeteoWeather(r);
-                        if (!Array.isArray(converted?.weather))
-                            return;
-                        this._data.weather = converted;
-                        this._data.tWeather = Date.now();
-                    })
-                    .catch(() => {
-                        if (gen !== this._fetchGen)
-                            return;
-                        this._data.tWeather = Date.now() - TTL_HOURLY_MS + 60_000;
-                    })
-            );
-        }
-
-        if (needs.needAlerts && useDwd) {
-            tasks.push(
-                this._getJson('https://api.brightsky.dev/alerts', {lat, lon, tz}, gen)
-                    .then(r => {
-                        if (!r)
-                            return;
-                        if (r.__notFound) {
-                            this._data.tAlerts = Date.now();
-                            return;
-                        }
-                        const done = () => {
-                            this._data.tAlerts = Date.now();
-                            const apiPlace = r.location?.name;
-                            if (apiPlace && this._location &&
-                                this._location.source !== 'city' && !this._location.place) {
-                                const state = r.location?.state;
-                                this._location.place = this._config.show_state && state &&
-                                    state.toLowerCase() !== apiPlace.toLowerCase()
-                                    ? `${apiPlace}, ${state}`
-                                    : apiPlace;
-                            }
-                        };
-                        const ars = Logic.arsFromWarnCell(r.location?.warn_cell_id);
-                        if (!ars) {
-                            this._data.alerts = r;
-                            done();
-                            return;
-                        }
-                        // NINA/KATWARN for the same Warncell; a failing civil
-                        // endpoint must never hide the DWD warnings.
-                        return this._getJson(
-                            `https://warnung.bund.de/api31/dashboard/${ars}.json`, {}, gen
-                        ).then(items => {
-                            if (gen !== this._fetchGen)
-                                return;
-                            const civil = Logic.civilAlertsFromDashboard(items);
-                            this._data.alerts = {
-                                ...r,
-                                alerts: [...(r.alerts ?? []), ...civil],
-                            };
-                            done();
-                        }).catch(() => {
-                            if (gen !== this._fetchGen)
-                                return;
-                            this._data.alerts = r;
-                            done();
-                        });
-                    })
-                    .catch(() => {
-                        if (gen !== this._fetchGen)
-                            return;
-                        this._data.tAlerts = Date.now() - TTL_SHORT_MS + 60_000;
-                    })
-            );
-        }
-
-        if (needs.needRadar && useDwd) {
-            tasks.push(
-                this._getJson('https://api.brightsky.dev/radar', {
-                    lat, lon, tz,
-                    distance: 1000,
-                    format: 'compressed',
-                    date: toLocalIso(radarStart),
-                    last_date: toLocalIso(radarEnd),
-                }, gen)
-                    .then(r => {
-                        if (!r)
-                            return;
-                        this._data.radar = r.__notFound ? null : r;
-                        this._data.tRadar = Date.now();
-                    })
-                    .catch(() => {
-                        if (gen !== this._fetchGen)
-                            return;
-                        this._data.tRadar = Date.now() - TTL_SHORT_MS + 60_000;
-                    })
-            );
-        }
-
-        if (needs.needStorms && useDwd) {
-            const since = new Date(nowMs - 5 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-            const until = new Date(nowMs + 130 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-            const dlat = 0.15;
-            const dlon = Math.min(2.0, 0.15 / Math.max(0.2, Math.abs(Math.cos(lat * Math.PI / 180))));
-            const bbox = `${(lon - dlon).toFixed(4)},${(lat - dlat).toFixed(4)},${(lon + dlon).toFixed(4)},${(lat + dlat).toFixed(4)}`;
-            const cql = `OBJECT_TYPE_ID = 2 AND VALID_DATE >= ${since} AND VALID_DATE <= ${until} AND BBOX(POLYGON_GEOOBJECT,${bbox},'EPSG:4326')`;
-            tasks.push(
-                this._getJson('https://maps.dwd.de/geoserver/dwd/wfs', {
-                    service: 'WFS',
-                    version: '2.0.0',
-                    request: 'GetFeature',
-                    typeNames: 'dwd:NCEW_EU',
-                    outputFormat: 'application/json',
-                    propertyName: 'POLYGON_GEOOBJECT,VALID_DATE,OBJECT_TYPE_ID',
-                    count: 200,
-                    CQL_FILTER: cql,
-                }, gen)
-                    .then(r => {
-                        if (!r)
-                            return;
-                        if (r.__notFound) {
-                            this._data.tStorms = Date.now();
-                            return;
-                        }
-                        this._data.storms = r;
-                        this._data.tStorms = Date.now();
-                    })
-                    .catch(() => {
-                        if (gen !== this._fetchGen)
-                            return;
-                        this._data.tStorms = Date.now() - TTL_SHORT_MS + 60_000;
-                    })
-            );
-        }
-
-        if (needs.needAir) {
-            tasks.push(
-                this._getJson('https://air-quality-api.open-meteo.com/v1/air-quality', {
-                    latitude: lat,
-                    longitude: lon,
-                    current: 'european_aqi,uv_index',
-                    hourly: 'uv_index',
-                    forecast_days: 1,
-                    timezone: 'auto',
-                }, gen)
-                    .then(r => {
-                        if (!r)
-                            return;
-                        if (r.__notFound) {
-                            this._data.tAir = Date.now();
-                            return;
-                        }
-                        this._data.air = r;
-                        this._data.tAir = Date.now();
-                    })
-                    .catch(() => {
-                        if (gen !== this._fetchGen)
-                            return;
-                        this._data.tAir = Date.now() - TTL_AIR_MS + 5 * 60_000;
-                    })
-            );
-        }
-
-        if (needs.needDwdUv) {
-            tasks.push(
-                this._getJson('https://opendata.dwd.de/climate_environment/health/alerts/uvi.json', {}, gen)
-                    .then(r => {
-                        if (!r)
-                            return;
-                        if (r.__notFound) {
-                            this._data.tDwdUv = Date.now();
-                            return;
-                        }
-                        this._data.dwdUv = r;
-                        this._data.tDwdUv = Date.now();
-                    })
-                    .catch(() => {
-                        if (gen !== this._fetchGen)
-                            return;
-                        this._data.tDwdUv = Date.now() - TTL_DWD_IDX_MS + 10 * 60_000;
-                    })
-            );
-        }
-
-        if (needs.needPollen) {
-            tasks.push(
-                this._getJson('https://opendata.dwd.de/climate_environment/health/alerts/s31fg.json', {}, gen)
-                    .then(r => {
-                        if (!r)
-                            return;
-                        if (r.__notFound) {
-                            this._data.tPollen = Date.now();
-                            return;
-                        }
-                        this._data.pollen = r;
-                        this._data.tPollen = Date.now();
-                    })
-                    .catch(() => {
-                        if (gen !== this._fetchGen)
-                            return;
-                        this._data.tPollen = Date.now() - TTL_DWD_IDX_MS + 10 * 60_000;
-                    })
-            );
-        }
-
-        if (needs.needSun) {
-            tasks.push(
-                this._getJson('https://api.sunrise-sunset.org/v2', {
-                    lat, lng: lon, date: 'today',
-                }, gen)
-                    .then(r => {
-                        if (!r)
-                            return;
-                        if (r.__notFound) {
-                            this._data.tSun = Date.now();
-                            return;
-                        }
-                        this._data.sun = r;
-                        this._data.tSun = Date.now();
-                    })
-                    .catch(() => {
-                        if (gen !== this._fetchGen)
-                            return;
-                        this._data.tSun = Date.now() - TTL_SUN_MS + 10 * 60_000;
-                    })
-            );
-        }
-
-        await Promise.allSettled(tasks);
         if (this._destroyed || gen !== this._fetchGen)
             return;
-
         this._data.loading = false;
+        const now = Date.now();
+        const hasData = snapshot && typeof snapshot === 'object' &&
+            (!!snapshot.current || (Array.isArray(snapshot.hourly_5h) && snapshot.hourly_5h.length > 0));
+        if (hasData) {
+            this._data.snapshot = snapshot;
+            this._data.tSnapshot = now;
+            this._data.nextRefreshAt = now + SNAPSHOT_TTL_MS;
+        } else {
+            if (!this._data.snapshot && snapshot && typeof snapshot === 'object')
+                this._data.snapshot = snapshot;
+            this._data.nextRefreshAt = now + SNAPSHOT_RETRY_MS;
+        }
         this._render();
+        if (this._data.refreshPending) {
+            this._data.refreshPending = false;
+            this._data.nextRefreshAt = 0;
+            this._refreshIfStale();
+        }
     }
 
     _render() {
@@ -1135,11 +767,12 @@ class RegenschirmSection extends St.Button {
         const tempUnit = this._config.unit_temperature ?? 'c';
         const windUnit = this._config.unit_wind ?? 'kmh';
         const nowMs = Date.now();
+        const snapshot = this._data.snapshot;
 
-        this._placeLabel.text = this._location?.place || Logic.t('myLocation', lang);
+        this._placeLabel.text = this._location?.place || snapshot?.place || Logic.t('myLocation', lang);
 
-        const stampMs = this._data.current?.weather?.timestamp
-            ? Date.parse(this._data.current.weather.timestamp)
+        const stampMs = snapshot?.current?.timestamp
+            ? Date.parse(snapshot.current.timestamp)
             : NaN;
         this._stampLabel.text = !Number.isNaN(stampMs) ? Logic.formatClock(stampMs) : '';
 
@@ -1148,7 +781,8 @@ class RegenschirmSection extends St.Button {
             return;
         }
 
-        if (!this._data.current && !this._data.weather) {
+        if (!snapshot || (!snapshot.current &&
+            !(Array.isArray(snapshot.hourly_5h) && snapshot.hourly_5h.length > 0))) {
             this._showStatus(this._data.loading
                 ? Logic.t('loading', lang)
                 : Logic.t('unavailable', lang));
@@ -1157,26 +791,26 @@ class RegenschirmSection extends St.Button {
 
         this._statusLabel.hide();
 
-        const hourly = Logic.buildHourlyView(this._data.weather?.weather, nowMs);
+        const hourly = Logic.buildHourlyView(snapshot.hourly_5h, nowMs);
 
         // Hero row
-        const cur = this._data.current?.weather;
+        const cur = snapshot.current;
         if (cur) {
             this._heroIcon.gicon = this._fileIcon(Logic.weatherIcon(cur.icon));
             this._heroTemp.text = Logic.formatHeroTemp(cur.temperature, tempUnit, lang);
             this._heroCond.text = Logic.conditionText(cur.condition, lang);
             this._heroCond.visible = this._heroCond.text.length > 0;
 
-            if (hourly.tmin !== null && hourly.tmax !== null) {
+            if (typeof snapshot.tmin_24h === 'number' && typeof snapshot.tmax_24h === 'number') {
                 this._rangeLabel.text =
-                    `↑ ${Logic.formatShortTemp(hourly.tmax, tempUnit)}  ↓ ${Logic.formatShortTemp(hourly.tmin, tempUnit)}`;
+                    `↑ ${Logic.formatShortTemp(snapshot.tmax_24h, tempUnit)}  ↓ ${Logic.formatShortTemp(snapshot.tmin_24h, tempUnit)}`;
                 this._rangeLabel.show();
             } else {
                 this._rangeLabel.hide();
             }
 
             const wind = Logic.formatWindSummary(
-                cur.wind_speed_10, cur.wind_direction_10, cur.wind_gust_speed_10, windUnit, lang
+                cur.wind_speed, cur.wind_direction, cur.wind_gust, windUnit, lang
             );
             this._windLabel.text = wind;
             this._windBox.visible = wind.length > 0;
@@ -1190,8 +824,8 @@ class RegenschirmSection extends St.Button {
             : null;
         this._setWeatherBackground(bg);
 
-        // DWD + civil alert pill (only when active)
-        const alert = Logic.pickTopAlert(this._data.alerts, nowMs, lang);
+        // Provider + civil alert pill (only when active)
+        const alert = Logic.pickTopAlert(snapshot, nowMs, lang);
         if (alert) {
             if (alert.civil)
                 this.add_style_class_name('rs-civil-alert');
@@ -1216,11 +850,13 @@ class RegenschirmSection extends St.Button {
         }
 
         // Thunderstorm / lightning nowcast (hidden when stale or no storm)
-        const stormsFresh = this._data.storms && (nowMs - this._data.tStorms < NOWCAST_MAX_AGE_MS);
-        const stormText = stormsFresh
+        const snapshotFresh = this._data.tSnapshot &&
+            nowMs - this._data.tSnapshot < NOWCAST_MAX_AGE_MS;
+        const stormText = snapshotFresh && snapshot.storm_nowcast
             ? Logic.formatStormNowcast(
-                Logic.decodeStormNowcast(this._data.storms, this._location.lat, this._location.lon, nowMs),
-                lang
+                Logic.ageNowcast(snapshot.storm_nowcast, snapshot.updated_ms, nowMs),
+                lang,
+                nowMs
             )
             : null;
         if (stormText) {
@@ -1230,10 +866,13 @@ class RegenschirmSection extends St.Button {
             this._stormBox.hide();
         }
 
-        // Radar nowcast (hidden when stale or outside DE coverage)
-        const radarFresh = this._data.radar && (nowMs - this._data.tRadar < NOWCAST_MAX_AGE_MS);
-        const nowcast = radarFresh
-            ? Logic.formatNowcast(Logic.decodeRadarNowcast(this._data.radar, nowMs), lang)
+        // Rain nowcast (hidden when stale or outside provider coverage)
+        const nowcast = snapshotFresh && snapshot.rain_nowcast
+            ? Logic.formatNowcast(
+                Logic.ageNowcast(snapshot.rain_nowcast, snapshot.updated_ms, nowMs),
+                lang,
+                nowMs
+            )
             : null;
         if (nowcast) {
             this._nowcastLabel.text = nowcast.text;
@@ -1294,13 +933,7 @@ class RegenschirmSection extends St.Button {
         }
 
         // Contextual footer: sunrise/sunset + UV/AQI/Pollen only when elevated
-        const meta = Logic.buildMetaLine(this._data.sun, this._data.air, nowMs, lang, {
-            dwdUvResp: this._data.dwdUv,
-            pollenResp: this._data.pollen,
-            config: this._config,
-            lat: this._location.lat,
-            lon: this._location.lon,
-        });
+        const meta = Logic.buildMetaLine(snapshot, nowMs, lang);
         if (meta) {
             if (meta.sun) {
                 this._sunIcon.icon_name = meta.sun.icon;
@@ -1376,10 +1009,6 @@ class RegenschirmSection extends St.Button {
         if (this._cancellable) {
             this._cancellable.cancel();
             this._cancellable = null;
-        }
-        if (this._session) {
-            this._session.abort();
-            this._session = null;
         }
 
         super.destroy();

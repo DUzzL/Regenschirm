@@ -79,6 +79,7 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
     private val trCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val clockCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private var searchJob: kotlinx.coroutines.Job? = null
+    private var refreshJob: kotlinx.coroutines.Job? = null
 
     private companion object {
         /** A resume within this window reuses the fix from the last resolution. */
@@ -220,15 +221,26 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-        } else if (hasLocationMoved(
-                immediate,
-                DeviceLocation(loc.lat, loc.lon, ip = loc.ip),
-            )
-        ) {
-            // Automatic fixes are stored by AndroidLocationProvider; never
-            // overwrite the saved manual city coordinates.
-            setPlaceInternal(loc.lat, loc.lon, loc.place ?: "", automatic = true, isIp = loc.ip)
-            return@withLock true
+        } else {
+            val fresh = DeviceLocation(loc.lat, loc.lon, ip = loc.ip)
+            var moved = hasLocationMoved(immediate, fresh)
+            if (!moved && immediate != null &&
+                (loc.lat != immediate.lat || loc.lon != immediate.lon)
+            ) {
+                val regionChanged = withContext(Dispatchers.IO) {
+                    runCatching {
+                        client.warningRegionChanged(immediate.lat, immediate.lon, fresh.lat, fresh.lon)
+                    }.getOrDefault(false)
+                }
+                moved = regionChanged && generation.get() == gen &&
+                    _state.value.settings?.locationMode != "city"
+            }
+            if (moved) {
+                // Automatic fixes are stored by AndroidLocationProvider; never
+                // overwrite the saved manual city coordinates.
+                setPlaceInternal(loc.lat, loc.lon, loc.place ?: "", automatic = true, isIp = loc.ip)
+                return@withLock true
+            }
         }
         rendered
     }
@@ -251,8 +263,10 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun refetchStale(stale: FfiStaleFlags) {
+        // A second resume during a running batch must not double every fetch.
+        if (refreshJob?.isActive == true) return
         val gen = generation.get()
-        viewModelScope.launch {
+        refreshJob = viewModelScope.launch {
             val snapshot = _state.value.snapshot
             val needPlace = snapshot != null && snapshot.automatic && !snapshot.placeResolved
             coroutineScope {
@@ -339,56 +353,62 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
             // Under way a refresh must follow the user, not just reload the
             // weather at the old coordinates.
             if (current.settings?.locationMode != "city" && resolveDevice()) return@launch
-            refreshSources(gen)
+            launchRefreshSources(gen)
         }
     }
 
-    private fun refreshSources(gen: Long) {
-        viewModelScope.launch {
-            val snapshot = _state.value.snapshot
-            val needPlace = snapshot != null && snapshot.automatic && !snapshot.placeResolved
-            var recovered = false
-            coroutineScope {
-                val currentJob = async(Dispatchers.IO) { runCatching { client.fetchCurrent() } }
-                val weatherJob = async(Dispatchers.IO) { runCatching { client.fetchWeather() } }
-                val placeJob = if (needPlace) {
-                    async(Dispatchers.IO) { runCatching { client.resolvePlace() } }
-                } else null
-                recovered = currentJob.await().getOrNull() == true
-                weatherJob.await()
-                if (recovered) {
-                    withContext(Dispatchers.IO) {
-                        val nowStale = runCatching { client.staleSources() }.getOrNull()
-                        if (nowStale?.weather == true) runCatching { client.fetchWeather() }
-                    }
+    /// Cancel any running source batch and start one for `gen`. Kept separate
+    /// from the resolver coroutine: a place change started by `resolveDevice()`
+    /// must not cancel the location lookup that triggered it.
+    private fun launchRefreshSources(gen: Long) {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch { refreshSources(gen) }
+    }
+
+    private suspend fun refreshSources(gen: Long) = coroutineScope {
+        val snapshot = _state.value.snapshot
+        val needPlace = snapshot != null && snapshot.automatic && !snapshot.placeResolved
+        var recovered = false
+        coroutineScope {
+            val currentJob = async(Dispatchers.IO) { runCatching { client.fetchCurrent() } }
+            val weatherJob = async(Dispatchers.IO) { runCatching { client.fetchWeather() } }
+            val placeJob = if (needPlace) {
+                async(Dispatchers.IO) { runCatching { client.resolvePlace() } }
+            } else null
+            recovered = currentJob.await().getOrNull() == true
+            weatherJob.await()
+            if (recovered) {
+                withContext(Dispatchers.IO) {
+                    val nowStale = runCatching { client.staleSources() }.getOrNull()
+                    if (nowStale?.weather == true) runCatching { client.fetchWeather() }
                 }
-                placeJob?.await()
             }
-            if (gen == generation.get()) publishSnapshot(gen)
-            val alertsJob = async(Dispatchers.IO) { runCatching { client.fetchAlerts() } }
-            // Report waits only for alerts (DWD region correction), not radar.
-            val reportJob = async(Dispatchers.IO) {
-                alertsJob.await()
-                runCatching { client.fetchReport() }
-            }
-            coroutineScope {
-                listOf(
-                    async(Dispatchers.IO) { runCatching { client.fetchRadar() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchSun() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchAir() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchUv() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchPollen() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchStormsLocal() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchPressure() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchBiowetter() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchFireDanger() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchFlood() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchAurora() } },
-                    reportJob,
-                ).awaitAll()
-            }
-            if (gen == generation.get()) publishSnapshot(gen)
+            placeJob?.await()
         }
+        if (gen == generation.get()) publishSnapshot(gen)
+        val alertsJob = async(Dispatchers.IO) { runCatching { client.fetchAlerts() } }
+        // Report waits only for alerts (DWD region correction), not radar.
+        val reportJob = async(Dispatchers.IO) {
+            alertsJob.await()
+            runCatching { client.fetchReport() }
+        }
+        coroutineScope {
+            listOf(
+                async(Dispatchers.IO) { runCatching { client.fetchRadar() } },
+                async(Dispatchers.IO) { runCatching { client.fetchSun() } },
+                async(Dispatchers.IO) { runCatching { client.fetchAir() } },
+                async(Dispatchers.IO) { runCatching { client.fetchUv() } },
+                async(Dispatchers.IO) { runCatching { client.fetchPollen() } },
+                async(Dispatchers.IO) { runCatching { client.fetchStormsLocal() } },
+                async(Dispatchers.IO) { runCatching { client.fetchPressure() } },
+                async(Dispatchers.IO) { runCatching { client.fetchBiowetter() } },
+                async(Dispatchers.IO) { runCatching { client.fetchFireDanger() } },
+                async(Dispatchers.IO) { runCatching { client.fetchFlood() } },
+                async(Dispatchers.IO) { runCatching { client.fetchAurora() } },
+                reportJob,
+            ).awaitAll()
+        }
+        if (gen == generation.get()) publishSnapshot(gen)
     }
 
     private fun setPlaceInternal(
@@ -402,6 +422,7 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
         historyGeneration.incrementAndGet()
         invalidateWidgetSnapshotCache()
         lastDisplayedIp = automatic && isIp
+        refreshJob?.cancel()
         viewModelScope.launch {
             val snapshot = withContext(Dispatchers.IO) {
                 placeMutex.withLock {
@@ -429,7 +450,7 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 // Skip the location check: this place is the fix we just resolved.
-                refreshSources(gen)
+                launchRefreshSources(gen)
             }
         }
     }

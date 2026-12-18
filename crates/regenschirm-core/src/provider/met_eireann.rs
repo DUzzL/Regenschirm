@@ -344,9 +344,17 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
 
 // ---- warnings (county based, polygons from county rings) ----
 
+fn string_or_number<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::String(s) => s,
+        serde_json::Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    })
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct IeWarning {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "string_or_number")]
     id: String,
     #[serde(rename = "capId", default)]
     cap_id: String,
@@ -394,7 +402,8 @@ fn strip_html(html: &str) -> String {
             _ => {}
         }
     }
-    let cleaned = xmlscan::unescape(&out);
+    let cleaned = out.replace("&bull;", "•").replace("&nbsp;", " ");
+    let cleaned = xmlscan::unescape(&cleaned);
     cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -493,6 +502,7 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
                 external_id: Some(if w.cap_id.is_empty() { identity } else { w.cap_id.clone() }),
                 area_desc: (!w.regions.is_empty()).then(|| county_names(&w.regions)),
                 sender_name: Some("Met Éireann".to_string()),
+                url: None,
                 is_cancel: false,
             }
         })
@@ -539,8 +549,11 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
                 headline: w.headline.clone(),
                 description: strip_html(&w.description),
                 instruction: None,
+                onset: None,
                 expires: local_ts(&w.expiry, lat, lon),
                 polygons,
+                hit_iso: None,
+                hit_emma_ids: Vec::new(),
             })
         })
         .collect();
@@ -707,6 +720,9 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(all.len(), 2);
+        // The live feed now sends numeric ids.
+        let numeric: IeWarning = serde_json::from_str(r#"{"id":7,"type":"Wind"}"#).unwrap();
+        assert_eq!(numeric.id, "7");
         // Cork is covered by the rain warning (EI04), not by the Donegal wind one.
         let cork = county_for(51.898, -8.475).expect("county");
         assert_eq!(cork.0, "EI04");
@@ -728,6 +744,11 @@ mod tests {
         assert_eq!(severity_for("Orange"), "severe");
         assert_eq!(severity_for("red"), "extreme");
         assert_eq!(strip_html("<p>Heavy rain &amp; wind.<br/>Stay safe.</p>"), "Heavy rain & wind. Stay safe.");
+        assert_eq!(
+            strip_html("<p>Strong winds.</p><p>&bull; Debris displaced</p><p>&bull; Difficult travel&nbsp;conditions</p>"),
+            "Strong winds. • Debris displaced • Difficult travel conditions"
+        );
+        assert_eq!(strip_html("&amp;bull;"), "&bull;");
     }
 
     #[test]

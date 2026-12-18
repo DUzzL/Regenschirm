@@ -1,0 +1,14 @@
+{
+  "count": 1,
+  "data": [
+    {
+      "code_site": "F7000001",
+      "code_station": "F700000101",
+      "grandeur_hydro": "H",
+      "date_obs": "2026-12-17T19:40:00Z",
+      "resultat_obs": 362.0,
+      "longitude": 2.35,
+      "latitude": 48.85
+    }
+  ]
+}

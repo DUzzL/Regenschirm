@@ -1,18 +1,35 @@
-//! River gauge levels from PEGELONLINE (WSV, DL-DE-Zero-2.0).
+//! Contextual river-level tile from national flood/water services.
 //!
-//! PEGELONLINE has no official flood report levels; `stateMnwMhw` only
-//! compares the current level with the mean high-water mark. The report is
-//! therefore only returned when the nearest gauge reporting high water within
-//! 50 km is above that mark, and the UI labels it as high water, not as an
-//! official warning.
+//! Germany (PEGELONLINE, DL-DE-Zero-2.0): no official flood report levels;
+//! `stateMnwMhw` only compares the current level with the mean high-water mark,
+//! so the tile appears only while the nearest gauge is above that mark.
+//! USA (NOAA NWPS): only gauges in an active flood category.
+//! UK (Environment Agency flood-monitoring, OGL v3): only when an active flood
+//! warning is reported nearby; the nearest current level gauge is shown.
+//! France (Vigicrues / Hub'Eau, Licence Ouverte): only when Vigicrues reports
+//! an elevated vigilance level (>= 2) in the 50 km area; the nearest current
+//! Hub'Eau water-level observation is shown.
+//!
+//! shortcut: LHMT hydro API has no flood thresholds, so Lithuania has no
+//! river-level tile.
 
 use crate::api::{ApiResult, get_json_url_limited};
+use crate::provider::{ProviderId, cached_get_bytes, valid_path_id};
 use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
+use serde_json::Value;
+use std::time::Duration as StdDuration;
 
-const BASE: &str = "https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json";
+const PEGEL_BASE: &str = "https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json";
+const NWPS_URL: &str = "https://api.water.noaa.gov/nwps/v1/gauges";
+const EA_FLOODS_URL: &str = "https://environment.data.gov.uk/flood-monitoring/id/floods";
+const EA_STATIONS_URL: &str = "https://environment.data.gov.uk/flood-monitoring/id/stations";
+pub const VIGICRUES_URL: &str = "https://www.vigicrues.gouv.fr/services/1/InfoVigiCru.geojson";
+pub const HUBEAU_URL: &str = "https://hubeau.eaufrance.fr/api/v2/hydrometrie/observations_tr";
 const BODY_LIMIT: u64 = 4 * 1024 * 1024;
+const VIGICRUES_BODY_LIMIT: u64 = 8 * 1024 * 1024;
 const SEARCH_RADIUS_KM: u32 = 50;
+const VIGICRUES_CACHE_SECS: u64 = 30 * 60;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,11 +74,58 @@ pub struct FloodReport {
     pub updated: String,
 }
 
+impl FloodReport {
+    /// Gauge level with sensible precision for its unit (centimetres are
+    /// whole numbers, feet and metres keep one decimal).
+    pub fn format_level(&self, units: &crate::units::Units) -> String {
+        let decimals = if self.unit == "cm" { 0 } else { 1 };
+        format!("{} {}", units.number(self.level, decimals), self.unit)
+    }
+}
+
+/// Attribution for the flood source actually used at this place.
+pub fn attribution_for(lat: f64, lon: f64) -> Option<(&'static str, &'static str)> {
+    if !crate::provider::capabilities_for(lat, lon).flood {
+        return None;
+    }
+    match crate::provider::resolve(lat, lon) {
+        ProviderId::Dwd => Some((
+            "PEGELONLINE (WSV, DL-DE-Zero-2.0)",
+            "https://www.pegelonline.wsv.de",
+        )),
+        ProviderId::Nws => Some(("NOAA NWPS (public domain)", "https://water.noaa.gov")),
+        ProviderId::OpenMeteo => match crate::provider::geo::country_code(lat, lon) {
+            Some("GB") => Some((
+                "Environment Agency (OGL v3)",
+                "https://environment.data.gov.uk/flood-monitoring",
+            )),
+            Some("FR") => Some((
+                "Vigicrues / Hub'Eau (Licence Ouverte)",
+                "https://www.vigicrues.gouv.fr",
+            )),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub fn report(lat: f64, lon: f64) -> ApiResult<Option<FloodReport>> {
-    // PEGELONLINE is a German service: never query it for other providers.
     if !crate::provider::capabilities_for(lat, lon).flood {
         return Ok(None);
     }
+    match crate::provider::resolve(lat, lon) {
+        ProviderId::Dwd => report_pegel(lat, lon),
+        ProviderId::Nws => report_us(lat, lon),
+        ProviderId::OpenMeteo => match crate::provider::geo::country_code(lat, lon) {
+            Some("GB") => report_uk(lat, lon),
+            Some("FR") => report_fr(lat, lon),
+            _ => Ok(None),
+        },
+        _ => Ok(None),
+    }
+}
+
+fn report_pegel(lat: f64, lon: f64) -> ApiResult<Option<FloodReport>> {
     let params = vec![
         ("latitude", format!("{lat:.3}")),
         ("longitude", format!("{lon:.3}")),
@@ -69,8 +133,18 @@ pub fn report(lat: f64, lon: f64) -> ApiResult<Option<FloodReport>> {
         ("includeTimeseries", "true".to_string()),
         ("includeCurrentMeasurement", "true".to_string()),
     ];
-    let stations: Vec<Station> = get_json_url_limited(BASE, &params, BODY_LIMIT)?;
+    let stations: Vec<Station> = get_json_url_limited(PEGEL_BASE, &params, BODY_LIMIT)?;
     Ok(nearest_high(stations, lat, lon, Utc::now()))
+}
+
+fn fresh_timestamp(ts: Option<&str>, now: DateTime<Utc>) -> Option<String> {
+    let ts = ts?;
+    let at = crate::api::parse_ts(ts)?.with_timezone(&Utc);
+    let age = now.signed_duration_since(at);
+    if age > Duration::hours(6) || age < -Duration::minutes(15) {
+        return None;
+    }
+    Some(ts.to_string())
 }
 
 fn nearest_high(stations: Vec<Station>, lat: f64, lon: f64, now: DateTime<Utc>) -> Option<FloodReport> {
@@ -82,13 +156,7 @@ fn nearest_high(stations: Vec<Station>, lat: f64, lon: f64, now: DateTime<Utc>) 
             if measurement.state_mnw_mhw.as_deref() != Some("high") {
                 return None;
             }
-            // A gauge that stopped transmitting keeps its last state; a reading
-            // older than 6 h (or from the future) is not a current water level.
-            let at = crate::api::parse_ts(&measurement.timestamp)?.with_timezone(&Utc);
-            let age = now.signed_duration_since(at);
-            if age > Duration::hours(6) || age < -Duration::minutes(15) {
-                return None;
-            }
+            let updated = fresh_timestamp(Some(&measurement.timestamp), now)?;
             let level = measurement.value?;
             let distance =
                 crate::pollen::distance_km(lat, lon, station.latitude, station.longitude);
@@ -97,12 +165,586 @@ fn nearest_high(stations: Vec<Station>, lat: f64, lon: f64, now: DateTime<Utc>) 
                 water: station.water.shortname,
                 level,
                 unit: series.unit.clone(),
-                updated: measurement.timestamp.clone(),
+                updated,
             }))
         })
         .collect();
     candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
     candidates.into_iter().next().map(|(_, report)| report)
+}
+
+// ---- USA: NOAA National Water Prediction Service ----
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct NwpsGauges {
+    #[serde(default)]
+    gauges: Vec<NwpsGauge>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct NwpsGauge {
+    #[serde(default)]
+    lid: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    latitude: f64,
+    #[serde(default)]
+    longitude: f64,
+    #[serde(default)]
+    status: NwpsStatus,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct NwpsStatus {
+    #[serde(default)]
+    observed: Option<NwpsObserved>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct NwpsObserved {
+    #[serde(default)]
+    primary: Option<f64>,
+    #[serde(default, rename = "primaryUnit")]
+    primary_unit: Option<String>,
+    #[serde(default, rename = "floodCategory")]
+    flood_category: Option<String>,
+    #[serde(default, rename = "validTime")]
+    valid_time: Option<String>,
+}
+
+fn nearest_us_high(
+    gauges: &[NwpsGauge],
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> Option<FloodReport> {
+    let mut candidates: Vec<(f64, FloodReport)> = gauges
+        .iter()
+        .filter_map(|gauge| {
+            let observed = gauge.status.observed.as_ref()?;
+            let category = observed.flood_category.as_deref()?;
+            if !matches!(category, "action" | "minor" | "moderate" | "major") {
+                return None;
+            }
+            let level = observed.primary.filter(|v| v.is_finite() && *v > -900.0)?;
+            let updated = fresh_timestamp(observed.valid_time.as_deref(), now)?;
+            let distance =
+                crate::pollen::distance_km(lat, lon, gauge.latitude, gauge.longitude);
+            if distance > SEARCH_RADIUS_KM as f64 {
+                return None;
+            }
+            let station = if gauge.lid.is_empty() {
+                gauge.name.clone()
+            } else {
+                gauge.lid.clone()
+            };
+            let water = if gauge.name.is_empty() {
+                gauge.lid.clone()
+            } else {
+                gauge.name.clone()
+            };
+            Some((distance, FloodReport {
+                station,
+                water,
+                level,
+                unit: observed.primary_unit.clone().unwrap_or_else(|| "ft".to_string()),
+                updated,
+            }))
+        })
+        .collect();
+    candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+    candidates.into_iter().next().map(|(_, report)| report)
+}
+
+fn us_bbox(lat: f64, lon: f64) -> (f64, f64, f64, f64) {
+    let dlat = SEARCH_RADIUS_KM as f64 / 111.32;
+    let dlon = dlat / lat.to_radians().cos().abs().max(0.1);
+    (
+        (lon - dlon).max(-180.0),
+        (lat - dlat).max(-90.0),
+        (lon + dlon).min(180.0),
+        (lat + dlat).min(90.0),
+    )
+}
+
+pub fn report_us(lat: f64, lon: f64) -> ApiResult<Option<FloodReport>> {
+    let (xmin, ymin, xmax, ymax) = us_bbox(lat, lon);
+    let params = vec![
+        ("bbox.xmin", format!("{xmin:.4}")),
+        ("bbox.ymin", format!("{ymin:.4}")),
+        ("bbox.xmax", format!("{xmax:.4}")),
+        ("bbox.ymax", format!("{ymax:.4}")),
+        ("srid", "EPSG_4326".to_string()),
+    ];
+    let response: NwpsGauges = get_json_url_limited(NWPS_URL, &params, BODY_LIMIT)?;
+    Ok(nearest_us_high(&response.gauges, lat, lon, Utc::now()))
+}
+
+// ---- UK: Environment Agency flood-monitoring ----
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct EaFloods {
+    #[serde(default)]
+    items: Vec<EaFlood>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct EaFlood {
+    #[serde(default, rename = "severityLevel")]
+    severity_level: Option<i64>,
+}
+
+fn uk_has_active_flood(floods: &EaFloods) -> bool {
+    floods
+        .items
+        .iter()
+        .any(|item| matches!(item.severity_level, Some(1 | 2 | 3)))
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct EaStations {
+    #[serde(default)]
+    items: Vec<EaStation>,
+}
+
+fn ea_string<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::String(s) => s,
+        serde_json::Value::Array(items) => items
+            .into_iter()
+            .find_map(|item| item.as_str().map(str::to_string))
+            .unwrap_or_default(),
+        _ => String::new(),
+    })
+}
+
+fn ea_f64<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<f64>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    let number = match value {
+        serde_json::Value::Number(n) => n.as_f64(),
+        serde_json::Value::Array(items) => items.iter().find_map(serde_json::Value::as_f64),
+        _ => None,
+    };
+    Ok(number.filter(|v| v.is_finite()))
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct EaStation {
+    #[serde(default, deserialize_with = "ea_string")]
+    notation: String,
+    #[serde(default, deserialize_with = "ea_string")]
+    label: String,
+    #[serde(default, rename = "riverName", deserialize_with = "ea_string")]
+    river_name: String,
+    #[serde(default, deserialize_with = "ea_f64")]
+    lat: Option<f64>,
+    #[serde(default, deserialize_with = "ea_f64")]
+    long: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct EaStationDetail {
+    #[serde(default)]
+    items: EaStationDetailItems,
+}
+
+fn ea_measures<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<EaMeasure>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    match value {
+        serde_json::Value::Array(items) => items
+            .into_iter()
+            .map(|item| serde_json::from_value(item).map_err(serde::de::Error::custom))
+            .collect(),
+        serde_json::Value::Object(_) => serde_json::from_value(value)
+            .map(|measure| vec![measure])
+            .map_err(serde::de::Error::custom),
+        serde_json::Value::Null => Ok(Vec::new()),
+        other => Err(serde::de::Error::custom(format!(
+            "unexpected measures value: {other}"
+        ))),
+    }
+}
+
+fn ea_reading<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<EaReading>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    match value {
+        serde_json::Value::Object(_) => serde_json::from_value(value)
+            .map(Some)
+            .map_err(serde::de::Error::custom),
+        _ => Ok(None),
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct EaStationDetailItems {
+    #[serde(default, deserialize_with = "ea_measures")]
+    measures: Vec<EaMeasure>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct EaMeasure {
+    #[serde(default)]
+    parameter: Option<String>,
+    #[serde(default, rename = "unitName")]
+    unit_name: Option<String>,
+    #[serde(default, rename = "latestReading", deserialize_with = "ea_reading")]
+    latest_reading: Option<EaReading>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct EaReading {
+    #[serde(default)]
+    value: Option<f64>,
+    #[serde(default, rename = "dateTime")]
+    date_time: Option<String>,
+}
+
+fn uk_level_in_cm(value: f64, unit_name: &str) -> (f64, String) {
+    let lower = unit_name.to_ascii_lowercase();
+    if lower.contains("mm") {
+        (value / 10.0, "cm".to_string())
+    } else if lower.starts_with('m') {
+        (value * 100.0, "cm".to_string())
+    } else {
+        (value, unit_name.to_string())
+    }
+}
+
+fn parse_uk_level(
+    station: &EaStation,
+    detail: &EaStationDetail,
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> Option<FloodReport> {
+    let station_lat = station.lat?;
+    let station_lon = station.long?;
+    let distance = crate::pollen::distance_km(lat, lon, station_lat, station_lon);
+    if distance > SEARCH_RADIUS_KM as f64 {
+        return None;
+    }
+    let measures: Vec<&EaMeasure> = detail
+        .items
+        .measures
+        .iter()
+        .filter(|m| m.parameter.as_deref() == Some("level"))
+        .collect();
+    let mut chosen: Option<(&EaMeasure, &EaReading, f64)> = None;
+    for measure in measures {
+        let Some(reading) = measure.latest_reading.as_ref() else { continue };
+        if let Some(value) = reading.value.filter(|v| v.is_finite())
+            && fresh_timestamp(reading.date_time.as_deref(), now).is_some()
+        {
+            chosen = Some((measure, reading, value));
+            break;
+        }
+    }
+    let (measure, reading, value) = chosen?;
+    let unit_name = measure.unit_name.as_deref().unwrap_or("m");
+    let (level, unit) = uk_level_in_cm(value, unit_name);
+    let station_name = if station.label.is_empty() {
+        station.notation.clone()
+    } else {
+        station.label.clone()
+    };
+    let water = if station.river_name.is_empty() {
+        station.notation.clone()
+    } else {
+        station.river_name.clone()
+    };
+    Some(FloodReport {
+        station: station_name,
+        water,
+        level,
+        unit,
+        updated: reading.date_time.clone().unwrap_or_default(),
+    })
+}
+
+fn fetch_ea_stations(lat: f64, lon: f64) -> ApiResult<Vec<EaStation>> {
+    let station_params = vec![
+        ("lat", format!("{lat:.3}")),
+        ("long", format!("{lon:.3}")),
+        ("dist", SEARCH_RADIUS_KM.to_string()),
+        ("parameter", "level".to_string()),
+        // The EA API does not sort by distance; fetch the full 50 km set so
+        // the nearest stations are not cut off after 20 entries.
+        ("_limit", "500".to_string()),
+    ];
+    let stations: EaStations = get_json_url_limited(EA_STATIONS_URL, &station_params, BODY_LIMIT)?;
+    let mut ordered: Vec<EaStation> = stations
+        .items
+        .into_iter()
+        .filter(|s| s.lat.is_some() && s.long.is_some())
+        .collect();
+    ordered.sort_by(|a, b| {
+        let da = crate::pollen::distance_km(lat, lon, a.lat.unwrap_or(lat), a.long.unwrap_or(lon));
+        let db = crate::pollen::distance_km(lat, lon, b.lat.unwrap_or(lat), b.long.unwrap_or(lon));
+        da.total_cmp(&db)
+    });
+    Ok(ordered)
+}
+
+fn fetch_ea_detail(notation: &str) -> ApiResult<EaStationDetail> {
+    let url = format!("{EA_STATIONS_URL}/{notation}");
+    get_json_url_limited(&url, &[], BODY_LIMIT)
+}
+
+pub fn report_uk(lat: f64, lon: f64) -> ApiResult<Option<FloodReport>> {
+    let params = vec![
+        ("lat", format!("{lat:.3}")),
+        ("long", format!("{lon:.3}")),
+        ("dist", SEARCH_RADIUS_KM.to_string()),
+    ];
+    let floods: EaFloods = get_json_url_limited(EA_FLOODS_URL, &params, BODY_LIMIT)?;
+    if !uk_has_active_flood(&floods) {
+        return Ok(None);
+    }
+    let stations = fetch_ea_stations(lat, lon)?;
+    let now = Utc::now();
+    for station in stations.iter().take(5) {
+        if !valid_path_id(&station.notation) {
+            continue;
+        }
+        let Ok(detail) = fetch_ea_detail(&station.notation) else {
+            continue;
+        };
+        if let Some(report) = parse_uk_level(station, &detail, lat, lon, now) {
+            return Ok(Some(report));
+        }
+    }
+    Ok(None)
+}
+
+/// Healthcheck probe: parse the nearest Environment Agency level station and
+/// its detail without needing an active flood warning.
+pub fn uk_station_probe(lat: f64, lon: f64) -> ApiResult<String> {
+    let stations = fetch_ea_stations(lat, lon)?;
+    let station = stations
+        .iter()
+        .find(|s| valid_path_id(&s.notation))
+        .ok_or_else(|| "no Environment Agency level station nearby".to_string())?;
+    let detail = fetch_ea_detail(&station.notation)?;
+    let measures = detail.items.measures.len();
+    if measures == 0 {
+        return Err(format!("station {} detail has no measures", station.notation));
+    }
+    let state = if parse_uk_level(station, &detail, lat, lon, Utc::now()).is_some() {
+        "level ready"
+    } else {
+        "no fresh level"
+    };
+    Ok(format!(
+        "station {} ({measures} measures, {state})",
+        station.notation
+    ))
+}
+
+// ---- France: Vigicrues vigilance + Hub'Eau observations ----
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct VigiCollection {
+    #[serde(default)]
+    features: Vec<VigiFeature>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct VigiFeature {
+    #[serde(default)]
+    properties: VigiProperties,
+    #[serde(default)]
+    geometry: Option<VigiGeometry>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct VigiProperties {
+    #[serde(default, rename = "NivInfViCr")]
+    level: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct VigiGeometry {
+    #[serde(default)]
+    coordinates: Value,
+}
+
+/// Collect one polyline per leaf array of coordinates, never merging separate
+/// branches of a MultiLineString into one long line.
+fn collect_polylines(value: &Value, out: &mut Vec<Vec<(f64, f64)>>) {
+    let Value::Array(items) = value else { return };
+    if items.len() >= 2 {
+        if let (Some(lon), Some(lat)) = (items[0].as_f64(), items[1].as_f64()) {
+            out.push(vec![(lat, lon)]);
+            return;
+        }
+    }
+    let points: Option<Vec<(f64, f64)>> = items
+        .iter()
+        .map(|item| {
+            let pair = item.as_array()?;
+            if pair.len() < 2 { return None; }
+            Some((pair[1].as_f64()?, pair[0].as_f64()?))
+        })
+        .collect();
+    if let Some(line) = points {
+        if !line.is_empty() {
+            out.push(line);
+            return;
+        }
+    }
+    for item in items {
+        collect_polylines(item, out);
+    }
+}
+
+fn distance_to_segment_km(
+    lat: f64,
+    lon: f64,
+    a: (f64, f64),
+    b: (f64, f64),
+) -> f64 {
+    let cos_lat = lat.to_radians().cos().abs().max(1e-6);
+    let km_per_deg = 111.32;
+    let (ax, ay) = ((a.1 - lon) * cos_lat * km_per_deg, (a.0 - lat) * km_per_deg);
+    let (bx, by) = ((b.1 - lon) * cos_lat * km_per_deg, (b.0 - lat) * km_per_deg);
+    let (dx, dy) = (bx - ax, by - ay);
+    let denom = dx * dx + dy * dy;
+    let t = if denom <= f64::EPSILON {
+        0.0
+    } else {
+        ((-ax * dx - ay * dy) / denom).clamp(0.0, 1.0)
+    };
+    let (px, py) = (ax + t * dx, ay + t * dy);
+    (px * px + py * py).sqrt()
+}
+
+fn geometry_near(value: &Value, lat: f64, lon: f64) -> bool {
+    let mut lines = Vec::new();
+    collect_polylines(value, &mut lines);
+    if lines.is_empty() {
+        return false;
+    }
+    let radius = SEARCH_RADIUS_KM as f64;
+    if lines
+        .iter()
+        .flatten()
+        .any(|p| crate::pollen::distance_km(lat, lon, p.0, p.1) <= radius)
+    {
+        return true;
+    }
+    lines.iter().any(|line| {
+        line.windows(2)
+            .any(|w| distance_to_segment_km(lat, lon, w[0], w[1]) <= radius)
+    })
+}
+
+fn vigicrues_active_near(collection: &VigiCollection, lat: f64, lon: f64) -> bool {
+    collection.features.iter().any(|feature| {
+        feature.properties.level.unwrap_or(0) >= 2
+            && feature
+                .geometry
+                .as_ref()
+                .is_some_and(|geometry| geometry_near(&geometry.coordinates, lat, lon))
+    })
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct HubeauResponse {
+    #[serde(default)]
+    data: Vec<HubeauObservation>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct HubeauObservation {
+    #[serde(default)]
+    code_site: String,
+    #[serde(default)]
+    code_station: String,
+    #[serde(default)]
+    date_obs: Option<String>,
+    #[serde(default)]
+    resultat_obs: Option<f64>,
+    #[serde(default)]
+    latitude: Option<f64>,
+    #[serde(default)]
+    longitude: Option<f64>,
+}
+
+fn nearest_fr_high(
+    observations: &[HubeauObservation],
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> Option<FloodReport> {
+    let mut candidates: Vec<(f64, FloodReport)> = observations
+        .iter()
+        .filter_map(|obs| {
+            let level_mm = obs.resultat_obs.filter(|v| v.is_finite())?;
+            let updated = fresh_timestamp(obs.date_obs.as_deref(), now)?;
+            let obs_lat = obs.latitude?;
+            let obs_lon = obs.longitude?;
+            let distance = crate::pollen::distance_km(lat, lon, obs_lat, obs_lon);
+            if distance > SEARCH_RADIUS_KM as f64 {
+                return None;
+            }
+            Some((distance, FloodReport {
+                station: obs.code_station.clone(),
+                water: obs.code_site.clone(),
+                level: level_mm / 10.0,
+                unit: "cm".to_string(),
+                updated,
+            }))
+        })
+        .collect();
+    candidates.sort_by(|a, b| {
+        a.0.total_cmp(&b.0).then_with(|| {
+            let ta = crate::api::parse_ts(&a.1.updated).map(|t| t.timestamp()).unwrap_or(i64::MIN);
+            let tb = crate::api::parse_ts(&b.1.updated).map(|t| t.timestamp()).unwrap_or(i64::MIN);
+            tb.cmp(&ta)
+        })
+    });
+    candidates.into_iter().next().map(|(_, report)| report)
+}
+
+pub fn report_fr(lat: f64, lon: f64) -> ApiResult<Option<FloodReport>> {
+    let bytes = cached_get_bytes(
+        VIGICRUES_URL,
+        &[],
+        VIGICRUES_BODY_LIMIT,
+        StdDuration::from_secs(VIGICRUES_CACHE_SECS),
+    )?;
+    let starts_with_json = bytes
+        .iter()
+        .copied()
+        .find(|b| !b.is_ascii_whitespace())
+        .is_some_and(|b| b == b'{');
+    if !starts_with_json {
+        // The public Vigicrues endpoint occasionally serves a maintenance page.
+        return Ok(None);
+    }
+    let collection: VigiCollection = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("parse failed: {e}"))?;
+    if !vigicrues_active_near(&collection, lat, lon) {
+        return Ok(None);
+    }
+    let params = vec![
+        ("longitude", format!("{lon:.3}")),
+        ("latitude", format!("{lat:.3}")),
+        ("distance", SEARCH_RADIUS_KM.to_string()),
+        ("grandeur_hydro", "H".to_string()),
+        // Hub'Eau returns observations newest first, not nearest first.
+        ("size", "200".to_string()),
+    ];
+    let observations: HubeauResponse = get_json_url_limited(HUBEAU_URL, &params, BODY_LIMIT)?;
+    Ok(nearest_fr_high(&observations.data, lat, lon, Utc::now()))
 }
 
 #[cfg(test)]
@@ -112,7 +754,7 @@ mod tests {
     #[test]
     fn non_german_places_never_query_pegelonline() {
         assert!(report(48.2, 16.37).unwrap().is_none(), "Vienna (GeoSphere)");
-        assert!(report(47.56, 7.59).unwrap().is_none(), "Basel (Open-Meteo)");
+        assert!(report(47.56, 7.59).unwrap().is_none(), "Basel (MeteoSwiss)");
     }
 
     /// Fixture measurement time: 2026-12-14T22:30:00+01:00.
@@ -163,5 +805,192 @@ mod tests {
         // 30 km east of Dresden: the nearer high gauge is still the nearest.
         let report = nearest_high(stations, 51.05, 14.1, fixture_now()).expect("high water");
         assert_eq!(report.station, "DRESDEN");
+    }
+
+    fn us_fixture() -> NwpsGauges {
+        serde_json::from_str(include_str!("../../../tests/fixtures/flood_us_nwps.json")).unwrap()
+    }
+
+    fn us_now() -> DateTime<Utc> {
+        crate::api::parse_ts("2026-12-16T21:00:00Z").unwrap().with_timezone(&Utc)
+    }
+
+    #[test]
+    fn us_flood_category_controls_the_tile() {
+        let mut response = us_fixture();
+        let normal = nearest_us_high(&response.gauges, 40.75, -91.28, us_now());
+        assert!(normal.is_none());
+        let gauge = &mut response.gauges[0];
+        let observed = gauge.status.observed.as_mut().unwrap();
+        observed.flood_category = Some("minor".into());
+        let active = nearest_us_high(&response.gauges, 40.75, -91.28, us_now()).expect("active");
+        assert_eq!(active.station, "AGSI4");
+        assert_eq!(active.water, "Skunk River at Augusta");
+        assert_eq!(active.level, 4.62);
+        assert_eq!(active.unit, "ft");
+        // Stale observations do not show a tile.
+        assert!(nearest_us_high(&response.gauges, 40.75, -91.28, us_now() + Duration::hours(7)).is_none());
+        // A gauge outside the 50 km radius is ignored.
+        assert!(nearest_us_high(&response.gauges, 42.0, -91.28, us_now()).is_none());
+    }
+
+    fn uk_now() -> DateTime<Utc> {
+        crate::api::parse_ts("2026-12-17T20:00:00Z").unwrap().with_timezone(&Utc)
+    }
+
+    #[test]
+    fn uk_requires_an_active_warning_and_fresh_level() {
+        let floods: EaFloods =
+            serde_json::from_str(include_str!("../../../tests/fixtures/flood_uk_floods.json")).unwrap();
+        assert!(uk_has_active_flood(&floods));
+        let mut normal = floods.clone();
+        normal.items[0].severity_level = Some(4);
+        assert!(!uk_has_active_flood(&normal));
+
+        let station: EaStation =
+            serde_json::from_str(include_str!("../../../tests/fixtures/flood_uk_station.json")).unwrap();
+        let detail: EaStationDetail =
+            serde_json::from_str(include_str!("../../../tests/fixtures/flood_uk_station_detail.json")).unwrap();
+        let active = parse_uk_level(&station, &detail, 51.5, -0.12, uk_now()).expect("active");
+        assert_eq!(active.station, "Pinner, Eastcote Road");
+        assert_eq!(active.water, "River Pinn");
+        assert!((active.level - 43.3).abs() < 0.01);
+        assert_eq!(active.unit, "cm");
+        assert!(parse_uk_level(&station, &detail, 51.5, -0.12, uk_now() + Duration::hours(7)).is_none());
+        assert!(parse_uk_level(&station, &detail, 54.0, -0.12, uk_now()).is_none());
+
+        // Live EA stations with one measure return `measures` as an object,
+        // not an array; inactive measures carry a URL string instead of an object.
+        // Merged JSON-LD station resources carry arrays for label fields.
+        let merged: EaStation = serde_json::from_str(
+            r#"{"notation":"0018","label":["Erith Deep Wharf","Erith Deep Wharf TL"],"riverName":"Thames Tideway","lat":51.48,"long":0.18}"#,
+        )
+        .unwrap();
+        assert_eq!(merged.label, "Erith Deep Wharf");
+        let merged_coords: EaStation = serde_json::from_str(
+            r#"{"notation":"L2105","label":["Knaresborough","Knaresborough Temporary"],"lat":[54.008443,54.009303],"long":[-1.47066,-1.476127]}"#,
+        )
+        .unwrap();
+        assert_eq!(merged_coords.lat, Some(54.008443));
+        assert_eq!(merged_coords.long, Some(-1.47066));
+
+        let single_measure: EaStationDetail = serde_json::from_str(
+            r#"{"items":{"measures":{"parameter":"level","unitName":"m","latestReading":{"dateTime":"2026-12-17T19:30:00Z","value":0.433}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(single_measure.items.measures.len(), 1);
+        let single = parse_uk_level(&station, &single_measure, 51.5, -0.12, uk_now()).expect("single measure");
+        assert!((single.level - 43.3).abs() < 0.01);
+
+        let linked_reading: EaStationDetail = serde_json::from_str(
+            r#"{"items":{"measures":[{"parameter":"level","unitName":"m","latestReading":{"dateTime":"2026-12-17T19:30:00Z","value":0.433}},{"parameter":"level","unitName":"m","latestReading":"https://example.test/reading"}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(linked_reading.items.measures.len(), 2);
+        assert!(linked_reading.items.measures[1].latest_reading.is_none());
+        assert!(parse_uk_level(&station, &linked_reading, 51.5, -0.12, uk_now()).is_some());
+    }
+
+    fn fr_now() -> DateTime<Utc> {
+        crate::api::parse_ts("2026-12-17T20:00:00Z").unwrap().with_timezone(&Utc)
+    }
+
+    #[test]
+    fn fr_geometry_does_not_bridge_disconnected_branches() {
+        let geometry = serde_json::json!([
+            [[2.0, 48.0], [2.0, 48.1]],
+            [[4.0, 48.0], [4.0, 48.1]],
+        ]);
+        // Midway between the branches is ~74 km from each: outside 50 km.
+        assert!(!vigicrues_active_near(
+            &VigiCollection { features: vec![VigiFeature {
+                properties: VigiProperties { level: Some(2) },
+                geometry: Some(VigiGeometry { coordinates: geometry }),
+            }] },
+            48.05,
+            3.0,
+        ));
+    }
+
+    #[test]
+    fn us_bbox_covers_the_full_radius_at_high_latitudes_and_clamps() {
+        let (xmin, _, xmax, _) = us_bbox(47.6062, -122.3321);
+        assert!(xmax - xmin > 1.2, "{xmin}..{xmax}");
+        let (_, _, xmax, _) = us_bbox(0.0, 179.9);
+        assert_eq!(xmax, 180.0);
+        let (_, _, _, ymax) = us_bbox(89.9, 0.0);
+        assert_eq!(ymax, 90.0);
+    }
+
+    #[test]
+    fn flood_level_keeps_feet_precision() {
+        let units = crate::units::Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+        let mut report = FloodReport {
+            station: "AGSI4".into(),
+            water: "Skunk River".into(),
+            level: 4.62,
+            unit: "ft".into(),
+            updated: String::new(),
+        };
+        assert_eq!(report.format_level(&units), "4.6 ft");
+        report.level = 480.0;
+        report.unit = "cm".into();
+        assert_eq!(report.format_level(&units), "480 cm");
+    }
+
+    #[test]
+    fn fr_requires_vigilance_near_the_place_and_fresh_observations() {
+        let collection: VigiCollection =
+            serde_json::from_str(include_str!("../../../tests/fixtures/flood_fr_vigicrues.json")).unwrap();
+        assert!(vigicrues_active_near(&collection, 48.85, 2.35));
+        assert!(!vigicrues_active_near(&collection, 45.0, 2.35));
+        let mut calm = collection.clone();
+        calm.features[0].properties.level = Some(1);
+        assert!(!vigicrues_active_near(&calm, 48.85, 2.35));
+
+        let observations: HubeauResponse =
+            serde_json::from_str(include_str!("../../../tests/fixtures/flood_fr_hubeau.json")).unwrap();
+        let active = nearest_fr_high(&observations.data, 48.85, 2.35, fr_now()).expect("active");
+        assert_eq!(active.station, "F700000101");
+        assert_eq!(active.water, "F7000001");
+        assert!((active.level - 36.2).abs() < 0.01);
+        assert_eq!(active.unit, "cm");
+        assert!(nearest_fr_high(&observations.data, 48.85, 2.35, fr_now() + Duration::hours(7)).is_none());
+        assert!(nearest_fr_high(&observations.data, 45.0, 2.35, fr_now()).is_none());
+
+        // Repeated rows for the same station keep the newest measurement.
+        let mut duplicate = observations.clone();
+        duplicate.data.push(HubeauObservation {
+            code_site: "F7000001".into(),
+            code_station: "F700000101".into(),
+            date_obs: Some("2026-12-17T19:50:00Z".into()),
+            resultat_obs: Some(380.0),
+            latitude: Some(48.85),
+            longitude: Some(2.35),
+        });
+        let latest = nearest_fr_high(&duplicate.data, 48.85, 2.35, fr_now()).expect("newest row");
+        assert_eq!(latest.updated, "2026-12-17T19:50:00Z");
+        assert!((latest.level - 38.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn flood_capabilities_and_attribution_cover_new_countries() {
+        assert!(crate::provider::capabilities_for(40.7128, -74.0060).flood);
+        assert!(crate::provider::capabilities_for(51.5074, -0.1278).flood);
+        assert!(crate::provider::capabilities_for(48.8566, 2.3522).flood);
+        assert!(!crate::provider::capabilities_for(48.2082, 16.3738).flood);
+        assert!(attribution_for(40.7128, -74.0060).is_some_and(|(n, _)| n.contains("NOAA NWPS")));
+        assert!(attribution_for(51.5074, -0.1278).is_some_and(|(n, _)| n.contains("Environment Agency")));
+        assert!(attribution_for(48.8566, 2.3522).is_some_and(|(n, _)| n.contains("Vigicrues")));
+        assert_eq!(attribution_for(48.2082, 16.3738), None);
+        let used = crate::provider::UsedSources {
+            flood: true,
+            flood_source: attribution_for(40.7128, -74.0060),
+            ..crate::provider::UsedSources::default()
+        };
+        let names: Vec<&str> = crate::provider::active_attribution(
+            Some(ProviderId::Nws), used,
+        ).into_iter().map(|(name, _)| name).collect();
+        assert!(names.iter().any(|n| n.contains("NOAA NWPS")), "{names:?}");
     }
 }

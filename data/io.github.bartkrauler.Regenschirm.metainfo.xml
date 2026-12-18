@@ -23,35 +23,35 @@
     <p>
       Regenschirm is a GTK4 and libadwaita weather app that uses national weather
       services (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS and ECCC)
-      with Open-Meteo as fallback, air quality from Open-Meteo (CAMS), and sun and moon
-      data from sunrise-sunset.org.
+      with Open-Meteo as fallback, air quality from Open-Meteo (CAMS), and locally
+      calculated sun and moon data.
     </p>
     <p xml:lang="de">
       Regenschirm ist eine Wetter-App auf Basis von GTK4 und libadwaita mit Daten
       nationaler Wetterdienste (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI,
       NOAA/NWS und ECCC) und Open-Meteo als Rückfall, Luftqualität von Open-Meteo (CAMS)
-      sowie Sonnen- und Monddaten von sunrise-sunset.org.
+      sowie lokal berechnete Sonnen- und Monddaten.
     </p>
     <p xml:lang="es">
-      Regenschirm es una app meteorológica GTK4/libadwaita que usa servicios meteorológicos nacionales (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS y ECCC) con Open-Meteo como alternativa, calidad del aire de Open-Meteo (CAMS) y datos del sol y la luna de sunrise-sunset.org.
+      Regenschirm es una app meteorológica GTK4/libadwaita que usa servicios meteorológicos nacionales (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS y ECCC) con Open-Meteo como alternativa, calidad del aire de Open-Meteo (CAMS) y datos del sol y la luna calculados localmente.
     </p>
     <p xml:lang="fr">
-      Regenschirm est une application météo GTK4/libadwaita utilisant des services météorologiques nationaux (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS et ECCC) avec Open-Meteo en secours, la qualité de l'air d'Open-Meteo (CAMS) et les données soleil/lune de sunrise-sunset.org.
+      Regenschirm est une application météo GTK4/libadwaita utilisant des services météorologiques nationaux (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS et ECCC) avec Open-Meteo en secours, la qualité de l'air d'Open-Meteo (CAMS) et les données soleil/lune calculées localement.
     </p>
     <p xml:lang="sv">
-      Regenschirm är en GTK4/libadwaita-väderapp som använder nationella vädertjänster (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS och ECCC) med Open-Meteo som reserv, luftkvalitet från Open-Meteo (CAMS) och sol- och måndata från sunrise-sunset.org.
+      Regenschirm är en GTK4/libadwaita-väderapp som använder nationella vädertjänster (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS och ECCC) med Open-Meteo som reserv, luftkvalitet från Open-Meteo (CAMS) och lokalt beräknade sol- och måndata.
     </p>
     <p xml:lang="nb">
-      Regenschirm er en GTK4/libadwaita-værapp som bruker nasjonale værtjenester (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS og ECCC) med Open-Meteo som reserve, luftkvalitet fra Open-Meteo (CAMS) og sol- og måndata fra sunrise-sunset.org.
+      Regenschirm er en GTK4/libadwaita-værapp som bruker nasjonale værtjenester (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS og ECCC) med Open-Meteo som reserve, luftkvalitet fra Open-Meteo (CAMS) og lokalt beregnede sol- og månedata.
     </p>
     <p xml:lang="da">
-      Regenschirm er en GTK4/libadwaita-vejrapp, der bruger nationale vejrtjenester (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS og ECCC) med Open-Meteo som reserve, luftkvalitet fra Open-Meteo (CAMS) og sol- og måndata fra sunrise-sunset.org.
+      Regenschirm er en GTK4/libadwaita-vejrapp, der bruger nationale vejrtjenester (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS og ECCC) med Open-Meteo som reserve, luftkvalitet fra Open-Meteo (CAMS) og lokalt beregnede sol- og måndata.
     </p>
     <p xml:lang="fi">
-      Regenschirm on GTK4/libadwaita-sääsovellus, joka käyttää kansallisia säpalveluita (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS ja ECCC), Open-Meteoa varajärjestelmänä, ilmanlaatua Open-Meteosta (CAMS) sekä auringon ja kuun tietoja sunrise-sunset.orgista.
+      Regenschirm on GTK4/libadwaita-sääsovellus, joka käyttää kansallisia säpalveluita (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS ja ECCC), Open-Meteoa varajärjestelmänä, ilmanlaatua Open-Meteosta (CAMS) sekä paikallisesti lasketut auringon ja kuun tiedot.
     </p>
     <p xml:lang="pl">
-      Regenschirm to aplikacja pogodowa GTK4/libadwaita wykorzystująca krajowe serwisy pogodowe (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS i ECCC) z Open-Meteo jako zapasem, jakość powietrza z Open-Meteo (CAMS) oraz dane o słońcu i księżycu z sunrise-sunset.org.
+      Regenschirm to aplikacja pogodowa GTK4/libadwaita wykorzystująca krajowe serwisy pogodowe (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS i ECCC) z Open-Meteo jako zapasem, jakość powietrza z Open-Meteo (CAMS) oraz lokalnie obliczone dane o słońcu i księżycu.
     </p>
     <ul>
       <li>Current conditions, 48-hour chart (rain, sleet, snow, hail) and 10-day outlook</li>
@@ -83,6 +83,11 @@
   </supports>
 
   <releases>
+    <release version="1.8.0" date="2026-12-18">
+      <description>
+        <p>Add national providers for Lithuania (LHMT), Luxembourg (MeteoLux), Hong Kong (HKO), Singapore (NEA / MSS), Czechia (ČHMÚ), Croatia (DHMZ), Slovenia (ARSO), Iceland (IMO), Belgium (RMI / KMI), Estonia (Ilmateenistus), Romania (ANM) and Italy (Protezione Civile Radar-DPC), with precise country borders and expanded MeteoAlarm warning polygons. Add warning and report sharing on Linux and Android, opt-in notifications for saved places, warning badges in place comparison, river levels for the USA, Great Britain and France, offline sun and moon calculation, and move the GNOME Shell extension to the shared Rust core over D-Bus.</p>
+      </description>
+    </release>
     <release version="1.7.0" date="2026-12-16">
       <description>
         <p>Add national providers for Switzerland (MeteoSwiss), Ireland (Met Éireann) and Poland (IMGW-PIB), MeteoAlarm warnings across Europe, warning polygons for Austria, Norway, Finland, Switzerland and Ireland, an aurora tile with notifications, forecast confidence bands and 1991–2020 climate normals, river-level tiles from PEGELONLINE and IMGW, a DWD satellite map layer, lightning map layers, side-by-side place comparison and a GNOME Shell search provider. Improve widgets, localization, reliability and error handling across Linux, Android and Wear OS.</p>

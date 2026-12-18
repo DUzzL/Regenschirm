@@ -301,9 +301,24 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         if (generation.get() != gen || _state.value.settings?.locationMode == "city") {
             return@withLock rendered
         }
-        if (loc != null && hasLocationMoved(immediate, DeviceLocation(loc.lat, loc.lon, ip = loc.ip))) {
-            setPlaceInternal(loc.lat, loc.lon, loc.place ?: "", automatic = true, isIp = loc.ip)
-            return@withLock true
+        if (loc != null) {
+            val fresh = DeviceLocation(loc.lat, loc.lon, ip = loc.ip)
+            var moved = hasLocationMoved(immediate, fresh)
+            if (!moved && immediate != null &&
+                (loc.lat != immediate.lat || loc.lon != immediate.lon)
+            ) {
+                val regionChanged = withContext(Dispatchers.IO) {
+                    runCatching {
+                        client.warningRegionChanged(immediate.lat, immediate.lon, fresh.lat, fresh.lon)
+                    }.getOrDefault(false)
+                }
+                moved = regionChanged && generation.get() == gen &&
+                    _state.value.settings?.locationMode != "city"
+            }
+            if (moved) {
+                setPlaceInternal(loc.lat, loc.lon, loc.place ?: "", automatic = true, isIp = loc.ip)
+                return@withLock true
+            }
         }
         if (loc == null && immediate == null) {
             val settings = _state.value.settings

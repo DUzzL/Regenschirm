@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sedamdana>
+<grad ime="BJELOVAR" code="BJELOVAR">
+<dan datum="17.12.2026." dtj="Cetvrtak" sat="20" leadtime="1">
+			<t_2m>8.8</t_2m>
+			<simbol>2n</simbol>
+			<vjetar>C0</vjetar>
+			<oborina>0.0</oborina>
+			<vjerojatnost>0</vjerojatnost>
+		</dan>
+<dan datum="17.12.2026." dtj="Cetvrtak" sat="21" leadtime="2">
+			<t_2m>7.9</t_2m>
+			<simbol>2n</simbol>
+			<vjetar>C0</vjetar>
+			<oborina>0.0</oborina>
+			<vjerojatnost>0</vjerojatnost>
+		</dan>
+<dan datum="17.12.2026." dtj="Cetvrtak" sat="22" leadtime="3">
+			<t_2m>6.9</t_2m>
+			<simbol>2n</simbol>
+			<vjetar>C0</vjetar>
+			<oborina>0.0</oborina>
+			<vjerojatnost>0</vjerojatnost>
+		</dan>
+<dan datum="17.12.2026." dtj="Cetvrtak" sat="23" leadtime="4">
+			<t_2m>6.5</t_2m>
+			<simbol>2n</simbol>
+			<vjetar>C0</vjetar>
+			<oborina>0.0</oborina>
+			<vjerojatnost>0</vjerojatnost>
+		</dan>
+<dan datum="18.12.2026." dtj="Petak" sat="00" leadtime="5">
+			<t_2m>6.3</t_2m>
+			<simbol>2n</simbol>
+			<vjetar>C0</vjetar>
+			<oborina>0.0</oborina>
+			<vjerojatnost>0</vjerojatnost>
+		</dan>
+<dan datum="18.12.2026." dtj="Petak" sat="01" leadtime="6">
+			<t_2m>6.1</t_2m>
+			<simbol>3n</simbol>
+			<vjetar>C0</vjetar>
+			<oborina>0.0</oborina>
+			<vjerojatnost>0</vjerojatnost>
+		</dan>
+<dan datum="18.12.2026." dtj="Petak" sat="02" leadtime="7">
+			<t_2m>5.6</t_2m>
+			<simbol>2n</simbol>
+			<vjetar>C0</vjetar>
+			<oborina>0.0</oborina>
+			<vjerojatnost>0</vjerojatnost>
+		</dan>
+<dan datum="18.12.2026." dtj="Petak" sat="03" leadtime="8">
+			<t_2m>5.2</t_2m>
+			<simbol>3n</simbol>
+			<vjetar>C0</vjetar>
+			<oborina>0.0</oborina>
+			<vjerojatnost>0</vjerojatnost>
+		</dan>
+<dan datum="18.12.2026." dtj="Petak" sat="04" leadtime="9">
+			<t_2m>4.5</t_2m>
+			<simbol>2n</simbol>
+			<vjetar>C0</vjetar>
+			<oborina>0.0</oborina>
+			<vjerojatnost>0</vjerojatnost>
+		</dan>
+<dan datum="18.12.2026." dtj="Petak" sat="05" leadtime="10">
+			<t_2m>4.2</t_2m>
+			<simbol>3n</simbol>
+			<vjetar>C0</vjetar>
+			<oborina>0.0</oborina>
+			<vjerojatnost>0</vjerojatnost>
+		</dan>
+<dan datum="18.12.2026." dtj="Petak" sat="06" leadtime="11">
+			<t_2m>3.8</t_2m>
+			<simbol>3n</simbol>
+			<vjetar>C0</vjetar>
+			<oborina>0.0</oborina>
+			<vjerojatnost>0</vjerojatnost>
+		</dan>
+<dan datum="18.12.2026." dtj="Petak" sat="07" leadtime="12">
+			<t_2m>3.7</t_2m>
+			<simbol>3</simbol>
+			<vjetar>C0</vjetar>
+			<oborina>0.0</oborina>
+			<vjerojatnost>0</vjerojatnost>
+		</dan>
+</grad>
+</sedamdana>

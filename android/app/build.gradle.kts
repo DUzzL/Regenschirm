@@ -13,8 +13,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // Mobile code range: 10000 + n (Wear OS uses 20000 + n), shared applicationId.
-        versionCode = 10007
-        versionName = "1.7.0"
+        versionCode = 10008
+        versionName = "1.8.0"
     }
 
     // Release signing comes from the release workflow's secrets. A release
@@ -94,7 +94,6 @@ dependencies {
     implementation(project(":core-android"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.kotlinx.coroutines.android)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

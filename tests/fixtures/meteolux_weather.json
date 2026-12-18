@@ -1,0 +1,669 @@
+{
+  "city": {
+    "id": 456,
+    "name": "Luxembourg",
+    "region": "S",
+    "canton": "Luxembourg",
+    "domain": "fluvial",
+    "lat": 49.611567,
+    "long": 6.133836
+  },
+  "forecast": {
+    "current": {
+      "date": "2026-12-17T21:00:00",
+      "icon": {
+        "id": 21,
+        "name": "Light rain"
+      },
+      "wind": {
+        "direction": "SE",
+        "speed": "05-10",
+        "gusts": null
+      },
+      "rain": "0",
+      "snow": "0",
+      "type": "current",
+      "temperature": {
+        "temperature": 7,
+        "humidex": null,
+        "felt": null
+      }
+    },
+    "hourly": [
+      {
+        "date": "2026-12-17T18:00:00",
+        "icon": {
+          "id": 21,
+          "name": "Light rain"
+        },
+        "wind": {
+          "direction": "SE",
+          "speed": "05-10",
+          "gusts": null
+        },
+        "rain": "0-1",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            5,
+            7
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-18T00:00:00",
+        "icon": {
+          "id": 21,
+          "name": "Light rain"
+        },
+        "wind": {
+          "direction": "SE",
+          "speed": "05-10",
+          "gusts": null
+        },
+        "rain": "0-1",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            5,
+            7
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-18T06:00:00",
+        "icon": {
+          "id": 22,
+          "name": "Moderate rain"
+        },
+        "wind": {
+          "direction": "S",
+          "speed": "10-20",
+          "gusts": null
+        },
+        "rain": "3-5",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            5,
+            7
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-18T12:00:00",
+        "icon": {
+          "id": 21,
+          "name": "Light rain"
+        },
+        "wind": {
+          "direction": "S",
+          "speed": "10-20",
+          "gusts": null
+        },
+        "rain": "1-2",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            7,
+            9
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-18T18:00:00",
+        "icon": {
+          "id": 5,
+          "name": "Overcast"
+        },
+        "wind": {
+          "direction": "S",
+          "speed": "10-20",
+          "gusts": null
+        },
+        "rain": "0-1",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            5,
+            7
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-19T00:00:00",
+        "icon": {
+          "id": 5,
+          "name": "Overcast"
+        },
+        "wind": {
+          "direction": "S",
+          "speed": "10-20",
+          "gusts": null
+        },
+        "rain": "0",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            5,
+            7
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-19T06:00:00",
+        "icon": {
+          "id": 22,
+          "name": "Moderate rain"
+        },
+        "wind": {
+          "direction": "S",
+          "speed": "20-30",
+          "gusts": "40-50"
+        },
+        "rain": "3-5",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            4,
+            6
+          ],
+          "humidex": null,
+          "felt": 2
+        }
+      },
+      {
+        "date": "2026-12-19T12:00:00",
+        "icon": {
+          "id": 21,
+          "name": "Light rain"
+        },
+        "wind": {
+          "direction": "S",
+          "speed": "20-30",
+          "gusts": "40-50"
+        },
+        "rain": "1-3",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            6,
+            8
+          ],
+          "humidex": null,
+          "felt": 4
+        }
+      },
+      {
+        "date": "2026-12-19T18:00:00",
+        "icon": {
+          "id": 36,
+          "name": "Light rain shower"
+        },
+        "wind": {
+          "direction": "S",
+          "speed": "10-20",
+          "gusts": null
+        },
+        "rain": "0-1",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            5,
+            7
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-20T00:00:00",
+        "icon": {
+          "id": 21,
+          "name": "Light rain"
+        },
+        "wind": {
+          "direction": "SE",
+          "speed": "10-20",
+          "gusts": null
+        },
+        "rain": "0",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            5,
+            7
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-20T06:00:00",
+        "icon": {
+          "id": 30,
+          "name": "Light rain shower"
+        },
+        "wind": {
+          "direction": "SE",
+          "speed": "05-10",
+          "gusts": null
+        },
+        "rain": "1-2",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            4,
+            6
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-20T12:00:00",
+        "icon": {
+          "id": 21,
+          "name": "Light rain"
+        },
+        "wind": {
+          "direction": "E",
+          "speed": "05-10",
+          "gusts": null
+        },
+        "rain": "1-2",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            7,
+            9
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-20T18:00:00",
+        "icon": {
+          "id": 9,
+          "name": "Partly cloudy"
+        },
+        "wind": {
+          "direction": "VAR",
+          "speed": "05-10",
+          "gusts": null
+        },
+        "rain": "0-1",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            4,
+            6
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-21T00:00:00",
+        "icon": {
+          "id": 36,
+          "name": "Light rain shower"
+        },
+        "wind": {
+          "direction": "NO",
+          "speed": "05-10",
+          "gusts": null
+        },
+        "rain": "0-1",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            4,
+            6
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-21T06:00:00",
+        "icon": {
+          "id": 21,
+          "name": "Light rain"
+        },
+        "wind": {
+          "direction": "O",
+          "speed": "05-10",
+          "gusts": null
+        },
+        "rain": "0-1",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            3,
+            5
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-21T12:00:00",
+        "icon": {
+          "id": 30,
+          "name": "Light rain shower"
+        },
+        "wind": {
+          "direction": "SO",
+          "speed": "05-10",
+          "gusts": null
+        },
+        "rain": "0-1",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            5,
+            7
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-21T18:00:00",
+        "icon": {
+          "id": 21,
+          "name": "Light rain"
+        },
+        "wind": {
+          "direction": "S",
+          "speed": "05-10",
+          "gusts": null
+        },
+        "rain": "0-1",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            3,
+            5
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-22T00:00:00",
+        "icon": {
+          "id": 21,
+          "name": "Light rain"
+        },
+        "wind": {
+          "direction": "SE",
+          "speed": "05-10",
+          "gusts": null
+        },
+        "rain": "0-1",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            3,
+            5
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-22T06:00:00",
+        "icon": {
+          "id": 17,
+          "name": "Light rain and drizzle"
+        },
+        "wind": {
+          "direction": "SE",
+          "speed": "05-10",
+          "gusts": null
+        },
+        "rain": "0-1",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            4,
+            6
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-22T12:00:00",
+        "icon": {
+          "id": 4,
+          "name": "Cloudy"
+        },
+        "wind": {
+          "direction": "E",
+          "speed": "05-10",
+          "gusts": null
+        },
+        "rain": "0",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            4,
+            6
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      },
+      {
+        "date": "2026-12-22T18:00:00",
+        "icon": {
+          "id": 10,
+          "name": "Cloudy"
+        },
+        "wind": {
+          "direction": "NE",
+          "speed": "05-10",
+          "gusts": null
+        },
+        "rain": "0",
+        "snow": 0,
+        "type": "hourly",
+        "temperature": {
+          "temperature": [
+            3,
+            5
+          ],
+          "humidex": null,
+          "felt": null
+        }
+      }
+    ],
+    "daily": [
+      {
+        "date": "2026-12-18T00:00:00",
+        "icon": {
+          "id": 22,
+          "name": "Moderate rain"
+        },
+        "wind": {
+          "direction": "",
+          "speed": "10-20",
+          "gusts": null
+        },
+        "rain": "5-7",
+        "snow": "0",
+        "type": "daily",
+        "temperatureMin": {
+          "temperature": 5,
+          "humidex": null,
+          "felt": 5
+        },
+        "temperatureMax": {
+          "temperature": 9,
+          "humidex": null,
+          "felt": 6
+        },
+        "sunshine": 0,
+        "uvIndex": 1
+      },
+      {
+        "date": "2026-12-19T00:00:00",
+        "icon": {
+          "id": 22,
+          "name": "Moderate rain"
+        },
+        "wind": {
+          "direction": "",
+          "speed": "20-30",
+          "gusts": "40-50"
+        },
+        "rain": "5-7",
+        "snow": "0",
+        "type": "daily",
+        "temperatureMin": {
+          "temperature": 4,
+          "humidex": null,
+          "felt": 3
+        },
+        "temperatureMax": {
+          "temperature": 8,
+          "humidex": null,
+          "felt": 4
+        },
+        "sunshine": 0,
+        "uvIndex": 1
+      },
+      {
+        "date": "2026-12-20T00:00:00",
+        "icon": {
+          "id": 30,
+          "name": "Light rain shower"
+        },
+        "wind": {
+          "direction": "",
+          "speed": "10-20",
+          "gusts": null
+        },
+        "rain": "1-3",
+        "snow": "0",
+        "type": "daily",
+        "temperatureMin": {
+          "temperature": 4,
+          "humidex": null,
+          "felt": 4
+        },
+        "temperatureMax": {
+          "temperature": 9,
+          "humidex": null,
+          "felt": 6
+        },
+        "sunshine": 1,
+        "uvIndex": 1
+      },
+      {
+        "date": "2026-12-21T00:00:00",
+        "icon": {
+          "id": 30,
+          "name": "Light rain shower"
+        },
+        "wind": {
+          "direction": "",
+          "speed": "05-10",
+          "gusts": null
+        },
+        "rain": "1-3",
+        "snow": "0",
+        "type": "daily",
+        "temperatureMin": {
+          "temperature": 3,
+          "humidex": null,
+          "felt": 3
+        },
+        "temperatureMax": {
+          "temperature": 7,
+          "humidex": null,
+          "felt": 5
+        },
+        "sunshine": 1,
+        "uvIndex": 1
+      },
+      {
+        "date": "2026-12-22T00:00:00",
+        "icon": {
+          "id": 30,
+          "name": "Light rain shower"
+        },
+        "wind": {
+          "direction": "",
+          "speed": "05-10",
+          "gusts": null
+        },
+        "rain": "1-2",
+        "snow": "0",
+        "type": "daily",
+        "temperatureMin": {
+          "temperature": 3,
+          "humidex": null,
+          "felt": 3
+        },
+        "temperatureMax": {
+          "temperature": 6,
+          "humidex": null,
+          "felt": 4
+        },
+        "sunshine": 1,
+        "uvIndex": 1
+      }
+    ]
+  },
+  "vigilances": [],
+  "ephemeris": {
+    "date": "2026-12-17",
+    "sunrise": "08:27",
+    "sunset": "16:36",
+    "moonrise": "12:31",
+    "moonset": "01:00",
+    "sunshine": 0,
+    "moonIcon": {
+      "id": "E",
+      "name": "First Quarter"
+    },
+    "uvIndex": 1
+  }
+}

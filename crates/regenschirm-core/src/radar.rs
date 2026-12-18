@@ -132,6 +132,18 @@ pub fn nowcast(
 }
 
 pub fn nowcast_from_samples(samples: Vec<(DateTime<FixedOffset>, i16)>, now: DateTime<Utc>) -> Option<Nowcast> {
+    nowcast_from_samples_with_horizon(samples, now, 105, Some(&[5, 15]))
+}
+
+/// Shared nowcast classification for providers whose dry coverage is shorter
+/// than two hours or uses another frame cadence. `steps == None` skips the
+/// regular-step check (used by CHMI's +10..+60 min archive).
+pub(crate) fn nowcast_from_samples_with_horizon(
+    samples: Vec<(DateTime<FixedOffset>, i16)>,
+    now: DateTime<Utc>,
+    dry_horizon_minutes: i64,
+    steps: Option<&[i64]>,
+) -> Option<Nowcast> {
     let current = samples.iter().rposition(|(ts, _)| ts.with_timezone(&Utc) <= now)?;
     if now.signed_duration_since(samples[current].0.with_timezone(&Utc)) > Duration::minutes(15) {
         return None;
@@ -149,14 +161,21 @@ pub fn nowcast_from_samples(samples: Vec<(DateTime<FixedOffset>, i16)>, now: Dat
         // Frames end 2 h after the newest run, and that run is up to ~9 min
         // old: "now + 2 h" is never reached. Allow the same 15 minutes the
         // current frame may be old. DWD sends 5-minute steps, GeoSphere 15.
-        let horizon = now + Duration::hours(2) - Duration::minutes(15);
-        let step = samples[current..].windows(2).next().map(|w| w[1].0 - w[0].0);
-        let regular = matches!(step, Some(d) if d == Duration::minutes(5) || d == Duration::minutes(15));
-        let covered = regular
-            && samples.last()
-                .is_some_and(|(ts, _)| ts.with_timezone(&Utc) >= horizon)
-            && samples[current..].windows(2)
-                .all(|w| Some(w[1].0 - w[0].0) == step);
+        let horizon = now + Duration::minutes(dry_horizon_minutes);
+        let covered = match steps {
+            None => samples.last().is_some_and(|(ts, _)| ts.with_timezone(&Utc) >= horizon),
+            Some(allowed) => {
+                let step = samples[current..].windows(2).next().map(|w| w[1].0 - w[0].0);
+                let regular = step.is_some_and(|d| {
+                    allowed.iter().any(|m| d == Duration::minutes(*m))
+                });
+                regular
+                    && samples.last()
+                        .is_some_and(|(ts, _)| ts.with_timezone(&Utc) >= horizon)
+                    && samples[current..].windows(2)
+                        .all(|w| Some(w[1].0 - w[0].0) == step)
+            }
+        };
         return covered.then_some(Nowcast::Dry);
     };
 
@@ -686,7 +705,7 @@ fn inverse_stereographic(x_m: f64, y_m: f64) -> (f64, f64) {
     (phi.to_degrees(), LON0 + (x_m - X0).atan2(-(y_m - Y0)).to_degrees())
 }
 
-fn mercator_xy(lat: f64, lon: f64) -> (f64, f64) {
+pub(crate) fn mercator_xy(lat: f64, lon: f64) -> (f64, f64) {
     let lat = lat.clamp(-85.0511287798, 85.0511287798).to_radians();
     ((lon + 180.0) / 360.0, 0.5 - (lat.tan() + 1.0 / lat.cos()).ln() / (2.0 * std::f64::consts::PI))
 }

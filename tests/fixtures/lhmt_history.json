@@ -1,0 +1,68 @@
+{
+  "station": {
+    "code": "vilniaus-ams",
+    "name": "Vilniaus AMS",
+    "coordinates": {
+      "latitude": 54.625992,
+      "longitude": 25.107064
+    }
+  },
+  "observations": [
+    {
+      "observationTimeUtc": "2026-12-16 00:00:00",
+      "airTemperature": -1.3,
+      "feelsLikeTemperature": -5.4,
+      "windSpeed": 3.4,
+      "windGust": 6.3,
+      "windDirection": 206,
+      "cloudCover": 100,
+      "seaLevelPressure": 1018.1,
+      "relativeHumidity": 98,
+      "precipitation": 0,
+      "snowDepth": 16,
+      "conditionCode": "freezing-rain"
+    },
+    {
+      "observationTimeUtc": "2026-12-16 01:00:00",
+      "airTemperature": -0.9,
+      "feelsLikeTemperature": -4.6,
+      "windSpeed": 3,
+      "windGust": 6.5,
+      "windDirection": 211,
+      "cloudCover": 100,
+      "seaLevelPressure": 1018.1,
+      "relativeHumidity": 98,
+      "precipitation": 0,
+      "snowDepth": 16,
+      "conditionCode": "freezing-rain"
+    },
+    {
+      "observationTimeUtc": "2026-12-16 02:00:00",
+      "airTemperature": -0.6,
+      "feelsLikeTemperature": -4.1,
+      "windSpeed": 2.8,
+      "windGust": 5.1,
+      "windDirection": 207,
+      "cloudCover": 100,
+      "seaLevelPressure": 1018.1,
+      "relativeHumidity": 99,
+      "precipitation": 0,
+      "snowDepth": 16,
+      "conditionCode": "freezing-rain"
+    },
+    {
+      "observationTimeUtc": "2026-12-16 03:00:00",
+      "airTemperature": -0.3,
+      "feelsLikeTemperature": -3.5,
+      "windSpeed": 2.6,
+      "windGust": 4.7,
+      "windDirection": 202,
+      "cloudCover": 100,
+      "seaLevelPressure": 1018.1,
+      "relativeHumidity": 99,
+      "precipitation": 0,
+      "snowDepth": 16,
+      "conditionCode": "snow-showers"
+    }
+  ]
+}

@@ -396,6 +396,7 @@ pub struct MapSection {
     map_layer_gen: Rc<Cell<u64>>,
     map_layer_cache: Rc<RefCell<MapLayerCache>>,
     map_layer_toggle: gtk::ToggleButton,
+    layer_btn: gtk::MenuButton,
     map_layer_credit: gtk::Label,
     settings: Settings,
     current_frame: Rc<Cell<Option<usize>>>,
@@ -413,6 +414,7 @@ pub struct MapSection {
     coverage_note: gtk::Widget,
     storms: Rc<RefCell<StormData>>,
     warnings: Rc<RefCell<WarningMap>>,
+    warning_expiry_timer: Rc<RefCell<Option<glib::SourceId>>>,
     storm_bucket: Rc<Cell<Option<i64>>>,
     radar_available: Rc<Cell<bool>>,
     marker_layer: Rc<RefCell<Option<shumate::MarkerLayer>>>,
@@ -425,6 +427,8 @@ pub struct MapSection {
     timer: Rc<RefCell<Option<glib::SourceId>>>,
     grids: Rc<RefCell<Vec<RadarFrameData>>>,
     timestamps: Rc<RefCell<Vec<String>>>,
+    /// The user moved the frame slider by hand: keep that frame across updates.
+    user_frame: Rc<Cell<bool>>,
     units: Units,
     handler_ids: Rc<RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>>,
     dark: Rc<Cell<Option<bool>>>,
@@ -697,10 +701,8 @@ impl MapSection {
         map_overlay.add_overlay(&storm_area);
         map_overlay.set_measure_overlay(&storm_area, false);
 
-        // Layer switcher floats above the map.
-        let layer_bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-        layer_bar.set_halign(gtk::Align::Start);
-
+        // Layer button floats bottom-left above the map and opens a native
+        // popover with the available layer toggles.
         let rain_toggle = layer_toggle("rain-symbolic", &tr("Rain"), true);
         rain_toggle.connect_toggled({
             let radar_area = radar_area.clone();
@@ -731,20 +733,36 @@ impl MapSection {
         let map_layer_tip = tr("Satellite imagery from DWD GeoServer");
         map_layer_toggle.set_tooltip_text(Some(&map_layer_tip));
 
-        layer_bar.append(&rain_toggle);
-        layer_bar.append(&storm_toggle);
-        layer_bar.append(&warn_toggle);
-        layer_bar.append(&map_layer_toggle);
-        // Floating above the map keeps the controls where the eye already is.
-        let layer_wrap = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        layer_wrap.add_css_class("map-layers");
-        layer_wrap.set_halign(gtk::Align::Start);
-        layer_wrap.set_valign(gtk::Align::Start);
-        layer_wrap.set_margin_start(12);
-        layer_wrap.set_margin_top(12);
-        layer_wrap.append(&layer_bar);
-        map_overlay.add_overlay(&layer_wrap);
-        map_overlay.set_measure_overlay(&layer_wrap, false);
+        let layer_popover_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        layer_popover_box.set_margin_top(6);
+        layer_popover_box.set_margin_bottom(6);
+        layer_popover_box.set_margin_start(6);
+        layer_popover_box.set_margin_end(6);
+        layer_popover_box.append(&rain_toggle);
+        layer_popover_box.append(&storm_toggle);
+        layer_popover_box.append(&warn_toggle);
+        layer_popover_box.append(&map_layer_toggle);
+
+        let layer_popover = gtk::Popover::new();
+        layer_popover.set_has_arrow(true);
+        layer_popover.set_child(Some(&layer_popover_box));
+
+        let layer_btn = gtk::MenuButton::new();
+        layer_btn.set_icon_name("layers-symbolic");
+        layer_btn.add_css_class("osd");
+        layer_btn.add_css_class("circular");
+        // MenuButton sets the popover direction from its arrow direction.
+        layer_btn.set_direction(gtk::ArrowType::Up);
+        layer_btn.set_popover(Some(&layer_popover));
+        let layer_label = tr("Map layers");
+        layer_btn.set_tooltip_text(Some(&layer_label));
+        layer_btn.update_property(&[gtk::accessible::Property::Label(&layer_label)]);
+        layer_btn.set_halign(gtk::Align::Start);
+        layer_btn.set_valign(gtk::Align::End);
+        layer_btn.set_margin_start(12);
+        layer_btn.set_margin_bottom(12);
+        map_overlay.add_overlay(&layer_btn);
+        map_overlay.set_measure_overlay(&layer_btn, false);
 
         // Map controls sit above the radar/warning overlays so rain never tints them.
 
@@ -805,9 +823,9 @@ impl MapSection {
         let scale = shumate::Scale::new(Some(&viewport));
         scale.set_unit(shumate::Unit::Metric);
         scale.set_halign(gtk::Align::Start);
-        scale.set_valign(gtk::Align::End);
+        scale.set_valign(gtk::Align::Start);
         scale.set_margin_start(12);
-        scale.set_margin_bottom(12);
+        scale.set_margin_top(12);
         map_overlay.add_overlay(&scale);
         map_overlay.set_measure_overlay(&scale, false);
 
@@ -853,7 +871,7 @@ impl MapSection {
                     let Some(map_widget) = map_widget.upgrade() else { return; };
                     let (lat, lon) = vp.widget_coords_to_location(&map_widget, x, y);
                     let guard = warnings.borrow();
-                    let Some(hit) = guard.hit_test(lat, lon) else { return };
+                    let Some(hit) = guard.hit_test_at(lat, lon, chrono::Utc::now()) else { return };
                     if let Some(old) = active_popover.borrow_mut().take() {
                         old.popdown();
                         old.unparent();
@@ -967,8 +985,10 @@ impl MapSection {
         section.content.append(&attribution);
 
         let marker_layer: Rc<RefCell<Option<shumate::MarkerLayer>>> = Rc::new(RefCell::new(None));
+        let warning_expiry_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
         let playing = Rc::new(Cell::new(false));
         let autoplay = Rc::new(Cell::new(false));
+        let user_frame = Rc::new(Cell::new(false));
         let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
         let handler_ids: Rc<RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>> =
             Rc::new(RefCell::new(Vec::new()));
@@ -982,6 +1002,7 @@ impl MapSection {
                 map_layer: map_layer.clone(), map_layer_gen: map_layer_gen.clone(),
                 map_layer_cache: map_layer_cache.clone(),
                 map_layer_toggle: map_layer_toggle.clone(),
+                layer_btn: layer_btn.clone(),
                 map_layer_credit: map_layer_credit.clone(),
                 settings: settings.clone(),
                 current_frame: current_frame.clone(), data_gen: data_gen.clone(),
@@ -993,12 +1014,14 @@ impl MapSection {
                 legend_storm: legend_storm.clone(), legend_area: legend_area.clone(),
                 legend_warn: legend_warn.clone(), coverage_note: coverage_note.clone(),
                 storms: storms.clone(), warnings: warnings.clone(),
+                warning_expiry_timer: warning_expiry_timer.clone(),
                 storm_bucket: storm_bucket.clone(),
                 radar_available: radar_available.clone(),
                 marker_layer: marker_layer.clone(),
                 slider: slider.clone(), play_btn: play_btn.clone(),
                 time_btn: time_btn.clone(), time_label: time_label.clone(),
                 playing: playing.clone(), autoplay: autoplay.clone(), timer: timer.clone(),
+                user_frame: user_frame.clone(),
                 grids: grids.clone(), timestamps: timestamps.clone(), units,
                 handler_ids: handler_ids.clone(),
                 dark: dark.clone(), style_gen: style_gen.clone(), cache_dir: cache_dir.clone(),
@@ -1017,6 +1040,8 @@ impl MapSection {
             let id = slider.connect_change_value({
                 let this = this.clone();
                 move |_, _, _| {
+                    // A hand-picked frame must survive the next data update.
+                    this.user_frame.set(true);
                     this.set_playing(false);
                     glib::Propagation::Proceed
                 }
@@ -1055,13 +1080,14 @@ impl MapSection {
             section, map, viewport, tile_source, base_layer,
             radar_area, radar_cache, current_frame, data_gen,
             map_layer_area, map_layer, map_layer_gen, map_layer_cache,
-            map_layer_toggle, map_layer_credit, settings: settings.clone(),
+            map_layer_toggle, layer_btn, map_layer_credit, settings: settings.clone(),
             warnings_area, storm_area, rain_toggle, storm_toggle, warn_toggle,
             playbar: playbar_wrap.clone().upcast(),
             legend_intensity, legend_storm, legend_area,
             legend_warn, coverage_note,
-            storms, warnings, storm_bucket, radar_available, marker_layer,
+            storms, warnings, warning_expiry_timer, storm_bucket, radar_available, marker_layer,
             slider, play_btn, time_btn, time_label, playing, autoplay, timer, grids, timestamps, units,
+            user_frame,
             handler_ids, dark, style_gen, cache_dir, location, recenter_btn,
         };
         let toggle_id = section.map_layer_toggle.connect_toggled({
@@ -1079,6 +1105,9 @@ impl MapSection {
             object.disconnect(id);
         }
         if let Some(id) = self.timer.borrow_mut().take() {
+            id.remove();
+        }
+        if let Some(id) = self.warning_expiry_timer.borrow_mut().take() {
             id.remove();
         }
         self.current_frame.set(None);
@@ -1227,6 +1256,10 @@ impl MapSection {
             return;
         }
         self.playing.set(on);
+        if on {
+            // Playback follows "now" again; a hand-picked frame is no longer kept.
+            self.user_frame.set(false);
+        }
         self.play_btn.set_icon_name(if on { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" });
         self.play_btn.set_tooltip_text(Some(&tr(if on { "Pause" } else { "Play" })));
         if on {
@@ -1311,6 +1344,7 @@ impl MapSection {
     /// timeline), rain toggle, intensity legend and radar-coverage note only
     /// appear with radar; warning polygons and lightning work without it.
     pub fn set_layers_available(&self, radar: bool, warnings: bool, storms: bool, map_layers: bool) {
+        self.layer_btn.set_visible(radar || warnings || storms || map_layers);
         self.radar_available.set(radar);
         self.map_layer_toggle.set_visible(map_layers);
         if !map_layers {
@@ -1353,11 +1387,15 @@ impl MapSection {
     pub fn update_warnings(&self, data: WarningMap) {
         *self.warnings.borrow_mut() = data;
         self.warnings_area.queue_draw();
+        schedule_warning_expiry(&self.warnings, &self.warnings_area, &self.warning_expiry_timer);
     }
 
     /// frames: (timestamp, frame) pairs, already decoded on a worker thread.
     pub fn update(&self, frames: Vec<(String, RadarFrameData)>) {
         let first = self.grids.borrow().is_empty();
+        // Remember the frame on screen: a hand-picked frame must survive the update
+        // even though the rolling window shifts every timestamp's index.
+        let previous_ts = self.timestamps.borrow().get(self.slider.value() as usize).cloned();
         let (timestamps, grids): (Vec<String>, Vec<RadarFrameData>) = frames.into_iter().unzip();
         *self.grids.borrow_mut() = grids;
         *self.timestamps.borrow_mut() = timestamps;
@@ -1365,6 +1403,7 @@ impl MapSection {
 
         let n = self.grids.borrow().len();
         if n == 0 {
+            self.user_frame.set(false);
             self.set_playing(false);
             self.slider.set_sensitive(false);
             self.play_btn.set_sensitive(false);
@@ -1396,7 +1435,20 @@ impl MapSection {
 
         let auto_start = first && self.autoplay.get() && n > 1;
         if !self.playing.get() {
-            let start = if auto_start { 0 } else { idx };
+            // Keep the timestamp the user picked; fall back to "now" when it
+            // has dropped out of the window.
+            let picked = if first || !self.user_frame.get() {
+                None
+            } else {
+                previous_ts.as_deref().and_then(|ts| {
+                    self.timestamps.borrow().iter().position(|t| t == ts)
+                })
+            };
+            if picked.is_none() {
+                // The picked frame aged out of the window: follow "now" again.
+                self.user_frame.set(false);
+            }
+            let start = picked.unwrap_or(if auto_start { 0 } else { idx });
             if self.slider.value() as usize == start {
                 self.select_frame(start);
             } else {
@@ -1435,6 +1487,7 @@ impl MapSection {
 
     /// Stop playback and thumb the slider to the frame closest to now.
     fn jump_to_now(&self) {
+        self.user_frame.set(false);
         self.set_playing(false);
         let Some(idx) = now_frame_index(&self.timestamps.borrow(), chrono::Utc::now()) else {
             return;
@@ -1508,6 +1561,43 @@ fn draw_rings(
     let _ = cr.stroke();
 }
 
+fn next_warning_expiry(
+    warnings: &WarningMap,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    warnings.areas.iter()
+        .filter_map(|warning| warning.expires.as_deref().and_then(crate::api::parse_ts))
+        .map(|ts| ts.with_timezone(&chrono::Utc))
+        .filter(|ts| *ts > now)
+        .min()
+}
+
+fn schedule_warning_expiry(
+    warnings: &Rc<RefCell<WarningMap>>,
+    area: &gtk::DrawingArea,
+    slot: &Rc<RefCell<Option<glib::SourceId>>>,
+) {
+    if let Some(id) = slot.borrow_mut().take() {
+        id.remove();
+    }
+    let now = chrono::Utc::now();
+    let Some(next) = next_warning_expiry(&warnings.borrow(), now) else { return; };
+    let delay = ((next - now).num_milliseconds().max(0) as u64 + 250)
+        .min(24u64 * 3600 * 1000);
+    let area = area.clone();
+    let slot_for_callback = slot.clone();
+    let warnings = warnings.clone();
+    let id = glib::timeout_add_local_once(
+        std::time::Duration::from_millis(delay),
+        move || {
+            area.queue_draw();
+            *slot_for_callback.borrow_mut() = None;
+            schedule_warning_expiry(&warnings, &area, &slot_for_callback);
+        },
+    );
+    *slot.borrow_mut() = Some(id);
+}
+
 fn draw_warnings(
     area: &gtk::DrawingArea,
     cr: &gtk::cairo::Context,
@@ -1524,7 +1614,11 @@ fn draw_warnings(
     cr.set_line_join(gtk::cairo::LineJoin::Round);
     cr.set_line_width(1.5);
 
+    let now = chrono::Utc::now();
     for warn in &warnings.areas {
+        if warn.is_expired(now) {
+            continue;
+        }
         let (r, g, b) = warn.color;
         for poly in &warn.polygons {
             let (min_lat, max_lat, min_lon, max_lon) = poly.bbox;
@@ -1572,10 +1666,14 @@ fn warning_popover(area: &WarningArea, units: Units) -> gtk::Popover {
     title.set_max_width_chars(38);
     box_.append(&title);
 
-    if let Some(exp) = area.expires.as_deref().and_then(crate::api::parse_ts) {
-        use chrono::Datelike;
-        let time = format!("{} {}", super::weekday_short(exp.weekday()), units.clock(&exp));
-        let valid = gtk::Label::new(Some(&tr_fmt("until {time}", &[("time", &time)])));
+    let validity = regenschirm_core::alerts::validity_text_at(
+        area.onset.as_deref(),
+        area.expires.as_deref(),
+        &units,
+        chrono::Utc::now(),
+    );
+    if !validity.is_empty() {
+        let valid = gtk::Label::new(Some(&validity));
         valid.add_css_class("caption");
         valid.add_css_class("dim-label");
         valid.set_xalign(0.0);
@@ -1730,18 +1828,26 @@ fn layer_toggle(icon: &str, label: &str, active: bool) -> gtk::ToggleButton {
     let toggle = gtk::ToggleButton::new();
     toggle.set_active(active);
     toggle.add_css_class("flat");
-    toggle.add_css_class("map-layer-toggle");
+    toggle.add_css_class("map-layer-row");
+    toggle.set_hexpand(true);
     toggle.set_tooltip_text(Some(label));
     toggle.update_property(&[gtk::accessible::Property::Label(label)]);
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let img = gtk::Image::from_icon_name(icon);
-    img.set_pixel_size(14);
+    img.set_pixel_size(16);
     img.set_valign(gtk::Align::Center);
     let text = gtk::Label::new(Some(label));
-    text.add_css_class("caption");
+    text.set_xalign(0.0);
+    text.set_hexpand(true);
+    let check = gtk::Image::from_icon_name("object-select-symbolic");
+    check.set_pixel_size(16);
+    check.set_valign(gtk::Align::Center);
+    check.set_visible(active);
     row.append(&img);
     row.append(&text);
+    row.append(&check);
     toggle.set_child(Some(&row));
+    toggle.connect_toggled(move |b| check.set_visible(b.is_active()));
     toggle
 }
 
@@ -1957,6 +2063,40 @@ mod tests {
             serde_json::json!(["linear"])
         );
         assert_eq!(parsed["layers"][0]["paint"]["line-width"][2], serde_json::json!(["zoom"]));
+    }
+
+    #[test]
+    fn warning_expiry_moves_to_the_next_warning() {
+        let area = |expires: &str| WarningArea {
+            event: "Wind".into(),
+            severity: "moderate".into(),
+            color: (1.0, 0.8, 0.0),
+            headline: "Wind".into(),
+            description: String::new(),
+            instruction: None,
+            onset: None,
+            expires: Some(expires.into()),
+            polygons: Vec::new(),
+            hit_iso: None,
+            hit_emma_ids: Vec::new(),
+        };
+        let warnings = WarningMap { areas: vec![
+            area("2026-12-17T10:02:00+00:00"),
+            area("2026-12-17T10:01:00+00:00"),
+            area("2026-12-17T09:59:00+00:00"),
+        ]};
+        let at = |value: &str| {
+            chrono::DateTime::parse_from_rfc3339(value).unwrap().with_timezone(&chrono::Utc)
+        };
+        assert_eq!(
+            next_warning_expiry(&warnings, at("2026-12-17T10:00:00+00:00")),
+            Some(at("2026-12-17T10:01:00+00:00")),
+        );
+        assert_eq!(
+            next_warning_expiry(&warnings, at("2026-12-17T10:01:30+00:00")),
+            Some(at("2026-12-17T10:02:00+00:00")),
+        );
+        assert_eq!(next_warning_expiry(&warnings, at("2026-12-17T10:02:00+00:00")), None);
     }
 
     #[test]

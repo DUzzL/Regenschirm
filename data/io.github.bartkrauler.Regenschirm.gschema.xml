@@ -147,6 +147,11 @@
       <default>"minor"</default>
       <summary>Minimum severity for weather warning notifications</summary>
     </key>
+    <key name="notify-saved-places" type="b">
+      <default>false</default>
+      <summary>Also notify about weather warnings at saved places</summary>
+      <description>Opt-in: check saved places at least 2 km away from the current location for new warnings and civil-protection alerts.</description>
+    </key>
     <key name="notify-rain" type="b">
       <default>false</default>
       <summary>Notify when rain starts within the next hour</summary>

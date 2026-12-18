@@ -621,6 +621,7 @@ fn alert_from_feature(f: &serde_json::Value, lat: f64, lon: f64) -> Option<crate
         external_id: Some(id_str),
         area_desc: get_str("areaDesc"),
         sender_name: get_str("senderName"),
+        url: None,
         is_cancel: false,
     })
 }
@@ -656,9 +657,12 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
             headline: get_str("headline").unwrap_or_default(),
             description: get_str("description").unwrap_or_default(),
             instruction: get_str("instruction"),
+            onset: None,
             expires: get_str("ends").or_else(|| get_str("expires"))
                 .map(|ts| crate::provider::to_local_rfc3339(&ts, ProviderId::Nws, lat, lon)),
             polygons: polys,
+            hit_iso: None,
+            hit_emma_ids: Vec::new(),
         });
     }
     areas.sort_by_key(|a| crate::alerts::severity_rank(Some(&a.severity)));

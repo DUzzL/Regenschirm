@@ -481,6 +481,7 @@ fn alert_from_feature_lang(f: &Value, lat: f64, lon: f64, fr: bool) -> Option<cr
         external_id: Some(fid),
         area_desc: localized_field(p, "feature_name", fr),
         sender_name: Some("Environment Canada".to_string()),
+        url: None,
         is_cancel: false,
     })
 }
@@ -529,9 +530,12 @@ fn warning_map_from_features(features: &[Value], lat: f64, lon: f64, fr: bool) -
             headline: localized_field(p, "alert_short_name", fr).unwrap_or_default(),
             description: localized_field(p, "alert_text", fr).unwrap_or_default(),
             instruction: None,
+            onset: None,
             expires: get_str("expiration_datetime")
                 .map(|ts| crate::provider::to_local_rfc3339(&ts, ProviderId::Eccc, lat, lon)),
             polygons: polys,
+            hit_iso: None,
+            hit_emma_ids: Vec::new(),
         });
     }
     areas.sort_by_key(|a| crate::alerts::severity_rank(Some(&a.severity)));
@@ -582,7 +586,7 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
     let rec = |hour: u32, temp: Option<f64>, precip: Option<f64>| WeatherRecord {
         timestamp: crate::provider::local_stamp(date, hour, off),
         temperature: temp,
-        precipitation: precip.or(Some(0.0)),
+        precipitation: precip,
         precipitation_probability: None,
         relative_humidity: None,
         condition: None,
