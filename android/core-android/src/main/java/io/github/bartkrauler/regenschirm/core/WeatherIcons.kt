@@ -2,6 +2,12 @@ package io.github.bartkrauler.regenschirm.core
 
 import uniffi.regenschirm_ffi.FfiMetricKind
 
+/** `#rrggbb` to packed `0xRRGGBB`, or null for malformed input. Shared by phone and watch. */
+fun parseHexRgb(hex: String?): Int? {
+    if (hex.isNullOrBlank() || hex.length != 7 || !hex.startsWith("#")) return null
+    return hex.substring(1).toIntOrNull(16)
+}
+
 fun weatherIconRes(icon: String?): Int = when (icon) {
     "clear-day" -> R.drawable.ic_regenschirm_clear_day
     "clear-night" -> R.drawable.ic_regenschirm_clear_night

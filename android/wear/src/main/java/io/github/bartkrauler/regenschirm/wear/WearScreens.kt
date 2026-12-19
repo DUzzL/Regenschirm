@@ -9,9 +9,11 @@ import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,20 +31,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -53,52 +56,60 @@ import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
-import androidx.wear.compose.foundation.pager.HorizontalPager
-import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.foundation.requestFocusOnHierarchyActive
-import androidx.wear.compose.material3.AnimatedPage
+import androidx.wear.compose.foundation.rotary.RotaryScrollableBehavior
+import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.Card
-import androidx.wear.compose.material3.CircularProgressIndicator
-import androidx.wear.compose.material3.HorizontalPageIndicator
-import androidx.wear.compose.material3.HorizontalPagerScaffold
+import androidx.wear.compose.material3.CardDefaults
+import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.PagerScaffoldDefaults
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SwipeToDismissBox
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeText
-import io.github.bartkrauler.regenschirm.core.conditionMsgid
 import io.github.bartkrauler.regenschirm.core.metricIconRes
 import io.github.bartkrauler.regenschirm.core.weatherIconRes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.regenschirm_ffi.FfiAppSettings
 import uniffi.regenschirm_ffi.FfiDashboardSnapshot
 import uniffi.regenschirm_ffi.FfiMetricKind
 import uniffi.regenschirm_ffi.FfiReport
 
-internal enum class WearPage { Now, Hourly, Daily, Measurements, Radar, History, Settings }
+internal enum class WearRoute { Home, Hourly, Daily, Radar, Measurements, History, Settings }
 
 private sealed interface WearOverlay {
     data object Warnings : WearOverlay
+    data object Report : WearOverlay
     data class TileDetail(val kind: FfiMetricKind) : WearOverlay
+}
+
+@Composable
+private fun DismissibleRoute(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    SwipeToDismissBox(onDismissed = onDismiss) {
+        content()
+    }
 }
 
 @Composable
 fun RegenschirmWearApp(viewModel: WearViewModel) {
     val state by viewModel.state.collectAsState()
+    // Derived reads keep the root from recomposing for history/radar updates.
+    val snapshot by remember { derivedStateOf { state.snapshot } }
+    val loading by remember { derivedStateOf { state.loading } }
+    val refreshing by remember { derivedStateOf { state.refreshing } }
+    val locationMode by remember { derivedStateOf { state.settings?.locationMode } }
     // Ask for location only when automatic location is used, never in city mode.
     val context = LocalContext.current
     val locationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted -> if (granted) viewModel.onPermissionGranted() }
-    LaunchedEffect(state.settings?.locationMode) {
-        val mode = state.settings?.locationMode ?: return@LaunchedEffect
+    LaunchedEffect(locationMode) {
+        val mode = locationMode ?: return@LaunchedEffect
         val granted = ContextCompat.checkSelfPermission(
             context, Manifest.permission.ACCESS_COARSE_LOCATION,
         ) == PackageManager.PERMISSION_GRANTED
@@ -106,204 +117,71 @@ fun RegenschirmWearApp(viewModel: WearViewModel) {
             locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
     }
-    val snapshot = state.snapshot
-    val caps = snapshot?.capabilities
-    val pages = WearPage.entries.filter { page ->
-        when (page) {
-            WearPage.Radar -> caps?.radar ?: true
-            WearPage.History -> caps?.history ?: true
-            else -> true
-        }
-    }
-    val pagerState = rememberPagerState(pageCount = { pages.size })
-    val scope = rememberCoroutineScope()
+    var route by remember { mutableStateOf(WearRoute.Home) }
     var overlay by remember { mutableStateOf<WearOverlay?>(null) }
+    val openRoute = remember { { next: WearRoute -> route = next } }
+    val showWarnings = remember { { overlay = WearOverlay.Warnings } }
+    val showReport = remember { { overlay = WearOverlay.Report } }
 
-    BackHandler(enabled = overlay != null) { overlay = null }
+    BackHandler(enabled = overlay != null || route != WearRoute.Home) {
+        if (overlay != null) overlay = null else route = WearRoute.Home
+    }
 
-    MaterialTheme {
+    MaterialTheme(colorScheme = WearColorScheme) {
         AppScaffold(timeText = { TimeText() }) {
-            HorizontalPagerScaffold(
-                pagerState = pagerState,
-                pageIndicator = {
-                    // The full-bleed radar reads better without dots over its controls.
-                    if (overlay == null && pages.getOrNull(pagerState.currentPage) != WearPage.Radar) {
-                        HorizontalPageIndicator(pagerState = pagerState)
-                    }
-                },
-            ) {
-                HorizontalPager(
-                    state = pagerState,
-                    flingBehavior = PagerScaffoldDefaults.snapWithSpringFlingBehavior(
-                        state = pagerState,
-                    ),
-                ) { page ->
-                    AnimatedPage(pageIndex = page, pagerState = pagerState) {
-                        when (pages.getOrElse(page) { WearPage.Now }) {
-                            WearPage.Now -> NowPage(
-                                viewModel = viewModel,
-                                snapshot = snapshot,
-                                loading = state.loading,
-                                onWarnings = { overlay = WearOverlay.Warnings },
-                            )
-                            WearPage.Hourly -> HourlyPage(viewModel, snapshot)
-                            WearPage.Daily -> DailyPage(viewModel, snapshot)
-                            WearPage.Measurements -> MeasurementsPage(
-                                viewModel = viewModel,
-                                snapshot = snapshot,
-                                onTile = { overlay = WearOverlay.TileDetail(it) },
-                            )
-                            WearPage.Radar -> RadarPage(
-                                viewModel = viewModel,
-                                isActive = pagerState.settledPage == page,
-                            )
-                            WearPage.History -> HistoryPage(
-                                viewModel = viewModel,
-                                isActive = pagerState.settledPage == page,
-                            )
-                            WearPage.Settings -> SettingsPage(viewModel) {
-                                scope.launch {
-                                    pagerState.animateScrollToPage(pages.indexOf(WearPage.Now).coerceAtLeast(0))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            overlay?.let { current ->
-                when (current) {
+            val currentOverlay = overlay
+            if (currentOverlay != null) {
+                when (currentOverlay) {
                     WearOverlay.Warnings -> WarningsOverlay(
                         viewModel = viewModel,
                         snapshot = snapshot,
+                        reportOnly = false,
+                    ) { overlay = null }
+                    WearOverlay.Report -> WarningsOverlay(
+                        viewModel = viewModel,
+                        snapshot = snapshot,
+                        reportOnly = true,
                     ) { overlay = null }
                     is WearOverlay.TileDetail -> TileDetailOverlay(
                         viewModel = viewModel,
-                        kind = current.kind,
+                        kind = currentOverlay.kind,
                     ) { overlay = null }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NowPage(
-    viewModel: WearViewModel,
-    snapshot: FfiDashboardSnapshot?,
-    loading: Boolean,
-    onWarnings: () -> Unit,
-) {
-    val listState = rememberScalingLazyListState()
-    ScreenScaffold(scrollState = listState) { contentPadding ->
-        ScalingLazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = contentPadding,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            if (loading && snapshot == null) {
-                item { CircularProgressIndicator() }
-            } else if (snapshot == null) {
-                item {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = viewModel.tr("Could not load current weather"),
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(onClick = { viewModel.refresh() }) {
-                            Text(viewModel.tr("Refresh"))
-                        }
-                    }
-                }
             } else {
-                item {
-                    ListHeader {
-                        Text(snapshot.place.ifBlank { viewModel.tr("Automatic") })
+                when (route) {
+                    WearRoute.Home -> WearHomePage(
+                        viewModel = viewModel,
+                        snapshot = snapshot,
+                        loading = loading,
+                        refreshing = refreshing,
+                        onOpen = openRoute,
+                        onWarnings = showWarnings,
+                        onReport = showReport,
+                    )
+                    WearRoute.Hourly -> DismissibleRoute({ route = WearRoute.Home }) {
+                        HourlyPage(viewModel, snapshot)
                     }
-                }
-                item {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Image(
-                                painter = painterResource(weatherIconRes(snapshot.icon)),
-                                contentDescription = null,
-                                modifier = Modifier.size(32.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = snapshot.tempText ?: "–",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        snapshot.condition?.let {
-                            Text(
-                                text = viewModel.tr(conditionMsgid(it)),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
+                    WearRoute.Daily -> DismissibleRoute({ route = WearRoute.Home }) {
+                        DailyPage(viewModel, snapshot)
                     }
-                }
-                val activeAlerts = snapshot.alerts.filterNot { it.isCancel }
-                val warning = activeAlerts.firstOrNull()
-                if (warning != null) {
-                    item {
-                        Card(onClick = onWarnings, modifier = Modifier.fillMaxWidth()) {
-                            Column {
-                                Text(
-                                    text = "⚠ ${warning.event.ifBlank { warning.headline }}",
-                                    color = MaterialTheme.colorScheme.error,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                if (activeAlerts.size > 1) {
-                                    Text(
-                                        text = "+${activeAlerts.size - 1}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                }
-                            }
-                        }
+                    WearRoute.Radar -> DismissibleRoute({ route = WearRoute.Home }) {
+                        RadarPage(viewModel)
                     }
-                } else {
-                    item {
-                        Card(onClick = onWarnings, modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = viewModel.tr("Weather report"),
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                        }
+                    WearRoute.Measurements -> DismissibleRoute({ route = WearRoute.Home }) {
+                        MeasurementsPage(
+                            viewModel = viewModel,
+                            snapshot = snapshot,
+                            onTile = { overlay = WearOverlay.TileDetail(it) },
+                        )
                     }
-                }
-                item {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        snapshot.feelsLikeText?.let { feels ->
-                            Text(text = viewModel.tr("Feels like {temp}").replace("{temp}", feels))
-                        }
-                        val minMax = listOfNotNull(snapshot.todayMinText, snapshot.todayMaxText)
-                        if (minMax.size == 2) {
-                            Text(text = "${snapshot.todayMaxText} / ${snapshot.todayMinText}")
-                        }
-                        val wind = listOfNotNull(snapshot.windText, snapshot.gustText?.let { "($it)" })
-                            .joinToString(" ")
-                        if (wind.isNotBlank()) Text(text = wind)
+                    WearRoute.History -> DismissibleRoute({ route = WearRoute.Home }) {
+                        HistoryPage(viewModel)
                     }
-                }
-                if (!snapshot.rainNowcast.isNullOrBlank() || !snapshot.stormNowcast.isNullOrBlank()) {
-                    item {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            snapshot.rainNowcast?.let { Text(it) }
-                            snapshot.stormNowcast?.let { Text(it) }
-                        }
-                    }
-                }
-                item {
-                    Button(onClick = { viewModel.refresh() }) {
-                        Text(viewModel.tr("Refresh"))
+                    WearRoute.Settings -> DismissibleRoute({ route = WearRoute.Home }) {
+                        SettingsPage(viewModel) { route = WearRoute.Home }
                     }
                 }
             }
-            item { Spacer(modifier = Modifier.height(24.dp)) }
         }
     }
 }
@@ -456,18 +334,72 @@ private fun MeasurementsPage(
                 item { Text(viewModel.tr("No data")) }
             } else {
                 items(tiles) { tile ->
-                    Card(onClick = { onTile(tile.kind) }, modifier = Modifier.fillMaxWidth()) {
+                    val baseColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    val tone = remember(tile.toneHex) { tileToneColor(tile) }
+                    val background = remember(tile.toneHex, tile.toneAlpha, baseColor) {
+                        tileContainerColor(tile, baseColor)
+                    }
+                    val accent = tone ?: MaterialTheme.colorScheme.primary
+                    Card(
+                        onClick = { onTile(tile.kind) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = background,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = tone?.copy(alpha = 0.45f)
+                                ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        ),
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Image(
-                                painter = painterResource(metricIconRes(tile.kind)),
-                                contentDescription = null,
-                                modifier = Modifier.size(24.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(text = tile.title, style = MaterialTheme.typography.bodySmall)
-                                Text(text = tile.value, fontWeight = FontWeight.Bold)
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .background(accent.copy(alpha = 0.16f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(metricIconRes(tile.kind)),
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tile.title,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = tile.value,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                tile.sub?.takeIf { it.isNotBlank() }?.let { sub ->
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "\u203A",
+                                fontSize = 20.sp,
+                                lineHeight = 20.sp,
+                                color = accent,
+                            )
                         }
                     }
                 }
@@ -593,13 +525,13 @@ private fun TileDetailOverlay(
 }
 
 @Composable
-private fun HistoryPage(viewModel: WearViewModel, isActive: Boolean) {
+private fun HistoryPage(viewModel: WearViewModel) {
     val listState = rememberScalingLazyListState()
     val state by viewModel.state.collectAsState()
-    LaunchedEffect(isActive, state.lat, state.lon) {
+    LaunchedEffect(state.lat, state.lon) {
         // Also load without a location: the fetch fails fast and shows the
         // retry button instead of an endless "Loading…".
-        if (isActive) viewModel.loadHistoryIfNeeded()
+        viewModel.loadHistoryIfNeeded()
     }
     ScreenScaffold(scrollState = listState) { contentPadding ->
         ScalingLazyColumn(
@@ -945,6 +877,7 @@ private fun SettingsPage(viewModel: WearViewModel, onBackToStart: () -> Unit) {
 private fun WarningsOverlay(
     viewModel: WearViewModel,
     snapshot: FfiDashboardSnapshot?,
+    reportOnly: Boolean,
     onDismiss: () -> Unit,
 ) {
     val listState = rememberScalingLazyListState()
@@ -959,83 +892,101 @@ private fun WarningsOverlay(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = contentPadding,
             ) {
-                item { ListHeader { Text(viewModel.tr("Warnings")) } }
-                val alerts = snapshot?.alerts.orEmpty()
-                if (alerts.isEmpty()) {
-                    item { Text(viewModel.tr("No warnings in your region")) }
-                } else {
-                    items(alerts) { alert ->
-                        Card(onClick = {}, modifier = Modifier.fillMaxWidth()) {
-                            Column {
-                                Text(
-                                    text = if (alert.isCancel) {
-                                        viewModel.tr("All-clear")
-                                    } else {
-                                        alert.sourceLabel
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (alert.isCancel) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.error
-                                    },
-                                )
-                                alert.areaDesc?.let { area ->
-                                    Text(text = area, style = MaterialTheme.typography.labelSmall)
-                                }
-                                Text(
-                                    text = alert.headline.ifBlank { alert.event },
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
-                                if (alert.description.isNotBlank()) {
+                item {
+                    ListHeader {
+                        Text(viewModel.tr(if (reportOnly) "Weather report" else "Warnings"))
+                    }
+                }
+                if (!reportOnly) {
+                    val alerts = snapshot?.alerts.orEmpty()
+                    if (alerts.isEmpty()) {
+                        item { Text(viewModel.tr("No warnings in your region")) }
+                    } else {
+                        items(alerts) { alert ->
+                            Card(onClick = {}, modifier = Modifier.fillMaxWidth()) {
+                                Column {
                                     Text(
-                                        text = alert.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                                if (alert.instruction.isNullOrBlank().not()) {
-                                    Text(
-                                        text = alert.instruction.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                                if (alert.validity.isNotBlank()) {
-                                    Text(
-                                        text = alert.validity,
+                                        text = if (alert.isCancel) {
+                                            viewModel.tr("All-clear")
+                                        } else {
+                                            alert.sourceLabel
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
+                                        color = if (alert.isCancel) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.error
+                                        },
                                     )
-                                }
-                                alert.senderName?.let { sender ->
-                                    Text(text = sender, style = MaterialTheme.typography.labelSmall)
+                                    alert.areaDesc?.let { area ->
+                                        Text(text = area, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Text(
+                                        text = alert.headline.ifBlank { alert.event },
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    if (alert.description.isNotBlank()) {
+                                        Text(
+                                            text = alert.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                    if (alert.instruction.isNullOrBlank().not()) {
+                                        Text(
+                                            text = alert.instruction.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                    if (alert.validity.isNotBlank()) {
+                                        Text(
+                                            text = alert.validity,
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                    }
+                                    alert.senderName?.let { sender ->
+                                        Text(text = sender, style = MaterialTheme.typography.labelSmall)
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                snapshot?.reportHeadline?.let { headline ->
-                    item {
-                        Card(onClick = {}, modifier = Modifier.fillMaxWidth()) {
-                            Text(text = headline, style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    val headline = snapshot?.reportHeadline
+                    val model = report
+                    if (headline.isNullOrBlank() && model == null) {
+                        item { Text(viewModel.tr("No data")) }
+                    }
+                    headline?.takeIf { it.isNotBlank() }?.let { text ->
+                        item {
+                            Card(onClick = {}, modifier = Modifier.fillMaxWidth()) {
+                                Text(text = text, style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
                     }
-                }
-                report?.let { model ->
-                    if (model.synoptic.isNotBlank()) {
-                        item { ListHeader { Text(viewModel.tr("Synoptic situation")) } }
-                        item { Text(text = model.synoptic, style = MaterialTheme.typography.bodySmall) }
-                    }
-                    if (model.warnShort.isNotBlank()) {
-                        item { ListHeader { Text(viewModel.tr("Warnings (short term)")) } }
-                        item { Text(text = model.warnShort, style = MaterialTheme.typography.bodySmall) }
-                    }
-                    if (model.warnMedium.isNotBlank()) {
-                        item { ListHeader { Text(viewModel.tr("Warnings (medium term)")) } }
-                        item { Text(text = model.warnMedium, style = MaterialTheme.typography.bodySmall) }
-                    }
-                    items(model.forecasts) { forecast ->
-                        Column {
-                            Text(text = forecast.label, style = MaterialTheme.typography.titleSmall)
-                            Text(text = forecast.value, style = MaterialTheme.typography.bodySmall)
+                    model?.let { reportModel ->
+                        if (reportModel.synoptic.isNotBlank()) {
+                            item { ListHeader { Text(viewModel.tr("Synoptic situation")) } }
+                            item {
+                                Text(text = reportModel.synoptic, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if (reportModel.warnShort.isNotBlank()) {
+                            item { ListHeader { Text(viewModel.tr("Warnings (short term)")) } }
+                            item {
+                                Text(text = reportModel.warnShort, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if (reportModel.warnMedium.isNotBlank()) {
+                            item { ListHeader { Text(viewModel.tr("Warnings (medium term)")) } }
+                            item {
+                                Text(text = reportModel.warnMedium, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        items(reportModel.forecasts) { forecast ->
+                            Column {
+                                Text(text = forecast.label, style = MaterialTheme.typography.titleSmall)
+                                Text(text = forecast.value, style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                 }
@@ -1046,28 +997,46 @@ private fun WarningsOverlay(
 }
 
 @Composable
-private fun RadarPage(viewModel: WearViewModel, isActive: Boolean) {
+private fun RadarPage(viewModel: WearViewModel) {
     val state by viewModel.state.collectAsState()
     val frames = state.radarFrames
     var index by remember(frames) { mutableIntStateOf(initialFrameIndex(frames)) }
     var playing by remember { mutableStateOf(state.settings?.autoplay ?: false) }
     var zoom by remember { mutableStateOf(RADAR_DEFAULT_ZOOM) }
+    val focusRequester = remember { FocusRequester() }
+    val rotaryBehavior = remember {
+        object : RotaryScrollableBehavior {
+            override suspend fun kotlinx.coroutines.CoroutineScope.performScroll(
+                timestampMillis: Long,
+                delta: Float,
+                inputDeviceId: Int,
+                orientation: Orientation,
+            ) {
+                zoom = nextRadarZoom(zoom, delta)
+            }
+        }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, state.settings?.autoplay) {
+        val autoplay = state.settings?.autoplay ?: false
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) playing = false
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> playing = false
+                Lifecycle.Event.ON_RESUME -> playing = autoplay
+                else -> Unit
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(isActive, state.settings?.autoplay) {
-        playing = isActive && (state.settings?.autoplay ?: false)
+    LaunchedEffect(state.settings?.autoplay) {
+        playing = state.settings?.autoplay ?: false
     }
 
-    LaunchedEffect(playing, isActive, frames.size) {
-        while (playing && isActive && frames.size > 1) {
+    LaunchedEffect(playing, frames.size) {
+        while (playing && frames.size > 1) {
             delay(500)
             index = (index + 1) % frames.size
         }
@@ -1077,10 +1046,10 @@ private fun RadarPage(viewModel: WearViewModel, isActive: Boolean) {
         modifier = Modifier
             .fillMaxSize()
             .requestFocusOnHierarchyActive()
-            .onRotaryScrollEvent { event ->
-                zoom = nextRadarZoom(zoom, event.verticalScrollPixels)
-                true
-            }
+            .rotaryScrollable(
+                behavior = rotaryBehavior,
+                focusRequester = focusRequester,
+            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

@@ -83,6 +83,11 @@
   </supports>
 
   <releases>
+    <release version="1.8.2" date="2026-12-19">
+      <description>
+        <p>Rework the Wear OS app into a vertical list with a full-screen current-weather hero and half-height preview pills for warnings, weather report, the next 48 hours, the next days, a static rain-radar frame, tinted measurement tiles, past weather and settings. Empty sections are hidden automatically, pulling down refreshes, the rotary crown zooms the full radar map, and the radar preview is cached and rendered off the scroll path for smoother scrolling.</p>
+      </description>
+    </release>
     <release version="1.8.1" date="2026-12-19">
       <description>
         <p>Make Linux and Android downloads smaller by packing offline country and warning-region outlines, compacting translation lookups, stripping native libraries and unifying TLS on ring. Add native symbol archives for crash reports and more build and data integrity tests.</p>

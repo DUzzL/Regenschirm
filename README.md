@@ -71,7 +71,13 @@ The app ships **six Jetpack Glance homescreen widgets**, refreshed in the backgr
 
 ### Wear OS
 
-A standalone Wear OS app (`android/wear`) built with Wear Compose Material 3 and rotary-crown support, again without Google Play Services. Swipeable pages cover the current weather, warnings and text reports where the provider supplies them, hourly and multi-day forecasts, the available measurements with detail views, a compact 100 km rain radar on OpenFreeMap dark tiles where the provider supplies radar, past weather where available and settings — including voice search for cities. A Wear OS tile shows current weather, a 4-hour preview, the rain nowcast and a warning badge; three watchface complications cover temperature, rain nowcast and UV/AQI/pollen.
+A standalone Wear OS app (`android/wear`) built with Wear Compose Material 3 and rotary-crown support, again without Google Play Services. Its home screen is a vertical list: a full-screen current-weather hero followed by half-height preview pills for warnings, weather report, the next 48 hours, the next days, a static current rain-radar frame, the available measurements with tinted tiles matching the phone/desktop apps, past weather where available and settings — empty sections are hidden automatically. Tapping a pill opens its full view, pulling down refreshes, and the rotary crown scrolls lists and zooms the full radar map; settings include voice search for cities. A Wear OS tile shows current weather, a 4-hour preview, the rain nowcast and a warning badge; three watchface complications cover temperature, rain nowcast and UV/AQI/pollen.
+
+<p align="center">
+  <img src="screenshots/wear-home.png" width="220" alt="Regenschirm on Wear OS showing the full-screen current weather hero with temperature, high/low, feels-like, wind and rain nowcast">
+  &nbsp;&nbsp;
+  <img src="screenshots/wear-pills.png" width="220" alt="Regenschirm on Wear OS showing the next 48 hours and next days preview pills">
+</p>
 
 ## Installation
 

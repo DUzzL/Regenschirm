@@ -241,8 +241,9 @@ internal fun WearRadarMap(
                 initWearMapLibre(ctx)
                 val options = MapLibreMapOptions.createFromAttributes(ctx).textureMode(true)
                 object : MapView(ctx, options) {
-                    // Radar is zoom-only: never pan, rotate or tilt, and let the
-                    // pager handle horizontal swipes over the map.
+                    // Radar is zoom-only: never pan, rotate or tilt. The parent
+                    // card opens the map; in the full view swipe-to-dismiss owns
+                    // horizontal swipes.
                     override fun dispatchTouchEvent(ev: MotionEvent?): Boolean = false
                 }.also { view ->
                     mapView = view
