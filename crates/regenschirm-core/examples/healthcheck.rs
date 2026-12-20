@@ -11,7 +11,7 @@ use regenschirm_core::cache::Cache;
 use regenschirm_core::provider;
 use regenschirm_core::{
     air, aurora, biowetter, climate, confidence, fire_danger, flood, location, map_layers, nina,
-    pollen, report, storms, uv, warning_map,
+    pollen, report, storms, sun, uv, warning_map,
 };
 use serde_json::Value;
 use std::io::Write as _;
@@ -381,11 +381,7 @@ fn main() {
         alerts_outcome(provider::hko::alerts(HK.0, HK.1))
     });
     run(&mut rows, "HKO", "GET uvindex", || {
-        optional_doc(
-            provider::hko::official_uv(HK.0, HK.1),
-            |r| format!("UV {}", r.today),
-            "no current UV data (night?)",
-        )
+        uv_outcome(HK.0, HK.1, now, provider::hko::official_uv(HK.0, HK.1))
     });
     run(&mut rows, "HKO", "GET Open-Meteo ERA5 history", || {
         optional_doc(
@@ -572,11 +568,7 @@ fn main() {
         report_outcome(provider::ilmateenistus::report(EE.0, EE.1))
     });
     run(&mut rows, "Ilmateenistus", "GET official UV from observations", || {
-        optional_doc(
-            provider::ilmateenistus::official_uv(EE.0, EE.1),
-            |r| format!("UV {} at {}", r.today, r.station),
-            "no station reports a UV index",
-        )
+        uv_outcome(EE.0, EE.1, now, provider::ilmateenistus::official_uv(EE.0, EE.1))
     });
     run(&mut rows, "Ilmateenistus / MeteoAlarm", "GET alerts + hoiatus + map", || {
         alerts_outcome(provider::alerts(EE.0, EE.1, "Europe/Tallinn"))
@@ -655,8 +647,16 @@ fn main() {
         alerts_outcome(provider::eccc::alerts(CA.0, CA.1))
     });
     run(&mut rows, "ECCC", "GET climate-daily", || {
+        // shortcut: recent climate-daily dates are often unpublished/incomplete; fall back to 30 days ago.
+        let older = (now - Duration::days(30)).format("%Y-%m-%d").to_string();
         optional_doc(
-            provider::eccc::history_day(CA.0, CA.1, &history_date),
+            provider::eccc::history_day(CA.0, CA.1, &history_date).and_then(|w| {
+                if w.is_some() {
+                    Ok(w)
+                } else {
+                    provider::eccc::history_day(CA.0, CA.1, &older)
+                }
+            }),
             |w| format!("{} records", w.weather.len()),
             "no data for test date",
         )
@@ -881,6 +881,28 @@ fn optional_doc<T>(
     match result {
         Ok(Some(value)) => Outcome::Pass(detail(&value)),
         Ok(None) => Outcome::Warn(none_note.to_string()),
+        Err(error) => Outcome::Fail(error),
+    }
+}
+
+/// UV probes answer at night too, but report no value then; that is expected, not a warning.
+fn uv_outcome(
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+    result: ApiResult<Option<uv::OfficialUvReport>>,
+) -> Outcome {
+    match result {
+        Ok(Some(report)) => Outcome::Pass(format!("UV {} at {}", report.today, report.station)),
+        Ok(None) => {
+            let offset = provider::place_offset(lat, lon, now);
+            let date = provider::local_date(lat, lon, now);
+            if sun::is_daytime(&sun::compute(lat, lon, date, offset), now) {
+                Outcome::Warn("no UV data (daytime)".to_string())
+            } else {
+                Outcome::Pass("endpoint ok (no UV at night)".to_string())
+            }
+        }
         Err(error) => Outcome::Fail(error),
     }
 }
