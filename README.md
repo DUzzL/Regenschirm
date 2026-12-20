@@ -1,91 +1,162 @@
 <p align="center">
-  <img src="data/icons/hicolor/scalable/apps/io.github.bartkrauler.Regenschirm.svg" width="128" alt="Regenschirm icon">
+  <img src="screenshots/header.jpg" alt="Regenschirm — The Open-Source Weather App for Linux, Android &amp; Wear OS" width="100%">
 </p>
 
-# Regenschirm
+<p align="center"><strong>A native, international weather app built on official national meteorological services instead of one global API.</strong></p>
 
-**A native, international weather app built on official national meteorological services instead of one global API.**
+<p align="center">
+  Germany (DWD) is the full-featured reference provider, joined by 22 other national services across Europe, North America and Asia — with Open-Meteo and MeteoAlarm as fallback everywhere else. One shared Rust core serves Linux (GNOME&nbsp;/&nbsp;GTK4 &amp; libadwaita), Android (Jetpack Compose&nbsp;/&nbsp;Material&nbsp;3) and Wear&nbsp;OS (standalone), with no API keys and no Google Play Services, Firebase or Google Maps.
+</p>
 
-Germany (Deutscher Wetterdienst, DWD) is the full-featured reference provider; Austria (GeoSphere Austria), Sweden (SMHI), Norway (MET Norway, incl. Svalbard), Denmark and Greenland (DMI), Finland (FMI), Switzerland (MeteoSwiss), Ireland (Met Éireann), Poland (IMGW-PIB), Lithuania (LHMT), Luxembourg (MeteoLux), Hong Kong (HKO), Singapore (NEA / MSS), Czechia (ČHMÚ), Croatia (DHMZ), Slovenia (ARSO), Iceland (IMO), Belgium (RMI / KMI), Estonia (Ilmateenistus), Romania (ANM), Italy (Protezione Civile — Radar-DPC), the USA and Puerto Rico (NOAA/NWS) and Canada (ECCC) each bring their own official forecasts, warnings and — where the service publishes them — radar feeds and station observations. Everywhere else, Open-Meteo provides the forecast, with official warnings from MeteoAlarm in most European countries.
+<p align="center">
+  <a href="https://github.com/bartkrauler/Regenschirm/releases/latest"><strong>Download</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#what-it-does">Platforms</a>
+  &nbsp;·&nbsp;
+  <a href="#install">Install</a>
+  &nbsp;·&nbsp;
+  <a href="#availability-and-features">Availability</a>
+  &nbsp;·&nbsp;
+  <a href="#data-sources">Data Sources</a>
+  &nbsp;·&nbsp;
+  <a href="#license">License</a>
+</p>
 
-One shared Rust core serves Linux (GNOME / GTK4 & libadwaita), Android (Jetpack Compose / Material 3) and Wear OS (standalone). No API keys are required, and the Android and Wear OS apps use no Google Play Services, Firebase or Google Maps. Features a provider cannot honestly supply are hidden automatically — see [Availability by country](#availability-by-country) for what works where.
-
+> [!NOTE]
 > **Not an official app.** Regenschirm is an independent project and is neither affiliated with nor endorsed by the national weather services mentioned in this README; it merely uses their publicly available weather data.
 
-![Regenschirm on Linux showing current weather with rain nowcast, DWD warning, 48-hour forecast, 10-day outlook and interactive OpenFreeMap rain radar with warning polygons](screenshots/linux.png)
+## What it does
 
-> This is a hobby project and was developed with AI assistance. Releases are distributed directly from this GitHub repository rather than through Flathub. Both facts are reasons why the project will not land on Flathub for now.
+<table>
+<tr>
+<td width="33%" valign="top">
 
-## Contents
+### Official national weather data
 
-- [Platforms](#platforms)
-- [Installation](#installation)
-- [Features](#features)
-- [Data Sources](#data-sources)
-- [License](#license)
+23 national meteorological services provide their own forecasts, station observations, warnings and — where published — radar feeds, chosen offline by country. Everywhere else, Open-Meteo and MeteoAlarm step in. Features a provider cannot honestly supply are hidden automatically.
 
-## Platforms
+</td>
+<td width="33%" valign="top">
 
-Regenschirm runs on three platforms from one shared Rust core (`crates/regenschirm-core`):
+### Radar, alerts and deep details
 
-| Platform | App stack | Distribution |
-|---|---|---|
-| **Linux** (GNOME / GTK4 & libadwaita) | Rust desktop app with GTK4, libadwaita and libshumate | Flatpak via the GitHub repository (automatic updates) or a release bundle |
-| **Android** (Jetpack Compose / Material 3) | Native Material 3 app (`android/app`) | APK from GitHub Releases (not Google Play) |
-| **Wear OS** (standalone) | Native Wear Compose Material 3 app (`android/wear`) | APK from GitHub Releases |
+Interactive OpenFreeMap radar, thunderstorm, lightning and satellite layers, official weather warnings and civil-protection alerts (NINA, VMA, CAP), 16 configurable metric tiles, an opt-in ensemble confidence band and 1991–2020 climate normals.
 
-### Linux (GNOME / GTK4 & libadwaita)
+</td>
+<td width="33%" valign="top">
 
-The desktop app is written in Rust with GTK4, libadwaita and libshumate. It uses an adaptive two-column layout on wide screens, OpenFreeMap vector tiles in the radar map, a configurable weather background and keyboard shortcuts: `Ctrl+L` chooses a location, `Ctrl+,` opens Settings, `Ctrl+R` or `F5` refreshes, and `Space` starts or pauses the radar loop.
+### One Rust core, three native apps
 
-#### GNOME Shell search provider
+One shared Rust core (<code>crates/regenschirm-core</code>) powers Linux, Android and Wear&nbsp;OS with no API keys, no Google Play Services, an offline JSON cache, saved-place comparison, background alerts and 9 UI languages.
 
-Regenschirm registers a GNOME Shell search provider (`io.github.bartkrauler.Regenschirm.SearchProvider`). Searching for a saved place or the current location — or for “weather”/“Wetter” — returns up to three results with temperature, condition and rain nowcast (where the active provider supplies one); selecting a result opens the app. Flatpak marks exported search providers disabled by default: enable Regenschirm under **Settings → Search**. The provider runs as an on-demand D-Bus service and does not open a window while searching.
+</td>
+</tr>
+</table>
 
-#### GNOME Notification Center widget
+<table>
+<tr>
+<td width="55%">
+<img src="screenshots/linux.png" alt="Regenschirm on Linux showing current weather with rain nowcast, DWD warning, 48-hour forecast, 10-day outlook and interactive OpenFreeMap rain radar with warning polygons" width="100%">
+</td>
+<td valign="middle">
 
-An optional GNOME Shell extension replaces the built-in GNOME Weather widget in the notification center (GNOME 48–51). It obtains one compact snapshot from the shared Rust core over D-Bus (`WidgetData.GetSnapshot`), so it follows the same provider set, warnings, nowcasts and badges as the app, and shows current weather, 24-hour range, wind and gusts, warnings and civil-protection alerts where the provider supplies them, rain and thunderstorm nowcasts where available, a 5-hour forecast, sun times and UV / personal pollen / AQI badges where available. It matches the app's flat cards and weather tint, runs independently even when Regenschirm is closed, and is enabled under **Settings → Notifications → Replace GNOME Weather widget**. On Wayland, log out and back in once after the first installation or an update.
+### Linux desktop (GTK4 &amp; libadwaita)
 
-<p align="center">
-  <img src="screenshots/gnome-weather-widget.png" width="320" alt="Regenschirm GNOME Notification Center widget showing current conditions, a two-hour dry nowcast, a five-hour forecast and sunset time">
-</p>
+Written in Rust with GTK4, libadwaita and libshumate. Uses an adaptive two-column layout on wide screens, OpenFreeMap vector tiles in the radar map, a configurable weather background and keyboard shortcuts (`Ctrl+L`, `Ctrl+,`, `Ctrl+R`/`F5`, `Space`).
 
-### Android
+### GNOME Shell search provider
 
-A native Material 3 app (`android/app`) built with Jetpack Compose. It shares the same Rust core through `crates/regenschirm-ffi`, uses MapLibre with OpenFreeMap vector tiles, supports an adaptive two-column layout on tablets and foldables, and runs background checks with `WorkManager` — without Google Play Services, Firebase or Google Maps. The radar section, warnings and country-specific tiles follow the same provider availability as on Linux.
+Search for a saved place, your current location or “weather”/“Wetter” right from the GNOME overview to see up to three results with temperature, condition and rain nowcast (`io.github.bartkrauler.Regenschirm.SearchProvider`). Runs on demand over D-Bus without opening a window; on Flatpak, enable Regenschirm under **Settings → Search**.
 
-The app ships **six Jetpack Glance homescreen widgets**, refreshed in the background every 30 minutes:
+</td>
+</tr>
+</table>
 
-1. **Weather now** — current weather with an umbrella-shaped 2×2 layout and compact/wide variants.
-2. **Weather 24 h** — the next 24 hours as a strip or list.
+<table>
+<tr>
+<td valign="middle">
+
+### GNOME Notification Center widget
+
+An optional GNOME Shell extension replaces the built-in GNOME Weather widget in the notification center (GNOME 48–51). It fetches one compact snapshot from the shared Rust core over D-Bus (`WidgetData.GetSnapshot`), following the same provider set, warnings, civil-protection alerts, rain and thunderstorm nowcasts, 24-hour range, wind and gusts, 5-hour forecast, sun times and UV / personal pollen / AQI badges as the app.
+
+It matches the app's flat cards and weather tint, runs independently even when Regenschirm is closed, and is enabled under **Settings → Notifications → Replace GNOME Weather widget**. On Wayland, log out and back in once after the first installation or an update.
+
+</td>
+<td width="340" align="center">
+<img src="screenshots/gnome-weather-widget.png" alt="Regenschirm GNOME Notification Center widget showing current conditions, a two-hour dry nowcast, a five-hour forecast and sunset time" width="320">
+</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="52%" align="center">
+<img src="screenshots/android-nina-warning.png" alt="Regenschirm on Android showing an active NINA civil-protection warning with red alert tint, banner and full official instructions" width="47%">
+&nbsp;
+<img src="screenshots/android-widgets.png" alt="Regenschirm Android homescreen widgets: weather now umbrella widget, circular rain radar widget, air quality widget and full forecast widget" width="47%">
+</td>
+<td valign="middle">
+
+### Android (Material 3)
+
+A native Jetpack Compose app (`android/app`) sharing the same Rust core through `crates/regenschirm-ffi`. Uses MapLibre with OpenFreeMap vector tiles, supports an adaptive two-column layout on tablets and foldables, and runs background checks with `WorkManager` — without Google Play Services, Firebase or Google Maps.
+
+### Six Jetpack Glance homescreen widgets
+
+Refreshed in the background every 30 minutes:
+
+1. **Weather now** — umbrella-shaped 2×2 layout plus compact/wide variants.
+2. **Weather 24 h** — next 24 hours as a strip or list.
 3. **Weather week** — five days in columns or six rows.
-4. **Full forecast** — current weather, next 24 hours and the week in one card.
-5. **Air quality** — AQI pill or a 2×2 card with the five-band scale.
-6. **Rain radar** — a round radar scope with up to six animated rain frames and the rain nowcast.
+4. **Full forecast** — current weather, 24 hours and week in one card.
+5. **Air quality** — AQI pill or 2×2 five-band card.
+6. **Rain radar** — round radar scope with up to six animated frames and nowcast.
 
-<p align="center">
-  <img src="screenshots/android-nina-warning.png" width="280" alt="Regenschirm on Android showing an active NINA civil-protection warning with red alert tint, banner and full official instructions">
-  &nbsp;&nbsp;
-  <img src="screenshots/android-widgets.png" width="280" alt="Regenschirm Android homescreen widgets: weather now umbrella widget, circular rain radar widget, air quality widget and full forecast widget">
-</p>
+</td>
+</tr>
+</table>
 
-### Wear OS
+<table>
+<tr>
+<td valign="middle">
 
-A standalone Wear OS app (`android/wear`) built with Wear Compose Material 3 and rotary-crown support, again without Google Play Services. Its home screen is a vertical list: a full-screen current-weather hero followed by half-height preview pills for warnings, weather report, the next 48 hours, the next days, a static current rain-radar frame, the available measurements with tinted tiles matching the phone/desktop apps, past weather where available and settings — empty sections are hidden automatically. Tapping a pill opens its full view, pulling down refreshes, and the rotary crown scrolls lists and zooms the full radar map; settings include voice search for cities. A Wear OS tile shows current weather, a 4-hour preview, the rain nowcast and a warning badge; three watchface complications cover temperature, rain nowcast and UV/AQI/pollen.
+### Wear OS (standalone)
 
-<p align="center">
-  <img src="screenshots/wear-home.png" width="220" alt="Regenschirm on Wear OS showing the full-screen current weather hero with temperature, high/low, feels-like, wind and rain nowcast">
-  &nbsp;&nbsp;
-  <img src="screenshots/wear-pills.png" width="220" alt="Regenschirm on Wear OS showing the next 48 hours and next days preview pills">
-</p>
+A standalone Wear Compose Material 3 app (`android/wear`) with rotary-crown support, again without Google Play Services. Its home screen pairs a full-screen current-weather hero with half-height preview pills for warnings, weather report, next 48 hours, next days, static rain radar, tinted measurements, past weather and settings (including voice city search) — empty sections are hidden automatically.
 
-## Installation
+### Tile and watchface complications
 
-No API keys or accounts are required. Prebuilt packages are available from the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page, and Linux users can also use a Flatpak repository with automatic updates.
+Tap a pill for the full view, pull down to refresh, and turn the rotary crown to scroll lists or zoom the radar map. Includes a Wear OS tile (current weather, 4-hour preview, rain nowcast and warning badge) and three watchface complications for temperature, rain nowcast and UV/AQI/pollen.
 
-### Linux — GitHub Flatpak repository (with automatic updates)
+</td>
+<td width="44%" align="center">
+<img src="screenshots/wear-home.png" alt="Regenschirm on Wear OS showing the full-screen current weather hero with temperature, high/low, feels-like, wind and rain nowcast" width="47%">
+&nbsp;
+<img src="screenshots/wear-pills.png" alt="Regenschirm on Wear OS showing the next 48 hours and next days preview pills" width="47%">
+</td>
+</tr>
+</table>
 
-The repository is hosted on [GitHub Pages](https://bartkrauler.github.io/Regenschirm/). It uses the GNOME 51 runtime from Flathub, so add that runtime repository if you have not already:
+## At a glance
+
+| | |
+|---|---|
+| **Platforms** | **Linux** (GNOME / GTK4, libadwaita & libshumate; GNOME 48–51 widget extension), **Android** (Jetpack Compose / Material 3), **Wear OS** (standalone Wear Compose Material 3) |
+| **Core** | One shared Rust core (`crates/regenschirm-core`); Android & Wear OS via `crates/regenschirm-ffi` |
+| **Accounts & tracking** | None — no API keys, no Google Play Services, no Firebase, no Google Maps |
+| **Providers** | 23 national meteorological services (Germany / DWD as reference) + Open-Meteo & MeteoAlarm fallback |
+| **Languages** | 9 UI languages: Deutsch, English, Español, Français, Svenska, Norsk (Bokmål), Dansk, Suomi, Polski |
+| **Distribution** | Flatpak via GitHub repo (automatic updates) or bundle; Android & Wear OS APKs on [GitHub Releases](https://github.com/bartkrauler/Regenschirm/releases) |
+| **License** | [GPL-3.0-or-later](LICENSE) — independent project, not affiliated with any weather service |
+
+## Install
+
+No API keys or accounts are required. Prebuilt packages are available on the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page, and Linux users can add the Flatpak repository for automatic updates.
+
+### Linux — GitHub Flatpak repository (automatic updates)
+
+Hosted on [GitHub Pages](https://bartkrauler.github.io/Regenschirm/) and built on the GNOME 51 runtime from Flathub:
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
@@ -95,7 +166,13 @@ flatpak install --user regenschirm io.github.bartkrauler.Regenschirm
 
 Afterwards, `flatpak update` or GNOME Software installs new releases automatically.
 
-### Linux — GitHub Release (Flatpak bundle)
+### Android & Wear OS
+
+- **Android:** download `Regenschirm-v<version>-android.apk` from [Releases](https://github.com/bartkrauler/Regenschirm/releases) and open it on your device (allow installing unknown apps for your browser or file manager). Distributed on GitHub, not Google Play.
+- **Wear OS:** download `Regenschirm-v<version>-wear.apk` from [Releases](https://github.com/bartkrauler/Regenschirm/releases) and install it on the watch, for example with `adb install -r Regenschirm-v<version>-wear.apk`.
+
+<details>
+<summary><strong>Linux — Flatpak bundle (manual download)</strong></summary>
 
 Download the latest `Regenschirm-v<version>-x86_64.flatpak` file from the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page and install it:
 
@@ -103,7 +180,12 @@ Download the latest `Regenschirm-v<version>-x86_64.flatpak` file from the [Relea
 flatpak install --user Regenschirm-v<version>-x86_64.flatpak
 ```
 
-### Linux — build from source (Flatpak)
+</details>
+
+<details>
+<summary><strong>Build from source (Linux Flatpak, Android &amp; Wear OS)</strong></summary>
+
+#### Linux (Flatpak)
 
 Requires `flatpak-builder`, `org.gnome.Sdk//51` and `org.freedesktop.Sdk.Extension.rust-stable//26.08`:
 
@@ -111,15 +193,7 @@ Requires `flatpak-builder`, `org.gnome.Sdk//51` and `org.freedesktop.Sdk.Extensi
 flatpak-builder --user --install --force-clean build-dir io.github.bartkrauler.Regenschirm.json
 ```
 
-### Android
-
-Download `Regenschirm-v<version>-android.apk` from the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page and open it on the device (allow installing unknown apps for your browser or file manager). It is distributed on GitHub, not through Google Play.
-
-### Wear OS
-
-Download `Regenschirm-v<version>-wear.apk` from the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page and install it on the watch, for example with `adb install -r Regenschirm-v<version>-wear.apk`.
-
-### Android & Wear OS — build from source
+#### Android & Wear OS
 
 Requires JDK 21, the Android SDK with NDK and `cargo-ndk`. The native Rust libraries are built automatically by Gradle:
 
@@ -131,11 +205,18 @@ cd android
 
 Release builds are R8-minified. CI builds and tests both apps (`.github/workflows/ci.yml`). The release workflow signs the APK with the key from the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` repository secrets when they are set; otherwise it falls back to a debug key, which is installable but requires uninstalling an existing app before updating.
 
-## Features
+</details>
 
-### Availability by country
+## Availability and features
 
-The provider is chosen offline from the place's country (Natural Earth polygons plus precise national borders from swisstopo, geoBoundaries and OpenStreetMap, with a small coastline tolerance for harbour cities). ✓ means implemented for that provider, — means the section is hidden there. Frame ranges and horizons differ per service; the notes below the table explain the gaps.
+The provider is chosen offline from the place's country (Natural Earth polygons plus precise national borders from swisstopo, geoBoundaries and OpenStreetMap, with a small coastline tolerance for harbour cities). Germany (DWD) is the full-featured reference provider; 22 further national services supply their own official data, and Open-Meteo with MeteoAlarm covers everywhere else. Unsupported sections are hidden automatically rather than shown empty.
+
+Three cross-provider extras work everywhere and are credited in the sources footer: **aurora** (NOAA SWPC OVATION probability + 3-day Kp forecast, scored with darkness and cloud cover where reported; the contextual tile appears only when relevant), the opt-in **confidence band** in the 48-hour chart (Open-Meteo Ensemble API; MeteoSwiss daily rows additionally show their native 10–90 % precipitation range) and the **1991–2020 climate normal** context line under the hero (Open-Meteo archive, fetched lazily once per place and cached immutably).
+
+<details>
+<summary><strong>Availability by country (23 national providers + global fallback)</strong></summary>
+
+`✓` means implemented for that provider, `—` means the section is hidden there. Frame ranges and horizons differ per service; see the notes below for details.
 
 | Country / region (provider) | Forecast¹ | Station observations² | Rain radar³ | Rain nowcast⁴ | Warnings⁵ | Civil alerts | Lightning / storm nowcast⁶ | Past weather | Text report | Pollen · Bioweather · Fire danger⁷ | River level⁸ |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -164,10 +245,10 @@ The provider is chosen offline from the place's country (Natural Earth polygons 
 | Italy (Protezione Civile — Radar-DPC) | 10 days (Open-Meteo)¹ | — model only | ✓ past ~1 h, 5 min | — | ✓ MeteoAlarm | — | — | ✓ ERA5 archive | — | — · — · — | — |
 | Everywhere else (Open-Meteo fallback) | 10 days | — model only | — | — | ✓ MeteoAlarm (Europe) | — | — | ✓ ERA5 archive | — | — · — · — | ✓ GB, FR |
 
-Three cross-provider extras work in every row and are credited in the sources footer: **aurora** (NOAA SWPC OVATION probability + 3-day Kp forecast, scored with darkness and cloud cover where reported; the contextual tile appears only when the score is relevant), the opt-in **confidence band** in the 48-hour chart (Open-Meteo Ensemble API; MeteoSwiss daily rows additionally show their native 10–90 % precipitation range) and the **1991–2020 climate normal** context line under the hero (Open-Meteo archive, fetched lazily once per place and cached immutably).
+</details>
 
 <details>
-<summary><strong>Notes on the availability table</strong></summary>
+<summary><strong>Notes on the availability table (¹–⁸)</strong></summary>
 
 - **¹ Provider horizon.** The 48-hour chart is available in every row; the outlook list is as long as the provider's horizon. In Switzerland the outlook is MeteoSwiss's 9-day daily forecast while the hourly chart comes from Open-Meteo's MeteoSwiss ICON-CH1 model; in Czechia, Hong Kong, Singapore, Iceland, Belgium, Estonia, Romania, Italy, Poland and Slovenia the hourly chart (and in Czechia, Iceland, Belgium, Estonia, Romania, Italy and Poland the whole forecast) comes from Open-Meteo, always labelled and credited separately. Where the national horizon is short, Open-Meteo/ECMWF fills days 4–10 for Austria, Denmark and Greenland and days 6–10 for Slovenia by default (switchable in Settings → Outlook); the extended rows are labelled and the sources footer credits Open-Meteo.
 - **² Current conditions.** Current conditions measured at the nearest station (named in the Now card where the provider reports one); otherwise the current values come straight from the forecast model.
@@ -210,9 +291,10 @@ Three cross-provider extras work in every row and are credited in the sources fo
 
 </details>
 
-### Core features
+<details>
+<summary><strong>All features &amp; 16 metric tiles</strong></summary>
 
-- **Current weather, 48-hour chart & outlook** from the active national provider (see the table above): precipitation types (rain, sleet, snow, hail) where reported, feels-like temperature, the nearest observation station where the provider has stations, and global solar irradiance where reported. The 48-hour chart switches between **Weather** (temperature and precipitation) and **Wind** (hourly wind arrows, average wind and gusts) with interactive hour details; the outlook rows (length by provider) expand into morning, afternoon and evening periods plus wind. Austria, Denmark and Greenland extend their ~3-day horizon to 10 days and Slovenia its 5-day horizon to 10 days from Open-Meteo/ECMWF by default (Settings → Outlook switches it off; the extended tail is labelled and credited separately).
+- **Current weather, 48-hour chart & outlook** from the active national provider: precipitation types (rain, sleet, snow, hail) where reported, feels-like temperature, the nearest observation station where the provider has stations, and global solar irradiance where reported. The 48-hour chart switches between **Weather** (temperature and precipitation) and **Wind** (hourly wind arrows, average wind and gusts) with interactive hour details; the outlook rows (length by provider) expand into morning, afternoon and evening periods plus wind. Austria, Denmark and Greenland extend their ~3-day horizon to 10 days and Slovenia its 5-day horizon to 10 days from Open-Meteo/ECMWF by default (Settings → Outlook switches it off; the extended tail is labelled and credited separately).
 - **Interactive weather map: rain radar, thunderstorms, lightning & warnings** on OpenFreeMap vector maps (light and dark styles, no API key), shown wherever the provider supplies radar, warning polygons or lightning: 5-minute DWD frames two hours back and two hours ahead, past-only animations for SMHI/NWS, extrapolated frames for ECCC, ČHMÚ PseudoCAPPI frames two hours back and one hour ahead, one ARSO SRD-3 national composite frame, a 1-hour Radar-DPC SRI animation (12 past frames, 5-minute steps), warning polygons in Germany, Sweden, the USA/Puerto Rico, Canada, Norway, Finland, Austria, Switzerland and Ireland (county polygons), Iceland (CAP polygons), MeteoAlarm inline and offline region outlines (including Croatia), and lightning strikes in Denmark/Greenland and Finland. Toggleable layers depend on the provider — rain wherever radar exists, thunderstorm cells and lightning forecast areas in Germany, recent lightning strikes in Denmark/Greenland and Finland, and a DWD GeoServer satellite composite (Meteosat RGB, day HRV / night IR) in Germany. A playbar, time slider, autoplay and intensity legend appear with radar, including the configurable radar area (100 km, 150 km, 200 km or 500 km around the location; Sweden, Czechia and Slovenia always show their national composite and Italy a fixed window around the place). Rain/thunderstorm nowcasts in the Now card jump straight to the map where one exists.
 - **Official warnings, civil-protection alerts & text reports:** each provider's own warning feed — DWD warnings plus BBK/NINA civil-protection alerts (MoWaS/NINA, KATWARN, BIWAPP, LHP, police) in Germany, SMHI impact-based warnings plus Swedish VMA (Sveriges Radio/Krisinformation) in Sweden, NOAA/NWS CAP alerts including civil categories in the USA/Puerto Rico, ECCC alerts in Canada, GeoSphere ZAMG warnings in Austria, MET Norway MetAlerts and FMI CAP warnings in Finland/Norway, HKO `warningInfo` in Hong Kong, IMO CAP warnings with polygons, MeteoLux vigilance warnings and MeteoAlarm feeds across Denmark, Luxembourg, Czechia, Croatia, Slovenia, Belgium, Estonia (with `hoiatus.php`), Romania, Italy, Lithuania and the European fallback — with source badge, affected area, validity, instructions, sender and all-clear detection. Active warnings sit directly below the Now card, highlighted with a red alert tint or a high-contrast banner. Where the provider publishes one, a briefing row opens its text report: the regional DWD report (`VHDL01`) in Germany, the NWS Area Forecast Discussion in the USA/Puerto Rico, the ECCC Citypage forecast texts in Canada, Met Éireann's national text forecast in Ireland, MeteoLux in Luxembourg, HKO `flw` in Hong Kong, the Czech national report, ARSO regional forecast and Ilmateenistus `forecast.php` in Estonia. Warnings and reports can be copied or shared on Linux and Android.
 - **16 configurable metric tiles with gauges and details:**
@@ -227,19 +309,25 @@ Three cross-provider extras work in every row and are credited in the sources fo
 - **Background notifications**, each only where the provider supplies the data: weather warnings (with a minimum severity level, optionally also for saved places at least 2 km away), civil-protection alerts (Germany, Sweden, USA/Puerto Rico), rain in the next hour (Germany, Austria, Norway, Canada, Singapore, Czechia), nearby thunderstorms (Germany, Denmark/Greenland, Finland), personal pollen load (Germany and Switzerland) and aurora when the combined night-sky score reaches 40 % (throttled to one notification every 12 hours). Linux uses the XDG Background Portal; Android and Wear OS use `WorkManager`.
 - **Design, languages and units:** a flat, weather-aware design with an optional window tint that follows the current weather, custom flat weather icons, light/dark/system themes and high-contrast support. The UI is available in **9 languages** — Deutsch, English, Español, Français, Svenska, Norsk (Bokmål), Dansk, Suomi, Polski — with embedded translations. Provider-published texts follow the UI where the service offers a choice: ECCC Citypage texts and alerts switch between English and French (French UI), FMI warnings use the Finnish CAP feed (Finnish UI, English otherwise), GeoSphere warnings are German for the German UI and English otherwise, MeteoLux follows the app language, IMGW warnings are Polish and Met Éireann texts English; MeteoSwiss's numerical products carry no text and its MeteoAlarm warnings are English. Units are configurable (`°C/°F/K`, `km/h–m/s–mph–kn–Bft`, `hPa/mmHg/inHg`, `mm/in`, `m/km`) and the 12/24-hour clock follows the system.
 
-### Usage notes
+</details>
 
-- **Availability follows the place:** radar, warnings, history and the country-specific tiles appear only where the active provider supplies them (see the table at the top of this section). Unsupported sections are hidden automatically rather than shown empty.
+<details>
+<summary><strong>Usage notes &amp; Linux keyboard shortcuts</strong></summary>
+
+- **Availability follows the place:** radar, warnings, history and the country-specific tiles appear only where the active provider supplies them (see the availability table above). Unsupported sections are hidden automatically rather than shown empty.
 - **Settings** are grouped into **General**, **Tiles** and **Notifications**. Under **Tiles**, each dashboard card can be shown or hidden and pinned to the Now card; up to four pinned cards fit, and a fifth replaces the oldest. The opt-in **Confidence band** switch is in **General → Forecast** (Android: General tab); the aurora notification switch sits with the other notification switches.
 - **Weather background** can be disabled under **Settings → General → Appearance** if you prefer a neutral window.
 - **Weather map:** toggle the layers the provider supplies (rain, thunderstorms/lightning and warning polygons where available) directly on the map. The playbar steps through the radar frames and appears only where radar exists; dragging the slider pauses playback.
 - **Keyboard (Linux):** `Ctrl+L` chooses a location, `Ctrl+,` opens Settings, `Ctrl+R` or `F5` refreshes, and `Space` starts or pauses the radar loop.
 
-## Data Sources
+</details>
+
+## Data sources
 
 No API keys are required. Each place is served by its national service; the in-app source list names only the sources actually used for the place on screen.
 
-### National and regional providers
+<details>
+<summary><strong>National and regional providers (23 services)</strong></summary>
 
 - **Germany:** [Deutscher Wetterdienst (DWD)](https://www.dwd.de) — weather, warnings, radar, lightning, pollen, bioweather, UV index, forest fire danger and text reports via [Bright Sky](https://brightsky.dev), [DWD Open Data](https://opendata.dwd.de) & [DWD GeoServer](https://maps.dwd.de) (satellite layer); river levels from [PEGELONLINE](https://www.pegelonline.wsv.de) (WSV, DL-DE-Zero-2.0); civil-protection alerts from [BBK / warnung.bund.de](https://warnung.bund.de) (MoWaS/NINA, KATWARN, BIWAPP, LHP, police)
 - **Austria:** [GeoSphere Austria](https://data.hub.geosphere.at) (CC BY 4.0) — TAWES stations, AROME forecasts, INCA nowcast, ZAMG warnings, SPARTACUS history
@@ -265,19 +353,30 @@ No API keys are required. Each place is served by its national service; the in-a
 - **Canada:** [Environment and Climate Change Canada](https://api.weather.gc.ca) — Citypage weather (current, hourly, 7-day periods, forecast texts, official UV index), weather alerts with polygons, climate-daily history, GeoMet radar
 - **Switzerland:** [MeteoSwiss Open Data](https://www.meteoswiss.admin.ch) (Open Data, source must be cited) — localised 9-day point forecast with native precipitation quantiles, SwissMetNet 10-minute stations and daily history, pollen station measurements; warnings via [MeteoAlarm](https://meteoalarm.org) (CC BY 4.0); hourly forecast from [Open-Meteo](https://open-meteo.com) (CC BY 4.0, MeteoSwiss ICON-CH1 model)
 
-### Fallback and shared data
+</details>
+
+<details>
+<summary><strong>Fallback, shared data, maps &amp; borders</strong></summary>
+
+#### Fallback and shared data
 
 - **Everywhere else:** [Open-Meteo](https://open-meteo.com) (CC BY 4.0) forecasts and ERA5 past weather; European warnings via [MeteoAlarm](https://meteoalarm.org) (CC BY 4.0, EUMETNET members); river levels in Great Britain from the [Environment Agency](https://environment.data.gov.uk/flood-monitoring) (OGL v3) and in France from [Vigicrues / Hub'Eau](https://www.vigicrues.gouv.fr) (Licence Ouverte). Open-Meteo also fills days 4–10 for Austria, Denmark and Greenland and days 6–10 for Slovenia where the national horizon is short (on by default, switchable in Settings)
-- Air quality & regional pressure analysis: [Open-Meteo](https://open-meteo.com) (CAMS & DWD ICON, CC BY 4.0); **forecast confidence band** from the Open-Meteo [Ensemble API](https://ensemble-api.open-meteo.com) (ICON seamless, 40 members, 10–90 % percentiles computed locally) and **1991–2020 climate normals** from the Open-Meteo [Archive API](https://archive-api.open-meteo.com) (daily mean temperature, 1991–2020); sun & moon times are calculated locally from the date and coordinates (NOAA solar formulas and mean synodic month)
+- **Air quality, pressure, ensemble & normals:** [Open-Meteo](https://open-meteo.com) (CAMS & DWD ICON, CC BY 4.0); **forecast confidence band** from the Open-Meteo [Ensemble API](https://ensemble-api.open-meteo.com) (ICON seamless, 40 members, 10–90 % percentiles computed locally) and **1991–2020 climate normals** from the Open-Meteo [Archive API](https://archive-api.open-meteo.com) (daily mean temperature, 1991–2020); sun & moon times are calculated locally from the date and coordinates (NOAA solar formulas and mean synodic month)
 - **Aurora:** [NOAA Space Weather Prediction Center](https://www.swpc.noaa.gov) (public domain) — OVATION aurora probability grid and 3-day planetary Kp forecast
 
-### Maps, search, borders and location
+#### Maps, search, borders and location
 
 - **Vector map tiles (radar regions):** [OpenFreeMap](https://openfreemap.org), [OpenMapTiles](https://openmaptiles.org) & [OpenStreetMap](https://www.openstreetmap.org/copyright)
 - **City search:** [Nominatim](https://nominatim.org)
 - **Country borders for provider resolution:** [Natural Earth](https://www.naturalearthdata.com) (public domain), with Switzerland from [swisstopo](https://www.swisstopo.admin.ch), Ireland from geoBoundaries (Ordnance Survey Ireland, CC BY 4.0), Poland from geoBoundaries (OpenStreetMap, ODbL), and Luxembourg, Lithuania, Hong Kong, Singapore, Slovenia, Czechia, Croatia, Iceland, Belgium, Estonia, Romania and Italy from geoBoundaries / OpenStreetMap (ODbL)
 - **Warning region outlines:** [MeteoAlarm](https://meteoalarm.org) geocodes (CC BY 4.0)
 - **IP location fallback:** [ipwho.is](https://ipwho.is)
+
+</details>
+
+## Use of AI and distribution
+
+Regenschirm is a hobby project and was developed with AI assistance. Releases are distributed directly from this GitHub repository rather than through Flathub; both facts are reasons why the project will not land on Flathub for now.
 
 ## License
 
