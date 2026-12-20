@@ -90,7 +90,7 @@ const STRINGS = {
     },
     en: {
         myLocation: 'My location', loading: 'Loading weather…', unavailable: 'Weather data unavailable',
-        noLocation: 'Choose a location in Regenschirm…', gusts: 'Gusts', raining: 'Raining',
+        noLocation: 'Choose a location in Umbrella…', gusts: 'Gusts', raining: 'Raining',
         rainSoon: 'Rain in a few min', rainIn: 'Rain in ~{m} min', untilAbout: 'until ~{time}',
         until: 'until {time}', dryNext2h: 'Dry (next 2 h)', warning: 'Weather warning',
         aqiModerate: 'Moderate', aqiPoor: 'Poor', aqiVeryPoor: 'Very poor', aqiExtreme: 'Extremely poor',
@@ -99,7 +99,7 @@ const STRINGS = {
     },
     es: {
         myLocation: 'Mi ubicación', loading: 'Cargando el tiempo…', unavailable: 'Datos meteorológicos no disponibles',
-        noLocation: 'Elige una ubicación en Regenschirm…', gusts: 'Ráfagas', raining: 'Lloviendo',
+        noLocation: 'Elige una ubicación en Paraguas…', gusts: 'Ráfagas', raining: 'Lloviendo',
         rainSoon: 'Lluvia en unos minutos', rainIn: 'Lluvia en aprox. {m} min', untilAbout: 'hasta aprox. {time}',
         until: 'hasta {time}', dryNext2h: 'Seco (próximas 2 h)', warning: 'Aviso meteorológico',
         aqiModerate: 'Moderada', aqiPoor: 'Mala', aqiVeryPoor: 'Muy mala', aqiExtreme: 'Extremadamente mala',
@@ -108,7 +108,7 @@ const STRINGS = {
     },
     fr: {
         myLocation: 'Ma position', loading: 'Chargement de la météo…', unavailable: 'Données météo indisponibles',
-        noLocation: 'Choisissez un lieu dans Regenschirm…', gusts: 'Rafales', raining: 'Il pleut',
+        noLocation: 'Choisissez un lieu dans Parapluie…', gusts: 'Rafales', raining: 'Il pleut',
         rainSoon: 'Pluie dans quelques minutes', rainIn: 'Pluie dans env. {m} min', untilAbout: 'jusqu’à env. {time}',
         until: 'jusqu’à {time}', dryNext2h: 'Sec (2 prochaines heures)', warning: 'Alerte météo',
         aqiModerate: 'Modérée', aqiPoor: 'Mauvaise', aqiVeryPoor: 'Très mauvaise', aqiExtreme: 'Extrêmement mauvaise',
@@ -117,7 +117,7 @@ const STRINGS = {
     },
     sv: {
         myLocation: 'Min plats', loading: 'Laddar väder…', unavailable: 'Väderdata otillgängliga',
-        noLocation: 'Välj en plats i Regenschirm…', gusts: 'Byar', raining: 'Regnar',
+        noLocation: 'Välj en plats i Paraply…', gusts: 'Byar', raining: 'Regnar',
         rainSoon: 'Regn om några minuter', rainIn: 'Regn om ca {m} min', untilAbout: 'till ca {time}',
         until: 'till {time}', dryNext2h: 'Torrt (nästa 2 tim)', warning: 'Vädervarning',
         aqiModerate: 'Måttlig', aqiPoor: 'Dålig', aqiVeryPoor: 'Mycket dålig', aqiExtreme: 'Extremt dålig',
@@ -126,7 +126,7 @@ const STRINGS = {
     },
     nb: {
         myLocation: 'Min plassering', loading: 'Laster vær…', unavailable: 'Værdata ikke tilgjengelig',
-        noLocation: 'Velg et sted i Regenschirm…', gusts: 'Vindkast', raining: 'Det regner',
+        noLocation: 'Velg et sted i Paraply…', gusts: 'Vindkast', raining: 'Det regner',
         rainSoon: 'Regn om noen minutter', rainIn: 'Regn om ca. {m} min', untilAbout: 'til ca. {time}',
         until: 'til {time}', dryNext2h: 'Tørt (neste 2 timer)', warning: 'Værvarsel',
         aqiModerate: 'Moderat', aqiPoor: 'Dårlig', aqiVeryPoor: 'Svært dårlig', aqiExtreme: 'Ekstremt dårlig',
@@ -135,7 +135,7 @@ const STRINGS = {
     },
     da: {
         myLocation: 'Min placering', loading: 'Indlæser vejr…', unavailable: 'Vejrdata ikke tilgængelige',
-        noLocation: 'Vælg en placering i Regenschirm…', gusts: 'Stød', raining: 'Det regner',
+        noLocation: 'Vælg en placering i Paraply…', gusts: 'Stød', raining: 'Det regner',
         rainSoon: 'Regn om få minutter', rainIn: 'Regn om ca. {m} min', untilAbout: 'til ca. {time}',
         until: 'til {time}', dryNext2h: 'Tørt (næste 2 timer)', warning: 'Vejradvarsel',
         aqiModerate: 'Moderat', aqiPoor: 'Dårlig', aqiVeryPoor: 'Meget dårlig', aqiExtreme: 'Ekstremt dårlig',
@@ -144,7 +144,7 @@ const STRINGS = {
     },
     fi: {
         myLocation: 'Sijaintini', loading: 'Ladataan säätä…', unavailable: 'Säätiedot eivät ole käytettävissä',
-        noLocation: 'Valitse sijainti Regenschirmissä…', gusts: 'Puuskat', raining: 'Sataa',
+        noLocation: 'Valitse sijainti Sateenvarjossa…', gusts: 'Puuskat', raining: 'Sataa',
         rainSoon: 'Sadetta muutaman minuutin kuluttua', rainIn: 'Sadetta noin {m} minuutin kuluttua', untilAbout: 'noin {time} asti',
         until: 'noin {time} asti', dryNext2h: 'Kuivaa (seuraavat 2 tuntia)', warning: 'Säävaroitus',
         aqiModerate: 'Kohtalainen', aqiPoor: 'Huono', aqiVeryPoor: 'Erittäin huono', aqiExtreme: 'Äärimmäisen huono',
@@ -153,7 +153,7 @@ const STRINGS = {
     },
     pl: {
         myLocation: 'Moja lokalizacja', loading: 'Ładowanie pogody…', unavailable: 'Dane pogodowe niedostępne',
-        noLocation: 'Wybierz lokalizację w Regenschirm…', gusts: 'Porywy', raining: 'Pada deszcz',
+        noLocation: 'Wybierz lokalizację w Parasolu…', gusts: 'Porywy', raining: 'Pada deszcz',
         rainSoon: 'Deszcz za kilka minut', rainIn: 'Deszcz za ok. {m} min', untilAbout: 'do ok. {time}',
         until: 'do {time}', dryNext2h: 'Sucho (najbliższe 2 godz.)', warning: 'Ostrzeżenie pogodowe',
         aqiModerate: 'Umiarkowana', aqiPoor: 'Zła', aqiVeryPoor: 'Bardzo zła', aqiExtreme: 'Skrajnie zła',

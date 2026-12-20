@@ -96,7 +96,7 @@ private fun WeatherNowContent(snapshot: FfiWidgetSnapshot?) {
         cornerRadius = if (compact) (size.height / 2).coerceAtLeast(24.dp) else 30.dp,
     ) { palette ->
         if (snapshot == null) {
-            WidgetText("Regenschirm", civilAlert = false, style = widgetLabelStyle(14))
+            WidgetText(androidx.glance.LocalContext.current.getString(R.string.app_name), civilAlert = false, style = widgetLabelStyle(14))
             return@ExpressiveWidgetBox
         }
         val highLow = highLowText(snapshot)

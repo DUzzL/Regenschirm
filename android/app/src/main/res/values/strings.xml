@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Regenschirm</string>
+    <string name="app_name">Umbrella</string>
     <string name="widget_description">Weather, warnings and radar outlook</string>
     <string name="widget_current_label">Weather now</string>
     <string name="widget_forecast24_label">Weather 24 h</string>

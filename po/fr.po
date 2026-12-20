@@ -12,7 +12,7 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 msgid "About Regenschirm"
-msgstr "À propos de Regenschirm"
+msgstr "À propos de Parapluie"
 
 msgid "Air quality"
 msgstr "Qualité de l'air"
@@ -423,7 +423,7 @@ msgid "Only while the app is open"
 msgstr "Uniquement lorsque l'application est ouverte"
 
 msgid "Quit Regenschirm"
-msgstr "Quitter Regenschirm"
+msgstr "Quitter Parapluie"
 
 msgid "Rain in about {minutes} minutes"
 msgstr "Pluie dans environ {minutes} minutes"
@@ -813,13 +813,13 @@ msgid "GNOME Notification Center"
 msgstr "Centre de notifications GNOME"
 
 msgid "Replaces the built-in GNOME Weather widget with weather forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed."
-msgstr "Remplace le widget Météo intégré de GNOME par des prévisions météo, une prévision immédiate du radar de pluie et des avertissements. Fonctionne même lorsque Regenschirm est fermé."
+msgstr "Remplace le widget Météo intégré de GNOME par des prévisions météo, une prévision immédiate du radar de pluie et des avertissements. Fonctionne même lorsque Parapluie est fermé."
 
 msgid "Replace GNOME Weather widget"
 msgstr "Remplacer le widget Météo de GNOME"
 
 msgid "Show Regenschirm in the GNOME notification center"
-msgstr "Afficher Regenschirm dans le centre de notifications GNOME"
+msgstr "Afficher Parapluie dans le centre de notifications GNOME"
 
 msgid "Status"
 msgstr "État"
@@ -1362,7 +1362,7 @@ msgid "min"
 msgstr "min"
 
 msgid "Regenschirm"
-msgstr "Regenschirm"
+msgstr "Parapluie"
 
 msgid "Deutscher Wetterdienst (DWD) via Bright Sky"
 msgstr "Deutscher Wetterdienst (DWD) via Bright Sky"
@@ -1641,7 +1641,7 @@ msgid "No aurora expected right now."
 msgstr "Aucune aurore attendue pour le moment."
 
 msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location."
-msgstr "Regenschirm vérifie toutes les 15 minutes pendant qu'il s'exécute en arrière-plan. Les alertes, le radar, les orages, les aurores et le pollen dépendent du service national couvrant votre position."
+msgstr "Parapluie vérifie toutes les 15 minutes pendant qu'il s'exécute en arrière-plan. Les alertes, le radar, les orages, les aurores et le pollen dépendent du service national couvrant votre position."
 
 msgid "Compare places"
 msgstr "Comparer les lieux"

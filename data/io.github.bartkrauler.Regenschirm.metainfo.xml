@@ -4,7 +4,15 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
 
-  <name>Regenschirm</name>
+  <name>Umbrella</name>
+  <name xml:lang="de">Regenschirm</name>
+  <name xml:lang="es">Paraguas</name>
+  <name xml:lang="fr">Parapluie</name>
+  <name xml:lang="sv">Paraply</name>
+  <name xml:lang="nb">Paraply</name>
+  <name xml:lang="da">Paraply</name>
+  <name xml:lang="fi">Sateenvarjo</name>
+  <name xml:lang="pl">Parasol</name>
   <summary>Weather forecast and rain radar</summary>
   <summary xml:lang="de">Wettervorhersage und Regenradar</summary>
   <summary xml:lang="es">Pronóstico del tiempo y radar de lluvia</summary>
@@ -21,7 +29,7 @@
 
   <description>
     <p>
-      Regenschirm is a GTK4 and libadwaita weather app that uses national weather
+      Umbrella is a GTK4 and libadwaita weather app that uses national weather
       services (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS and ECCC)
       with Open-Meteo as fallback, air quality from Open-Meteo (CAMS), and locally
       calculated sun and moon data.
@@ -33,25 +41,25 @@
       sowie lokal berechnete Sonnen- und Monddaten.
     </p>
     <p xml:lang="es">
-      Regenschirm es una app meteorológica GTK4/libadwaita que usa servicios meteorológicos nacionales (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS y ECCC) con Open-Meteo como alternativa, calidad del aire de Open-Meteo (CAMS) y datos del sol y la luna calculados localmente.
+      Paraguas es una app meteorológica GTK4/libadwaita que usa servicios meteorológicos nacionales (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS y ECCC) con Open-Meteo como alternativa, calidad del aire de Open-Meteo (CAMS) y datos del sol y la luna calculados localmente.
     </p>
     <p xml:lang="fr">
-      Regenschirm est une application météo GTK4/libadwaita utilisant des services météorologiques nationaux (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS et ECCC) avec Open-Meteo en secours, la qualité de l'air d'Open-Meteo (CAMS) et les données soleil/lune calculées localement.
+      Parapluie est une application météo GTK4/libadwaita utilisant des services météorologiques nationaux (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS et ECCC) avec Open-Meteo en secours, la qualité de l'air d'Open-Meteo (CAMS) et les données soleil/lune calculées localement.
     </p>
     <p xml:lang="sv">
-      Regenschirm är en GTK4/libadwaita-väderapp som använder nationella vädertjänster (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS och ECCC) med Open-Meteo som reserv, luftkvalitet från Open-Meteo (CAMS) och lokalt beräknade sol- och måndata.
+      Paraply är en GTK4/libadwaita-väderapp som använder nationella vädertjänster (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS och ECCC) med Open-Meteo som reserv, luftkvalitet från Open-Meteo (CAMS) och lokalt beräknade sol- och måndata.
     </p>
     <p xml:lang="nb">
-      Regenschirm er en GTK4/libadwaita-værapp som bruker nasjonale værtjenester (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS og ECCC) med Open-Meteo som reserve, luftkvalitet fra Open-Meteo (CAMS) og lokalt beregnede sol- og månedata.
+      Paraply er en GTK4/libadwaita-værapp som bruker nasjonale værtjenester (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS og ECCC) med Open-Meteo som reserve, luftkvalitet fra Open-Meteo (CAMS) og lokalt beregnede sol- og månedata.
     </p>
     <p xml:lang="da">
-      Regenschirm er en GTK4/libadwaita-vejrapp, der bruger nationale vejrtjenester (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS og ECCC) med Open-Meteo som reserve, luftkvalitet fra Open-Meteo (CAMS) og lokalt beregnede sol- og måndata.
+      Paraply er en GTK4/libadwaita-vejrapp, der bruger nationale vejrtjenester (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS og ECCC) med Open-Meteo som reserve, luftkvalitet fra Open-Meteo (CAMS) og lokalt beregnede sol- og måndata.
     </p>
     <p xml:lang="fi">
-      Regenschirm on GTK4/libadwaita-sääsovellus, joka käyttää kansallisia säpalveluita (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS ja ECCC), Open-Meteoa varajärjestelmänä, ilmanlaatua Open-Meteosta (CAMS) sekä paikallisesti lasketut auringon ja kuun tiedot.
+      Sateenvarjo on GTK4/libadwaita-sääsovellus, joka käyttää kansallisia säpalveluita (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS ja ECCC), Open-Meteoa varajärjestelmänä, ilmanlaatua Open-Meteosta (CAMS) sekä paikallisesti lasketut auringon ja kuun tiedot.
     </p>
     <p xml:lang="pl">
-      Regenschirm to aplikacja pogodowa GTK4/libadwaita wykorzystująca krajowe serwisy pogodowe (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS i ECCC) z Open-Meteo jako zapasem, jakość powietrza z Open-Meteo (CAMS) oraz lokalnie obliczone dane o słońcu i księżycu.
+      Parasol to aplikacja pogodowa GTK4/libadwaita wykorzystująca krajowe serwisy pogodowe (DWD, GeoSphere Austria, SMHI, MET Norway, DMI, FMI, NOAA/NWS i ECCC) z Open-Meteo jako zapasem, jakość powietrza z Open-Meteo (CAMS) oraz lokalnie obliczone dane o słońcu i księżycu.
     </p>
     <ul>
       <li>Current conditions, 48-hour chart (rain, sleet, snow, hail) and 10-day outlook</li>
@@ -83,6 +91,11 @@
   </supports>
 
   <releases>
+    <release version="1.8.3" date="2026-12-20">
+      <description>
+        <p>Localize the app name for all supported languages: the app is called Umbrella in English, Regenschirm in German, Paraguas, Parapluie, Paraply, Sateenvarjo and Parasol in the other supported languages. Apply the name consistently in the Linux desktop entry and app metadata, window and about dialog, Android app and widgets, Wear OS app and tile, GNOME Shell extension and search provider. Streamline GitHub releases to ship only the Flatpak bundle and the Android and Wear OS APKs.</p>
+      </description>
+    </release>
     <release version="1.8.2" date="2026-12-19">
       <description>
         <p>Rework the Wear OS app into a vertical list with a full-screen current-weather hero and half-height preview pills for warnings, weather report, the next 48 hours, the next days, a static rain-radar frame, tinted measurement tiles, past weather and settings. Empty sections are hidden automatically, pulling down refreshes, the rotary crown zooms the full radar map, and the radar preview is cached and rendered off the scroll path for smoother scrolling.</p>

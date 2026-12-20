@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="app_name">Regenschirm</string>
     <string name="widget_current_label">Wetter jetzt</string>
     <string name="widget_forecast24_label">Wetter 24 h</string>
     <string name="widget_forecast_week_label">Wetter Woche</string>

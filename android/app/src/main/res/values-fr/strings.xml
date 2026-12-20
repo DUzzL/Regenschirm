@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Regenschirm</string>
+    <string name="app_name">Parapluie</string>
     <string name="widget_description">Météo, alertes et radar</string>
     <string name="widget_current_label">Météo actuelle</string>
     <string name="widget_forecast24_label">Météo 24 h</string>

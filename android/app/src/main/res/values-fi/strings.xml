@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Regenschirm</string>
+    <string name="app_name">Sateenvarjo</string>
     <string name="widget_description">Sää, varoitukset ja tutka</string>
     <string name="widget_current_label">Sää nyt</string>
     <string name="widget_forecast24_label">Sää 24 h</string>

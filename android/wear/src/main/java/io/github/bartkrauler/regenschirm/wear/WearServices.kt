@@ -17,6 +17,7 @@ import androidx.wear.watchface.complications.data.ShortTextComplicationData
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
 import androidx.wear.watchface.complications.datasource.ComplicationRequest
 import androidx.wear.watchface.complications.datasource.SuspendingComplicationDataSourceService
+import io.github.bartkrauler.regenschirm.R
 import io.github.bartkrauler.regenschirm.core.awaitWidgetSnapshot
 
 /** Wear Tile: current weather, 4-hour preview, rain nowcast, warning badge. */
@@ -42,7 +43,7 @@ class RegenschirmTileService : Material3TileService() {
         ).joinToString("\n")
         fun ls(value: String) = androidx.wear.protolayout.types.LayoutString(value)
         val element = primaryLayout(
-            titleSlot = { scopeRef.text(ls(snapshot?.place?.ifBlank { "Regenschirm" } ?: "Regenschirm")) },
+            titleSlot = { scopeRef.text(ls(snapshot?.place?.ifBlank { applicationContext.getString(R.string.app_name) } ?: applicationContext.getString(R.string.app_name))) },
             mainSlot = {
                 scopeRef.text(
                     ls(

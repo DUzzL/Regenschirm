@@ -96,7 +96,27 @@ include!(concat!(env!("OUT_DIR"), "/translations_pl.rs"));
 
 pub fn tr_lang(lang: Lang, msgid: &str) -> String {
     let hit = match lang {
-        Lang::En => None,
+        // The app name is Umbrella in English; only strings whose subject is
+        // the app name itself are remapped, not generic prose.
+        Lang::En => match msgid {
+            "Regenschirm" => Some("Umbrella"),
+            "About Regenschirm" => Some("About Umbrella"),
+            "Quit Regenschirm" => Some("Quit Umbrella"),
+            "Show Regenschirm in the GNOME notification center" => {
+                Some("Show Umbrella in the GNOME notification center")
+            }
+            "Replaces the built-in GNOME Weather widget with weather forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed." => {
+                Some(
+                    "Replaces the built-in GNOME Weather widget with weather forecasts, rain radar nowcast and warnings. Works even when Umbrella is closed.",
+                )
+            }
+            "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location." => {
+                Some(
+                    "Umbrella checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location.",
+                )
+            }
+            _ => None,
+        },
         Lang::De => lookup_de(msgid),
         Lang::Es => lookup_es(msgid),
         Lang::Fr => lookup_fr(msgid),
@@ -206,9 +226,45 @@ mod tests {
     }
 
     #[test]
+    fn app_name_is_localized_in_every_language() {
+        assert_eq!(tr_lang(Lang::En, "Regenschirm"), "Umbrella");
+        assert_eq!(tr_lang(Lang::De, "Regenschirm"), "Regenschirm");
+        assert_eq!(tr_lang(Lang::Es, "Regenschirm"), "Paraguas");
+        assert_eq!(tr_lang(Lang::Fr, "Regenschirm"), "Parapluie");
+        assert_eq!(tr_lang(Lang::Sv, "Regenschirm"), "Paraply");
+        assert_eq!(tr_lang(Lang::Nb, "Regenschirm"), "Paraply");
+        assert_eq!(tr_lang(Lang::Da, "Regenschirm"), "Paraply");
+        assert_eq!(tr_lang(Lang::Fi, "Regenschirm"), "Sateenvarjo");
+        assert_eq!(tr_lang(Lang::Pl, "Regenschirm"), "Parasol");
+        assert_eq!(tr_lang(Lang::En, "Quit Regenschirm"), "Quit Umbrella");
+        assert_eq!(
+            tr_lang(
+                Lang::En,
+                "Show Regenschirm in the GNOME notification center"
+            ),
+            "Show Umbrella in the GNOME notification center"
+        );
+        assert_eq!(
+            tr_lang(
+                Lang::En,
+                "Replaces the built-in GNOME Weather widget with weather forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed."
+            ),
+            "Replaces the built-in GNOME Weather widget with weather forecasts, rain radar nowcast and warnings. Works even when Umbrella is closed."
+        );
+        assert_eq!(
+            tr_lang(
+                Lang::En,
+                "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location."
+            ),
+            "Umbrella checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location."
+        );
+    }
+
+    #[test]
     fn english_fallback_for_unknown_and_english() {
         assert_eq!(tr_lang(Lang::De, "No such string"), "No such string");
-        assert_eq!(tr_lang(Lang::En, "About Regenschirm"), "About Regenschirm");
+        assert_eq!(tr_lang(Lang::En, "Cloud cover"), "Cloud cover");
+        assert_eq!(tr_lang(Lang::En, "About Regenschirm"), "About Umbrella");
         assert_eq!(tr_lang(Lang::Pl, "No such string"), "No such string");
     }
 }

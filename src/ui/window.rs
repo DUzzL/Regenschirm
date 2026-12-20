@@ -218,7 +218,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     };
 
     let win = adw::ApplicationWindow::new(app);
-    win.set_title(Some("Regenschirm"));
+    win.set_title(Some(&tr("Regenschirm")));
     win.set_default_size(960, 800);
     win.set_size_request(360, 320);
     // Closing hides the window only when notifications and background permission

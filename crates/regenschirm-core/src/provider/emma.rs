@@ -4,9 +4,9 @@
 //! (Redistribution Hub, meteoalarm.org). The unmodified region outlines are
 //! kept for point lookup (fixed point at 1/4000 degree, ~28 m); a simplified
 //! copy (Douglas-Peucker 0.008 degrees) drives map rendering.
-//! The unmodified source archive lives in `crates/regenschirm-core/data/` and
-//! is attached to GitHub releases as a separate asset (not installed in the
-//! app) to satisfy the MeteoAlarm terms.
+//! The unmodified source archive lives in `crates/regenschirm-core/data/`
+//! (shipped in the repository and GitHub's release source archives, not as
+//! an app package) to satisfy the MeteoAlarm terms.
 //! The table is packed as one gzip chunk per country with a small index so
 //! each country is decoded only when a lookup needs it.
 //! Only the countries whose warnings come from MeteoAlarm are included;

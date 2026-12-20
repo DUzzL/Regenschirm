@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Regenschirm</string>
+    <string name="app_name">Paraguas</string>
     <string name="widget_description">Pronóstico, alertas y radar</string>
     <string name="widget_current_label">Tiempo ahora</string>
     <string name="widget_forecast24_label">Tiempo 24 h</string>

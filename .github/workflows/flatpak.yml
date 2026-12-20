@@ -201,9 +201,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
       - name: Publish GitHub Pages site
         id: deployment
         uses: actions/deploy-pages@v4
@@ -219,12 +216,6 @@ jobs:
         with:
           name: apks
 
-      - name: Download native symbols
-        if: needs.android.result == 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: native-symbols
-
       - name: Note missing Android APKs
         if: needs.android.result != 'success'
         run: |
@@ -239,20 +230,13 @@ jobs:
           bundle="Regenschirm-${GITHUB_REF_NAME}-x86_64.flatpak"
           phone_apk="Regenschirm-${GITHUB_REF_NAME}-android.apk"
           wear_apk="Regenschirm-${GITHUB_REF_NAME}-wear.apk"
-          archive="MeteoAlarm_Geocodes_2026_11_13.json.xz"
-          cp "crates/regenschirm-core/data/$archive" "$archive"
-          assets=("$bundle" "$archive")
+          assets=("$bundle")
           if [ -f "$phone_apk" ]; then
             assets+=("$phone_apk")
           fi
           if [ -f "$wear_apk" ]; then
             assets+=("$wear_apk")
           fi
-          for symbols_so in Regenschirm-${GITHUB_REF_NAME}-symbols-*.so; do
-            if [ -f "$symbols_so" ]; then
-              assets+=("$symbols_so")
-            fi
-          done
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "Regenschirm ${GITHUB_REF_NAME#v}" "${assets[@]}"
           else

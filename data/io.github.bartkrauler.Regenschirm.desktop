@@ -1,6 +1,14 @@
 [Desktop Entry]
 Type=Application
-Name=Regenschirm
+Name=Umbrella
+Name[de]=Regenschirm
+Name[es]=Paraguas
+Name[fr]=Parapluie
+Name[sv]=Paraply
+Name[nb]=Paraply
+Name[da]=Paraply
+Name[fi]=Sateenvarjo
+Name[pl]=Parasol
 GenericName=Weather
 GenericName[de]=Wetter
 GenericName[es]=Tiempo

@@ -12,7 +12,7 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 msgid "About Regenschirm"
-msgstr "Tietoa Regenschirmistä"
+msgstr "Tietoa Sateenvarjosta"
 
 msgid "Air quality"
 msgstr "Ilmanlaatu"
@@ -423,7 +423,7 @@ msgid "Only while the app is open"
 msgstr "Vain sovelluksen ollessa auki"
 
 msgid "Quit Regenschirm"
-msgstr "Lopeta Regenschirm"
+msgstr "Lopeta Sateenvarjo"
 
 msgid "Rain in about {minutes} minutes"
 msgstr "Sade alkaa noin {minutes} minuutin kuluttua"
@@ -813,13 +813,13 @@ msgid "GNOME Notification Center"
 msgstr "GNOME-ilmoituskeskus"
 
 msgid "Replaces the built-in GNOME Weather widget with weather forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed."
-msgstr "Korvaa sisäänrakennetun GNOME Weather -widgetin sääennusteilla, sadetutkan lähiennusteella ja varoituksilla. Toimii myös, kun Regenschirm on suljettu."
+msgstr "Korvaa sisäänrakennetun GNOME Weather -widgetin sääennusteilla, sadetutkan lähiennusteella ja varoituksilla. Toimii myös, kun Sateenvarjo on suljettu."
 
 msgid "Replace GNOME Weather widget"
 msgstr "Korvaa GNOME Weather -widget"
 
 msgid "Show Regenschirm in the GNOME notification center"
-msgstr "Näytä Regenschirm GNOME-ilmoituskeskuksessa"
+msgstr "Näytä Sateenvarjo GNOME-ilmoituskeskuksessa"
 
 msgid "Status"
 msgstr "Tila"
@@ -1362,7 +1362,7 @@ msgid "min"
 msgstr "min"
 
 msgid "Regenschirm"
-msgstr "Regenschirm"
+msgstr "Sateenvarjo"
 
 msgid "Deutscher Wetterdienst (DWD) via Bright Sky"
 msgstr "Deutscher Wetterdienst (DWD) Bright Sky -palvelun kautta"
@@ -1641,7 +1641,7 @@ msgid "No aurora expected right now."
 msgstr "Revontulia ei odoteta juuri nyt."
 
 msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location."
-msgstr "Regenschirm tarkistaa 15 minuutin välein taustalla ajettaessa. Varoitukset, tutka, ukkoset, revontulet ja siitepöly riippuvat sijaintisi kattavasta kansallisesta palvelusta."
+msgstr "Sateenvarjo tarkistaa 15 minuutin välein taustalla ajettaessa. Varoitukset, tutka, ukkoset, revontulet ja siitepöly riippuvat sijaintisi kattavasta kansallisesta palvelusta."
 
 msgid "Compare places"
 msgstr "Vertaa paikkoja"

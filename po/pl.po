@@ -11,7 +11,7 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<12 || n%100>14) ? 1 : 2);\n"
 msgid "About Regenschirm"
-msgstr "Informacje o Regenschirm"
+msgstr "Informacje o Parasolu"
 
 msgid "Air quality"
 msgstr "Jakość powietrza"
@@ -422,7 +422,7 @@ msgid "Only while the app is open"
 msgstr "Tylko przy otwartej aplikacji"
 
 msgid "Quit Regenschirm"
-msgstr "Zamknij Regenschirm"
+msgstr "Zamknij Parasol"
 
 msgid "Rain in about {minutes} minutes"
 msgstr "Deszcz za około {minutes} minut"
@@ -812,13 +812,13 @@ msgid "GNOME Notification Center"
 msgstr "Centrum powiadomień GNOME"
 
 msgid "Replaces the built-in GNOME Weather widget with weather forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed."
-msgstr "Zastępuje wbudowany widżet Pogoda GNOME prognozami pogody, krótkoterminową prognozą radarową deszczu i ostrzeżeniami. Działa także przy zamkniętym Regenschirm."
+msgstr "Zastępuje wbudowany widżet Pogoda GNOME prognozami pogody, krótkoterminową prognozą radarową deszczu i ostrzeżeniami. Działa także przy zamkniętym Parasolu."
 
 msgid "Replace GNOME Weather widget"
 msgstr "Zastąp widżet Pogoda GNOME"
 
 msgid "Show Regenschirm in the GNOME notification center"
-msgstr "Pokaż Regenschirm w centrum powiadomień GNOME"
+msgstr "Pokaż Parasol w centrum powiadomień GNOME"
 
 msgid "Status"
 msgstr "Status"
@@ -1361,7 +1361,7 @@ msgid "min"
 msgstr "min"
 
 msgid "Regenschirm"
-msgstr "Regenschirm"
+msgstr "Parasol"
 
 msgid "Deutscher Wetterdienst (DWD) via Bright Sky"
 msgstr "Deutscher Wetterdienst (DWD) za pośrednictwem Bright Sky"
@@ -1641,7 +1641,7 @@ msgid "No aurora expected right now."
 msgstr "Obecnie nie oczekuje się zorzy."
 
 msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location."
-msgstr "Regenschirm sprawdza co 15 minut, działając w tle. Ostrzeżenia, radar, burze, zorza i pyłki zależą od krajowej służby obejmującej Twoją lokalizację."
+msgstr "Parasol sprawdza co 15 minut, działając w tle. Ostrzeżenia, radar, burze, zorza i pyłki zależą od krajowej służby obejmującej Twoją lokalizację."
 
 msgid "Compare places"
 msgstr "Porównaj miejsca"

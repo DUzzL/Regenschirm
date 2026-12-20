@@ -138,7 +138,7 @@ private fun RadarWidgetContent(snapshot: FfiWidgetSnapshot?) {
         cornerRadius = 30.dp,
     ) { widePalette ->
         if (snapshot == null) {
-            WidgetText("Regenschirm", civilAlert = false, style = widgetLabelStyle(14))
+            WidgetText(androidx.glance.LocalContext.current.getString(R.string.app_name), civilAlert = false, style = widgetLabelStyle(14))
             return@ExpressiveWidgetBox
         }
         val orbSize = (size.height - 24.dp).coerceIn(64.dp, 190.dp)

@@ -4,7 +4,7 @@ use crate::i18n::tr;
 
 pub fn build() -> adw::AboutDialog {
     let about = adw::AboutDialog::new();
-    about.set_application_name("Regenschirm");
+    about.set_application_name(&tr("Regenschirm"));
     about.set_application_icon(crate::settings::APP_ID);
     about.set_version(env!("CARGO_PKG_VERSION"));
     about.set_developer_name("Philip");

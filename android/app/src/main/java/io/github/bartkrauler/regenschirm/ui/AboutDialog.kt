@@ -34,7 +34,7 @@ fun AboutDialog(
                     .verticalScroll(rememberScrollState())
                     .padding(vertical = 4.dp),
             ) {
-                Text("Regenschirm ${BuildConfig.VERSION_NAME}")
+                Text("${tr("Regenschirm")} ${BuildConfig.VERSION_NAME}")
                 Text(
                     text = tr("Weather forecast and rain radar, using national weather services and Open-Meteo."),
                     style = MaterialTheme.typography.bodyMedium,

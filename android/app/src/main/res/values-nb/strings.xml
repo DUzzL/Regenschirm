@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Regenschirm</string>
+    <string name="app_name">Paraply</string>
     <string name="widget_description">Vær, varsler og radar</string>
     <string name="widget_current_label">Vær nå</string>
     <string name="widget_forecast24_label">Vær 24 t</string>

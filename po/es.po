@@ -13,7 +13,7 @@ msgstr ""
 
 
 msgid "About Regenschirm"
-msgstr "Acerca de Regenschirm"
+msgstr "Acerca de Paraguas"
 
 msgid "Air quality"
 msgstr "Calidad del aire"
@@ -424,7 +424,7 @@ msgid "Only while the app is open"
 msgstr "Solo mientras la aplicación está abierta"
 
 msgid "Quit Regenschirm"
-msgstr "Salir de Regenschirm"
+msgstr "Salir de Paraguas"
 
 msgid "Rain in about {minutes} minutes"
 msgstr "Lluvia en unos {minutes} minutos"
@@ -814,13 +814,13 @@ msgid "GNOME Notification Center"
 msgstr "Centro de notificaciones de GNOME"
 
 msgid "Replaces the built-in GNOME Weather widget with weather forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed."
-msgstr "Sustituye el widget meteorológico integrado de GNOME por pronósticos meteorológicos, predicción inmediata por radar de lluvia y alertas. Funciona incluso cuando Regenschirm está cerrado."
+msgstr "Sustituye el widget meteorológico integrado de GNOME por pronósticos meteorológicos, predicción inmediata por radar de lluvia y alertas. Funciona incluso cuando Paraguas está cerrado."
 
 msgid "Replace GNOME Weather widget"
 msgstr "Sustituir el widget meteorológico de GNOME"
 
 msgid "Show Regenschirm in the GNOME notification center"
-msgstr "Mostrar Regenschirm en el centro de notificaciones de GNOME"
+msgstr "Mostrar Paraguas en el centro de notificaciones de GNOME"
 
 msgid "Status"
 msgstr "Estado"
@@ -1363,7 +1363,7 @@ msgid "min"
 msgstr "min"
 
 msgid "Regenschirm"
-msgstr "Regenschirm"
+msgstr "Paraguas"
 
 msgid "Deutscher Wetterdienst (DWD) via Bright Sky"
 msgstr "Deutscher Wetterdienst (DWD) vía Bright Sky"
@@ -1642,7 +1642,7 @@ msgid "No aurora expected right now."
 msgstr "No se espera aurora ahora mismo."
 
 msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location."
-msgstr "Regenschirm comprueba cada 15 minutos mientras se ejecuta en segundo plano. Las alertas, el radar, las tormentas, la aurora y el polen dependen del servicio nacional que cubra tu ubicación."
+msgstr "Paraguas comprueba cada 15 minutos mientras se ejecuta en segundo plano. Las alertas, el radar, las tormentas, la aurora y el polen dependen del servicio nacional que cubra tu ubicación."
 
 msgid "Compare places"
 msgstr "Comparar lugares"

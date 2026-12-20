@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Regenschirm</string>
+    <string name="app_name">Parasol</string>
     <string name="complication_temperature">Temperatura</string>
     <string name="complication_rain">Prognoza deszczu</string>
     <string name="complication_uv">Indeks UV</string>

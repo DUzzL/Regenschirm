@@ -12,7 +12,7 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 msgid "About Regenschirm"
-msgstr "Om Regenschirm"
+msgstr "Om Paraply"
 
 msgid "Air quality"
 msgstr "Luftkvalitet"
@@ -423,7 +423,7 @@ msgid "Only while the app is open"
 msgstr "Kun mens appen er åpen"
 
 msgid "Quit Regenschirm"
-msgstr "Avslutt Regenschirm"
+msgstr "Avslutt Paraply"
 
 msgid "Rain in about {minutes} minutes"
 msgstr "Regn om omtrent {minutes} minutter"
@@ -813,13 +813,13 @@ msgid "GNOME Notification Center"
 msgstr "GNOME-varslingssenter"
 
 msgid "Replaces the built-in GNOME Weather widget with weather forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed."
-msgstr "Erstatter den innebygde GNOME Weather-widgeten med værvarsler, nåvarsel for nedbørradar og varsler. Fungerer også når Regenschirm er lukket."
+msgstr "Erstatter den innebygde GNOME Weather-widgeten med værvarsler, nåvarsel for nedbørradar og varsler. Fungerer også når Paraply er lukket."
 
 msgid "Replace GNOME Weather widget"
 msgstr "Erstatt GNOME Weather-widgeten"
 
 msgid "Show Regenschirm in the GNOME notification center"
-msgstr "Vis Regenschirm i GNOME-varslingssenteret"
+msgstr "Vis Paraply i GNOME-varslingssenteret"
 
 msgid "Status"
 msgstr "Status"
@@ -1362,7 +1362,7 @@ msgid "min"
 msgstr "min."
 
 msgid "Regenschirm"
-msgstr "Regenschirm"
+msgstr "Paraply"
 
 msgid "Deutscher Wetterdienst (DWD) via Bright Sky"
 msgstr "Deutscher Wetterdienst (DWD) via Bright Sky"
@@ -1641,7 +1641,7 @@ msgid "No aurora expected right now."
 msgstr "Ikke ventet nordlys akkurat nå."
 
 msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location."
-msgstr "Regenschirm sjekker hvert 15. minutt mens det kjører i bakgrunnen. Varsler, radar, tordenvær, nordlys og pollen avhenger av den nasjonale tjenesten som dekker stedet ditt."
+msgstr "Paraply sjekker hvert 15. minutt mens det kjører i bakgrunnen. Varsler, radar, tordenvær, nordlys og pollen avhenger av den nasjonale tjenesten som dekker stedet ditt."
 
 msgid "Compare places"
 msgstr "Sammenlign steder"

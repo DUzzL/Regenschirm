@@ -73,7 +73,7 @@ private fun AirQualityContent(snapshot: FfiWidgetSnapshot?) {
         padding = if (compact) 12.dp else 14.dp,
     ) { palette ->
         if (snapshot == null) {
-            WidgetText("Regenschirm", civilAlert = false, style = widgetLabelStyle(14))
+            WidgetText(androidx.glance.LocalContext.current.getString(R.string.app_name), civilAlert = false, style = widgetLabelStyle(14))
             return@ExpressiveWidgetBox
         }
         val aqi = snapshot.aqi

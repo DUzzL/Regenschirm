@@ -70,8 +70,9 @@ const WIDGET_INTERFACE_XML: &str = r#"<node>
 </node>"#;
 
 const KEYWORDS: &[&str] = &[
-    "weather", "wetter", "regenschirm", "meteo", "forecast", "vorhersage", "pogoda",
-    "sää", "sade", "väder", "vær", "vejr", "tiempo", "previsions",
+    "weather", "wetter", "regenschirm", "umbrella", "paraguas", "parapluie",
+    "paraply", "sateenvarjo", "parasol", "meteo", "forecast", "vorhersage",
+    "pogoda", "sää", "sade", "väder", "vær", "vejr", "tiempo", "previsions",
     "prognoza",
 ];
 
@@ -1491,6 +1492,10 @@ mod tests {
         let weather_ids = search_ids(&c, &terms("weather"));
         assert_eq!(weather_ids, vec![result_id(&c[0])]);
         assert_eq!(search_ids(&c, &vec!["berlin".into(), "weather".into()]), vec![result_id(&c[0])]);
+        // The localized app names and accented keywords are accepted too.
+        for keyword in ["umbrella", "paraguas", "parapluie", "paraply", "sateenvarjo", "parasol"] {
+            assert_eq!(search_ids(&c, &terms(keyword)), vec![result_id(&c[0])], "{keyword}");
+        }
         // Accented keywords are folded like the search terms.
         for keyword in ["sää", "väder", "vær", "prévisions"] {
             assert_eq!(search_ids(&c, &terms(keyword)), vec![result_id(&c[0])], "{keyword}");

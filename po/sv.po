@@ -12,7 +12,7 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 msgid "About Regenschirm"
-msgstr "Om Regenschirm"
+msgstr "Om Paraply"
 
 msgid "Air quality"
 msgstr "Luftkvalitet"
@@ -423,7 +423,7 @@ msgid "Only while the app is open"
 msgstr "Endast när appen är öppen"
 
 msgid "Quit Regenschirm"
-msgstr "Avsluta Regenschirm"
+msgstr "Avsluta Paraply"
 
 msgid "Rain in about {minutes} minutes"
 msgstr "Regn om cirka {minutes} minuter"
@@ -813,13 +813,13 @@ msgid "GNOME Notification Center"
 msgstr "GNOME:s meddelandecenter"
 
 msgid "Replaces the built-in GNOME Weather widget with weather forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed."
-msgstr "Ersätter den inbyggda GNOME-väderwidgeten med väderprognoser, regnradarens nu-prognos och varningar. Fungerar även när Regenschirm är stängt."
+msgstr "Ersätter den inbyggda GNOME-väderwidgeten med väderprognoser, regnradarens nu-prognos och varningar. Fungerar även när Paraply är stängt."
 
 msgid "Replace GNOME Weather widget"
 msgstr "Ersätt GNOME-väderwidgeten"
 
 msgid "Show Regenschirm in the GNOME notification center"
-msgstr "Visa Regenschirm i GNOME:s meddelandecenter"
+msgstr "Visa Paraply i GNOME:s meddelandecenter"
 
 msgid "Status"
 msgstr "Status"
@@ -1362,7 +1362,7 @@ msgid "min"
 msgstr "min"
 
 msgid "Regenschirm"
-msgstr "Regenschirm"
+msgstr "Paraply"
 
 msgid "Deutscher Wetterdienst (DWD) via Bright Sky"
 msgstr "Deutscher Wetterdienst (DWD) via Bright Sky"
@@ -1641,7 +1641,7 @@ msgid "No aurora expected right now."
 msgstr "Inget norrsken väntas just nu."
 
 msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location."
-msgstr "Regenschirm kontrollerar var 15:e minut medan det körs i bakgrunden. Varningar, radar, åskväder, norrsken och pollen beror på den nationella tjänst som täcker din plats."
+msgstr "Paraply kontrollerar var 15:e minut medan det körs i bakgrunden. Varningar, radar, åskväder, norrsken och pollen beror på den nationella tjänst som täcker din plats."
 
 msgid "Compare places"
 msgstr "Jämför platser"
