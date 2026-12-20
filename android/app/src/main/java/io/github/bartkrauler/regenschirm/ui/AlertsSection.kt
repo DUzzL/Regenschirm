@@ -1,3 +1,9 @@
+/**
+ * Provider warnings and civil-protection alerts from the core snapshot.
+ * Cards tint by severity and expand for details; the section renders nothing
+ * when the region is quiet, matching the Linux app. [sharePlainText] is also
+ * reused by [ReportSheet].
+ */
 package io.github.bartkrauler.regenschirm.ui
 
 import android.content.Context
@@ -45,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import io.github.bartkrauler.regenschirm.ui.theme.isHighContrast
 import uniffi.regenschirm_ffi.FfiAlert
 
+/** Opens an ACTION_SEND chooser; blank text is ignored and missing share targets are swallowed. */
 internal fun sharePlainText(context: Context, text: String, chooserTitle: String) {
     if (text.isBlank()) return
     val intent = Intent(Intent.ACTION_SEND).apply {
@@ -55,6 +62,7 @@ internal fun sharePlainText(context: Context, text: String, chooserTitle: String
     runCatching { context.startActivity(Intent.createChooser(intent, chooserTitle)) }
 }
 
+/** Card tint: none for all-clear notices, fixed red for civil alerts, else severity tone/hex. */
 internal fun alertCardTint(
     isCancel: Boolean,
     isCivil: Boolean,

@@ -1,3 +1,8 @@
+/**
+ * Compose-side color conversion for core tone hex values. Resource lookups and
+ * conditional msgids live in `core-android`'s WeatherIcons.kt so phone and
+ * watch share them.
+ */
 package io.github.bartkrauler.regenschirm.ui
 
 import io.github.bartkrauler.regenschirm.core.parseHexRgb

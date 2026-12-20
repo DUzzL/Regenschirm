@@ -1,6 +1,9 @@
-//! Royal Meteorological Institute of Belgium (RMI / KMI): automatic weather
-//! station observations and daily history from the open AWS WFS, plus the
-//! Open-Meteo hourly forecast. Warnings use the MeteoAlarm Belgium feed.
+//! Royal Meteorological Institute of Belgium (RMI / KMI) client.
+//!
+//! Supplies automatic weather station observations (`aws:aws_10min`) and daily
+//! history (`aws:aws_1day`) from the open AWS GeoServer WFS, plus the hourly
+//! forecast from Open-Meteo. Warnings use the shared MeteoAlarm Belgium feed.
+//! Station pressure is reduced to mean sea level with the station altitude.
 
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse, WeatherSource,
@@ -59,6 +62,8 @@ struct Station {
 
 static STATIONS: OnceLock<Mutex<Option<(Instant, Vec<Station>)>>> = OnceLock::new();
 
+/// Keep active stations (`date_end` is set for closed sites); GeoJSON
+/// coordinates are `[lon, lat]`.
 fn parse_stations(resp: FeatureCollection<StationProps>) -> Vec<Station> {
     resp.features
         .into_iter()
@@ -105,6 +110,8 @@ fn load_stations() -> ApiResult<Vec<Station>> {
     Ok(list)
 }
 
+/// Stations within 80 km, sorted by distance (used as fallback candidates when
+/// the closest station reports only sparse values).
 fn nearest_stations(stations: &[Station], lat: f64, lon: f64) -> Vec<(f64, Station)> {
     let mut list: Vec<(f64, Station)> = stations
         .iter()
@@ -153,6 +160,7 @@ struct ReadingProps {
     pressure: Option<f64>,
 }
 
+/// Append the common GeoServer WFS GetFeature parameters plus a `CQL_FILTER`.
 fn cql(params: &mut Vec<(&'static str, String)>, filter: String) {
     params.push(("service", "WFS".to_string()));
     params.push(("version", "2.0.0".to_string()));
@@ -173,7 +181,11 @@ fn current_from_reading(
     let precipitation_60 = props.precip_quantity.map(|v| v * 6.0);
     let temperature = props.temp_dry_shelter_avg;
     let humidity = props.humidity_rel_shelter_avg;
+    // Some stations (e.g. Uccle) mount their anemometer at 30 m instead of 10 m.
     let wind_ms = props.wind_speed_10m.or(props.wind_speed_avg_30m);
+    // The WFS pressure is station pressure; reduce it with the station
+    // altitude. Without an altitude, leave MSL empty rather than pass station
+    // pressure off as sea-level pressure.
     let pressure_msl = props.pressure.and_then(|p| {
         station
             .altitude
@@ -210,6 +222,8 @@ fn current_from_reading(
     }
 }
 
+/// "Complete" means temperature plus at least one of wind/pressure/humidity;
+/// sparse coastal sites such as De Haan only report temperature and rain.
 fn reading_complete(props: &ReadingProps) -> bool {
     props.temp_dry_shelter_avg.is_some()
         && (props.wind_speed_10m.is_some()
@@ -218,6 +232,8 @@ fn reading_complete(props: &ReadingProps) -> bool {
             || props.humidity_rel_shelter_avg.is_some())
 }
 
+/// Query the last 10-minute rows for one station since `start`, then pick the
+/// newest valid timestamp client-side (server order is not guaranteed).
 fn fetch_latest_reading(code: i64, start: &str) -> ApiResult<Option<ReadingProps>> {
     let filter = format!("code={code} AND timestamp>='{start}'");
     let mut params = vec![("typeNames", "aws:aws_10min".to_string())];
@@ -289,6 +305,8 @@ struct DayProps {
     sun_duration: Option<f64>,
 }
 
+/// Turn one daily row into synthetic 03:00/12:00/15:00 local records (min,
+/// avg + sunshine, max + precip) for the daily aggregator.
 fn parse_day(props: DayProps, date: &str, lat: f64, lon: f64) -> Option<WeatherResponse> {
     if props.temp_avg.is_none() && props.temp_min.is_none() && props.temp_max.is_none() {
         return None;
@@ -325,6 +343,9 @@ fn parse_day(props: DayProps, date: &str, lat: f64, lon: f64) -> Option<WeatherR
     })
 }
 
+/// Requires a station-day row with temperatures; otherwise returns `Err` so
+/// the caller can fall back to the ERA5 archive instead of silently showing
+/// an empty history.
 fn history_from_features(
     resp: FeatureCollection<DayProps>,
     station_code: i64,
@@ -351,6 +372,8 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
     let stations = load_stations()?;
     let (_, station) =
         nearest_station(&stations, lat, lon).ok_or_else(|| "no RMI station nearby".to_string())?;
+    // Daily features are timestamped at UTC midnight; select the requested
+    // station day with a [date, date+1) UTC window.
     let next = day + Duration::days(1);
     let filter = format!(
         "code={} AND timestamp>='{date}T00:00:00Z' AND timestamp<'{}T00:00:00Z'",

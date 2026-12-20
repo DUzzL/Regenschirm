@@ -1,5 +1,10 @@
-//! Bright Sky API client and response types. No API key needed.
-//! All numeric fields are nullable in the API, so they are `Option<f64>`.
+//! Shared HTTP/JSON transport, Bright Sky response types, and compatibility
+//! wrappers that route weather, alert and radar fetches through `provider`.
+//!
+//! Bright Sky needs no API key. All numeric fields are nullable in the API,
+//! so they are `Option<f64>`. This module also owns the shared ureq agent
+//! (installing the process-wide TLS provider once) and the process-wide
+//! Bright Sky circuit breaker.
 
 use chrono::{DateTime, FixedOffset};
 use serde::Deserialize;
@@ -19,9 +24,9 @@ const BODY_LIMIT: u64 = 10 * 1024 * 1024;
 /// most. Sized for incompressible 1001x1001 frames plus base64 expansion.
 const RADAR_BODY_LIMIT: u64 = 128 * 1024 * 1024;
 
+/// Default radar timeout; requests above 200 km get a longer budget in `radar`.
 /// Bright Sky needs well over the shared agent's 25 s to build a 300 km radar
-/// answer (measured 60–100 s). Only the radar request gets this longer budget;
-/// everything else keeps failing fast.
+/// answer (measured 60–100 s); everything else keeps failing fast.
 const RADAR_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Bright Sky timeouts for weather/alerts (fails fast so Open-Meteo can take over).
@@ -30,6 +35,7 @@ const BRIGHTSKY_TIMEOUT: Duration = Duration::from_secs(10);
 /// service does not multiply request timeouts across parallel fetches.
 const BRIGHTSKY_BACKOFF_SECS: u64 = 60;
 
+/// Process-wide breaker deadline; `None` means Bright Sky is considered up.
 static BRIGHTSKY_DOWN_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Allow Bright Sky to be tried again immediately (e.g. manual refresh).
@@ -119,6 +125,7 @@ pub fn http_agent() -> &'static ureq::Agent {
     &AGENT
 }
 
+/// Parse RFC 3339 timestamps, tolerating providers that omit the seconds.
 pub fn parse_ts(s: &str) -> Option<DateTime<FixedOffset>> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
         return Some(dt);

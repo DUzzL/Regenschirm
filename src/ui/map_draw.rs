@@ -1,4 +1,9 @@
 //! Drawing and overlay helpers for the weather map.
+//!
+//! All overlays draw in GTK widget coordinates after projecting WGS84 points
+//! through the live shumate `Viewport`, so they stay aligned while panning,
+//! zooming or rotating. Pure helpers (frame lookup, expiry selection, drawing)
+//! are kept separate from the widget wiring in map.rs.
 
 use crate::i18n::tr;
 use crate::storms::StormData;
@@ -9,8 +14,8 @@ use shumate::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Index of the radar frame closest to `now`, falling back to the first frame
-/// when no timestamp parses.
+/// Index of the radar frame closest to `now`, falling back to frame 0 when no
+/// timestamp parses; returns `None` for an empty frame list.
 pub(super) fn now_frame_index(timestamps: &[String], now: chrono::DateTime<chrono::Utc>) -> Option<usize> {
     if timestamps.is_empty() {
         return None;
@@ -25,6 +30,8 @@ pub(super) fn now_frame_index(timestamps: &[String], now: chrono::DateTime<chron
         .map(|(i, _)| i)
         .or(Some(0))
 }
+/// Project and fill all rings of a polygon in one Cairo path; holes rely on the
+/// caller having set the EvenOdd fill rule. Skips painting when offscreen.
 fn draw_rings(
     area: &gtk::DrawingArea,
     cr: &gtk::cairo::Context,
@@ -75,6 +82,8 @@ fn next_warning_expiry(
         .filter(|ts| *ts > now)
         .min()
 }
+/// Arm a one-shot timer for the next warning expiry so expired polygons leave
+/// the map without waiting for new data; replaces any previous timer.
 pub(super) fn schedule_warning_expiry(
     warnings: &Rc<RefCell<WarningMap>>,
     area: &gtk::DrawingArea,
@@ -100,6 +109,8 @@ pub(super) fn schedule_warning_expiry(
     );
     *slot.borrow_mut() = Some(id);
 }
+/// Draw active warning polygons tinted by severity; expired warnings are
+/// skipped and offscreen bounding boxes are culled on unrotated maps.
 pub(super) fn draw_warnings(
     area: &gtk::DrawingArea,
     cr: &gtk::cairo::Context,
@@ -202,6 +213,8 @@ pub(super) fn warning_popover(area: &WarningArea, units: Units) -> gtk::Popover 
     pop.set_child(Some(&box_));
     pop
 }
+/// Draw lightning forecast areas and storm-cell bolts for the active radar time
+/// bucket (or the whole recent window when no radar timeline exists).
 pub(super) fn draw_storms(
     area: &gtk::DrawingArea,
     cr: &gtk::cairo::Context,
@@ -354,6 +367,8 @@ pub(super) struct Legend {
     pub(super) area: gtk::Widget,
     pub(super) warn: gtk::Widget,
 }
+/// Build the radar/storm/warning legend; returns its sub-widgets so map.rs can
+/// show and hide individual entries with the layer toggles.
 pub(super) fn legend(comma: bool) -> Legend {
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let title = gtk::Label::new(Some(&tr("Radar intensity")));

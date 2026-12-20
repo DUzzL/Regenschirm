@@ -1,3 +1,9 @@
+/**
+ * Shared Glance widget design system: Material You / day-night colors, the
+ * tinted [ExpressiveWidgetBox] container, text helpers, widget deep-link
+ * actions and [WidgetDataCache], the 30 s in-process snapshot cache shared by
+ * all six widgets. Individual widget layouts live in top-level *Widget.kt files.
+ */
 package io.github.bartkrauler.regenschirm.widget
 
 import android.content.Context
@@ -306,7 +312,7 @@ fun openAppAction(metricKind: String? = null, focusRadar: Boolean = false): Acti
 }
 
 /**
- * One shared snapshot for all five widgets. A refresh of several widgets in
+ * One shared snapshot for all six widgets. A refresh of several widgets in
  * quick succession fetches once, then reuses the answer for 30 seconds.
  */
 object WidgetDataCache {

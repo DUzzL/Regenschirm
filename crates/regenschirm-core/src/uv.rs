@@ -24,7 +24,9 @@ pub type OfficialUvReport = DwdUvReport;
 impl DwdUvReport {
     /// Align DWD's `today` / `tomorrow` / `dayafter` fields with the actual
     /// calendar date (e.g. before DWD's 07:30 update or when read from cache).
-    /// Returns `(today, tomorrow, dayafter)` or `None` if older than 2 days.
+    /// Returns `(today, tomorrow, dayafter)` or `None` when the requested date
+    /// is more than two days after the report, when the report is dated after
+    /// the requested date, or when the shifted day slot is missing.
     pub fn for_date(&self, date: NaiveDate) -> Option<(u8, Option<u8>, Option<u8>)> {
         let Ok(issued) = NaiveDate::parse_from_str(self.forecast_day.trim(), "%Y-%m-%d") else {
             return Some((self.today, self.tomorrow, self.dayafter));
@@ -38,6 +40,8 @@ impl DwdUvReport {
         }
     }
 
+    /// The requested date when the report aligns to it, else DWD's raw
+    /// `forecast_day`.
     pub fn effective_forecast_day(&self, date: NaiveDate) -> String {
         if self.for_date(date).is_some()
             && NaiveDate::parse_from_str(self.forecast_day.trim(), "%Y-%m-%d").is_ok()

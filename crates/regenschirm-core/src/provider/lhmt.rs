@@ -1,6 +1,9 @@
-//! Lithuanian Hydrometeorological Service (LHMT / Meteo.lt): place forecasts,
-//! automatic station observations and station history. Warnings come from the
-//! MeteoAlarm Lithuania feed in the provider facade.
+//! Lithuanian Hydrometeorological Service (LHMT / Meteo.lt) API client.
+//!
+//! Supplies place-based long-term hourly forecasts, automatic station
+//! observations (`latest`) and station history (observations by UTC day).
+//! Warnings come from the shared MeteoAlarm Lithuania feed in the provider
+//! facade. Place and station metadata lists are cached in-process for 24 h.
 
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse, WeatherSource,
@@ -43,6 +46,8 @@ struct Station {
 static PLACES: OnceLock<Mutex<Option<(Instant, Vec<Place>)>>> = OnceLock::new();
 static STATIONS: OnceLock<Mutex<Option<(Instant, Vec<Station>)>>> = OnceLock::new();
 
+/// Codes are interpolated into `/places/{code}/...` and `/stations/{code}/...`
+/// URLs; restrict them to path-safe characters.
 fn valid_code(code: &str) -> bool {
     !code.is_empty()
         && code
@@ -58,6 +63,7 @@ fn cached_places() -> ApiResult<Vec<Place>> {
         }
     }
     let all: Vec<Place> = get_json_url_limited(&format!("{BASE}/places"), &[], BODY_LIMIT)?;
+    // The Meteo.lt place list also covers neighbouring countries; keep Lithuania.
     let list: Vec<Place> = all
         .into_iter()
         .filter(|p| p.country_code == "LT" && valid_code(&p.code))
@@ -110,6 +116,8 @@ fn nearest_station(lat: f64, lon: f64) -> ApiResult<Station> {
         .ok_or_else(|| "no Meteo.lt station nearby".to_string())
 }
 
+/// Meteo.lt timestamps are naive UTC (`YYYY-MM-DD HH:MM:SS`, no `Z`);
+/// treating the wall clock as UTC is correct and local time is applied later.
 fn parse_utc(ts: &str) -> Option<DateTime<Utc>> {
     NaiveDateTime::parse_from_str(ts.trim(), "%Y-%m-%d %H:%M:%S")
         .ok()
@@ -120,6 +128,8 @@ fn local_stamp(utc: DateTime<Utc>, lat: f64, lon: f64) -> String {
     crate::provider::to_local_dt(utc, ProviderId::Lhmt, lat, lon).to_rfc3339()
 }
 
+/// Meteo.lt `conditionCode` strings (e.g. `partly-cloudy`, `heavy-snow`)
+/// mapped to conditions, with keyword fallback for compound codes.
 fn condition_icon(code: &str, is_day: bool) -> (&'static str, &'static str) {
     let c = code.trim().to_ascii_lowercase();
     let clear = if is_day { "clear-day" } else { "clear-night" };
@@ -185,6 +195,7 @@ fn parse_forecast(resp: ForecastResponse, lat: f64, lon: f64) -> ApiResult<Vec<W
             icon: Some(icon.to_string()),
             solar: None,
             sunshine: None,
+            // Meteo.lt wind speeds are m/s; Regenschirm uses km/h.
             wind_speed: stamp.wind_speed.map(|v| v * 3.6),
             wind_direction: stamp.wind_direction,
             wind_gust_speed: stamp.wind_gust.map(|v| v * 3.6),
@@ -344,6 +355,9 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
     };
     let station = nearest_station(lat, lon)?;
     let mut records = Vec::new();
+    // The API groups observations by UTC day, but the requested date is a
+    // Lithuanian local day; fetching the previous UTC day too captures early
+    // local hours (e.g. 01:00 local at UTC+2 = 23:00 UTC the previous day).
     for utc_day in [day - chrono::Duration::days(1), day] {
         let url = format!(
             "{BASE}/stations/{}/observations/{}",
@@ -360,6 +374,8 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
     if records.is_empty() {
         return Ok(None);
     }
+    // The two UTC days are already chronological, but sort by real instant in
+    // case the API returns them unordered (local strings break across DST).
     records.sort_by_cached_key(|r| crate::api::parse_ts(&r.timestamp).map(|t| t.timestamp()));
     Ok(Some(WeatherResponse {
         weather: records,

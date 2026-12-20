@@ -64,6 +64,8 @@ impl WarningMap {
     /// Most severe active warning polygon containing `(lat, lon)`, preferring
     /// warnings that have already started over announced future ones.
     pub fn hit_test_at(&self, lat: f64, lon: f64, now: DateTime<Utc>) -> Option<&WarningArea> {
+        // Tuple order is deliberate: started warnings outrank future ones, then
+        // higher severity, then latest started / soonest upcoming onset.
         let key = |area: &WarningArea| {
             let onset = area.onset_at();
             let started = onset.is_none_or(|t| t <= now);
@@ -217,6 +219,8 @@ struct Props {
     expires: Option<String>,
 }
 
+/// EC_AREA_COLOR is "R G B" in 0..=255; fall back to severity colours when it
+/// is missing or malformed.
 fn parse_color(ec_area_color: Option<&str>, severity: &str) -> (f64, f64, f64) {
     if let Some(raw) = ec_area_color {
         let nums: Vec<f64> = raw
@@ -236,6 +240,8 @@ fn parse_color(ec_area_color: Option<&str>, severity: &str) -> (f64, f64, f64) {
     }
 }
 
+/// Compute the bbox from the exterior ring only (holes stay inside it); the
+/// caller guarantees rings[0] exists.
 fn poly_with_bbox(rings: Vec<Vec<(f64, f64)>>) -> WarningPoly {
     let (mut min_lat, mut max_lat) = (f64::INFINITY, f64::NEG_INFINITY);
     let (mut min_lon, mut max_lon) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -284,6 +290,8 @@ fn build(fc: FeatureCollection<Props>, now: DateTime<Utc>) -> WarningMap {
             continue;
         }
         let id = f.properties.identifier.unwrap_or_default();
+        // Polygons sharing an IDENTIFIER belong to one warning; keep the first
+        // feature's metadata and append the additional polygons.
         if !id.is_empty() {
             if let Some(&idx) = by_id.get(&id) {
                 areas[idx].polygons.extend(polys);

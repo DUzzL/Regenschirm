@@ -1,7 +1,11 @@
-//! Italian Civil Protection Department (DPC) Radar-DPC: SRI precipitation
-//! radar via GeoWebCache WMS. There are no station observations; the
-//! forecast and ERA5 history come from Open-Meteo and warnings from the
-//! MeteoAlarm Italy feed.
+//! Italian Civil Protection Department (DPC) Radar-DPC.
+//!
+//! Supplies the SRI precipitation radar through a GeoWebCache WMS endpoint
+//! (WMS 1.1.1, EPSG:3857, fixed zoom-6 2x2 tile window, 5-minute frames).
+//! There are no station observations; the forecast and ERA5 history come
+//! from Open-Meteo and warnings from the shared MeteoAlarm Italy feed. The
+//! product JSON endpoint is called with the public radar site's `Origin`
+//! header.
 
 use crate::api::{ApiResult, CurrentResponse, WeatherResponse};
 use crate::provider::{ProviderId, cached_get_bytes, map_ordered};
@@ -30,6 +34,7 @@ const HEIGHT: usize = TILE_SIZE * 2;
 const EARTH_RADIUS: f64 = 6_378_137.0;
 const CIRCUMFERENCE: f64 = 2.0 * std::f64::consts::PI * EARTH_RADIUS;
 
+/// DPC publishes no station data; current conditions come from Open-Meteo.
 pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     crate::provider::open_meteo::current_weather(lat, lon)
 }
@@ -46,6 +51,8 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
 
 // ---- Radar-DPC WMS ----
 
+/// Radar-DPC's product API is called with an `Origin` header from the public
+/// radar site; response bodies are tiny JSON, so cap at 256 KB.
 fn get_json_origin<T: DeserializeOwned>(url: &str, params: &[(&str, String)]) -> ApiResult<T> {
     let mut req = crate::api::http_agent().get(url).header("Origin", ORIGIN);
     for (key, value) in params {
@@ -76,6 +83,8 @@ struct LastProduct {
     product_type: String,
 }
 
+/// Newest SRI product timestamp (milliseconds in the API) used as the
+/// starting point for frame probing; falls back to `None` on API failure.
 fn latest_product_time() -> Option<DateTime<Utc>> {
     let resp: LastProductResponse = get_json_origin(
         API_URL,
@@ -91,6 +100,7 @@ fn latest_product_time() -> Option<DateTime<Utc>> {
     DateTime::<Utc>::from_timestamp(ms / 1000, 0)
 }
 
+/// Round down to the latest 5-minute radar slot.
 fn floor_five(now: DateTime<Utc>) -> DateTime<Utc> {
     let minute = (now.minute() / 5) * 5;
     now.date_naive()
@@ -99,6 +109,8 @@ fn floor_five(now: DateTime<Utc>) -> DateTime<Utc> {
         .and_utc()
 }
 
+/// Web Mercator (EPSG:3857) bounds of an XYZ tile as (min_x, min_y, max_x,
+/// max_y) in metres; WMS 1.1.1 expects this axis order with srs=EPSG:3857.
 fn tile_bbox_3857(z: u32, x: u32, y: u32) -> (f64, f64, f64, f64) {
     let count = (1u64 << z) as f64;
     let size = CIRCUMFERENCE / count;
@@ -113,6 +125,9 @@ fn bbox_string(bbox: (f64, f64, f64, f64)) -> String {
     format!("{:.6},{:.6},{:.6},{:.6}", bbox.0, bbox.1, bbox.2, bbox.3)
 }
 
+/// Returns the origin of the 2x2 tile block to fetch (anchored so the point
+/// falls inside it) and the single "probe" tile containing the point (or its
+/// clamped neighbour when the point sits outside the layer extent).
 fn tile_window(lat: f64, lon: f64) -> ((u32, u32), (u32, u32)) {
     let count = (1u32 << ZOOM) as f64;
     let clamped_lat = lat.clamp(-85.0511287798, 85.0511287798).to_radians();
@@ -127,6 +142,8 @@ fn tile_window(lat: f64, lon: f64) -> ((u32, u32), (u32, u32)) {
     ((x0, y0), (probe_x, probe_y))
 }
 
+/// Request one transparent PNG tile from the Radar-DPC GeoWebCache; tiles
+/// are cached for 3 minutes (covers polling during one frame lifetime).
 fn fetch_tile(t: DateTime<Utc>, x: u32, y: u32) -> ApiResult<Vec<u8>> {
     let params = [
         ("service", "WMS".to_string()),
@@ -145,12 +162,17 @@ fn fetch_tile(t: DateTime<Utc>, x: u32, y: u32) -> ApiResult<Vec<u8>> {
     cached_get_bytes(WMS_URL, &params, TILE_LIMIT, TILE_TTL)
 }
 
+/// A blank (fully transparent) PNG means the slot has no product yet; decode
+/// failures are treated as blank too.
 fn has_any_pixel(bytes: &[u8]) -> bool {
     decode_png_rgba(bytes)
         .map(|(_, _, rgba)| rgba.chunks_exact(4).any(|pixel| pixel[3] > 0))
         .unwrap_or(false)
 }
 
+/// Probe backwards from the API's latest product (or now) up to 18 slots
+/// (90 minutes) until a tile has actual pixels; blank tiles indicate missing
+/// products. This avoids guessing which slot is newest.
 fn find_latest_frame(
     now: DateTime<Utc>,
     probe: (u32, u32),
@@ -188,6 +210,8 @@ fn find_latest_frame(
     Ok(None)
 }
 
+/// Live WMS tiles encode rain intensity in opacity; map opacity bands to the
+/// shared intensity palette (weak drizzle up to heavy rain).
 fn alpha_value(alpha: u8) -> i16 {
     match alpha {
         0..=7 => 1,
@@ -239,6 +263,9 @@ fn dpc_value(r: u8, g: u8, b: u8, alpha: u8) -> Option<i16> {
     Some(4)
 }
 
+/// Stitch four 256 px tiles (TL, TR, BL, BR) into one 512 px overlay,
+/// repainting DPC colours in the shared palette. Returns the image plus
+/// whether any pixel had data; returns None if a tile is malformed.
 fn stitch_overlay(bytes: [&[u8]; 4], bbox: (f64, f64, f64, f64)) -> Option<(RadarOverlayImage, bool)> {
     let mut decoded = Vec::with_capacity(4);
     for tile in bytes {
@@ -290,6 +317,7 @@ pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
     let ((x0, y0), probe) = tile_window(lat, lon);
     let latest = find_latest_frame(now, probe)?
         .ok_or_else(|| "DPC radar frames unavailable".to_string())?;
+    // 12 frames at 5-minute steps = one hour of animation ending at `latest`.
     let times: Vec<DateTime<Utc>> = (0..FRAME_COUNT)
         .rev()
         .map(|i| latest - Duration::minutes(i as i64 * 5))
@@ -315,6 +343,8 @@ pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
     let bbox = (min_x, min_y, max_x, max_y);
     let mut frames = Vec::new();
     for (index, time) in times.iter().enumerate() {
+        // A frame is all-or-nothing: a missing tile would leave a hole in the
+        // 512 px overlay, so drop the whole frame instead.
         let [a, b, c, d] = &frames_tiles[index];
         let (Some(a), Some(b), Some(c), Some(d)) =
             (a.as_deref(), b.as_deref(), c.as_deref(), d.as_deref())

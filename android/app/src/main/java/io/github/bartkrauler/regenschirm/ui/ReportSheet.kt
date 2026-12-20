@@ -1,3 +1,8 @@
+/**
+ * Weather report sheet (core `FfiReport`, e.g. DWD situation or NWS AFD):
+ * headline, issuance metadata, synoptic/warning text sections and a share
+ * action using [sharePlainText].
+ */
 package io.github.bartkrauler.regenschirm.ui
 
 import androidx.compose.foundation.layout.Column

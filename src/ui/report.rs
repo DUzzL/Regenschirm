@@ -1,4 +1,6 @@
-//! Full DWD weather situation dialog, opened from the "Now" card.
+//! Full provider weather report dialog (e.g. DWD situation or NWS AFD), opened
+//! from the "Now" card. The report has already been fetched into `State`; this
+//! module only renders it.
 
 use super::details::text_label;
 use crate::api;
@@ -7,6 +9,7 @@ use crate::report::DwdReport;
 use crate::units::Units;
 use adw::prelude::*;
 
+/// Present a read-only report dialog with a copy action.
 pub fn show_dialog(parent: &adw::ApplicationWindow, report: &DwdReport, units: Units) {
     let title = if report.area_name.is_empty() {
         tr("Weather report")
@@ -33,6 +36,8 @@ pub fn show_dialog(parent: &adw::ApplicationWindow, report: &DwdReport, units: U
     copy_btn.add_css_class("flat");
     copy_btn.set_valign(gtk::Align::Center);
     copy_btn.update_property(&[gtk::accessible::Property::Label(&copy_label)]);
+    // Weak target: the button's click closure would otherwise keep the dialog
+    // alive through its page and row.
     let dialog = win.downgrade();
     copy_btn.connect_clicked(move |_| {
         if let Some(display) = gtk::gdk::Display::default() {

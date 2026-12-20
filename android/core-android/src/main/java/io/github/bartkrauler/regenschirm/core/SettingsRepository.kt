@@ -1,3 +1,10 @@
+/**
+ * Persistence bridge between DataStore and the Rust core's [FfiAppSettings].
+ * Display, unit and notification preferences live in `regenschirm_settings`;
+ * device-local notification bookkeeping lives in the backup-excluded
+ * `regenschirm_state` store. Tile and pollen mutations are delegated to the
+ * Rust core so Android and Linux share the same storage-key rules.
+ */
 package io.github.bartkrauler.regenschirm.core
 
 import android.content.Context
@@ -22,6 +29,7 @@ import uniffi.regenschirm_ffi.togglePollenFilter as ffiTogglePollenFilter
 import uniffi.regenschirm_ffi.toggleTilePin as ffiToggleTilePin
 import uniffi.regenschirm_ffi.toggleTileVisibility as ffiToggleTileVisibility
 
+/** User-visible settings; backed up like the rest of the app's preferences. */
 val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "regenschirm_settings",
 )
@@ -188,6 +196,7 @@ private val bookkeepingKeys: Set<Preferences.Key<*>> = setOf(
     Keys.lastAuroraNotify,
 )
 
+/** Overlay the device-local notification bookkeeping from [state] onto settings from the main store. */
 internal fun FfiAppSettings.withBookkeeping(state: Preferences): FfiAppSettings = copy(
     notifiedAlerts = state[Keys.notifiedAlerts].decodeList(),
     lastRainNotify = state[Keys.lastRainNotify] ?: lastRainNotify,
@@ -196,6 +205,7 @@ internal fun FfiAppSettings.withBookkeeping(state: Preferences): FfiAppSettings 
     lastAuroraNotify = state[Keys.lastAuroraNotify] ?: lastAuroraNotify,
 )
 
+/** Copy preferences between stores, writing either only bookkeeping or only visible settings. */
 internal fun writePrefs(
     target: MutablePreferences,
     source: Preferences,

@@ -1,7 +1,9 @@
-//! Finnish Meteorological Institute client: HARMONIE/ECMWF forecasts via
-//! OGC EDR CoverageJSON, WFS station observations + lightning (simple
-//! GML parsed with a targeted scanner — no XML dependency), and CAP
-//! weather warnings from the Atom feed.
+//! Finnish Meteorological Institute (FMI) client.
+//!
+//! Supplies HARMONIE (56 h window) + ECMWF (10 d) forecasts via OGC EDR
+//! CoverageJSON, WFS station observations + lightning (simple GML parsed
+//! with a targeted scanner — no XML dependency), and CAP weather warnings
+//! from the Atom feed (Finnish or English selected by UI language).
 //!
 //! shortcut: radar is not served (FMI WMS is evaluation-only in their
 //! ToS; GeoTIFF download + TIFF decoding is out of scope here).
@@ -35,6 +37,8 @@ struct ObsElement {
     value: Option<f64>,
 }
 
+/// Scan FMI's simple WFS (`BsWfsElement`) GML without an XML parser. `pos` is
+/// "lat lon" (unusual GML order, matches FMI's stored query).
 fn parse_bswfs(xml: &str) -> Vec<ObsElement> {
     let mut out = Vec::new();
     let mut rest = xml;
@@ -68,6 +72,8 @@ fn parse_bswfs(xml: &str) -> Vec<ObsElement> {
 
 type ObsGroup = BTreeMap<String, f64>;
 
+/// Merge one element per parameter into one map per (station, timestamp).
+/// Coordinates are rounded to 5 decimals (~1 m) for the grouping key.
 fn group_observations(elements: &[ObsElement]) -> Vec<(f64, f64, String, ObsGroup)> {
     let mut map: BTreeMap<(String, String, String), (f64, f64, ObsGroup)> = BTreeMap::new();
     for e in elements {
@@ -104,6 +110,9 @@ fn edr_position(collection: &str, lat: f64, lon: f64, start: DateTime<Utc>, end:
     )
 }
 
+/// HARMONIE CoverageJSON rows: temperatures/precip are already metric, wind
+/// is m/s -> km/h, and global radiation W/m² is scaled to kW/m². If humidity
+/// is missing, derive it from temperature and dew point with Magnus.
 fn harmonie_records(resp: &CovResp, lat: f64, lon: f64) -> Vec<WeatherRecord> {
     let times = &resp.domain.axes.t.values;
     let temp = cov_series(resp, "temperature");
@@ -145,6 +154,9 @@ fn rh_from_dew(temp_c: f64, dew_c: f64) -> f64 {
     (100.0 * es(dew_c) / es(temp_c)).clamp(0.0, 100.0)
 }
 
+/// ECMWF fallback rows carry u/v wind components instead of speed/direction:
+/// compute speed (m/s -> km/h) and meteorological direction (where the wind
+/// comes from). No cloud cover is available, so the icon uses precip only.
 fn ecmwf_records(resp: &CovResp, lat: f64, lon: f64) -> Vec<WeatherRecord> {
     let times = &resp.domain.axes.t.values;
     let temp = cov_series(resp, "temperature");
@@ -180,6 +192,8 @@ fn ecmwf_records(resp: &CovResp, lat: f64, lon: f64) -> Vec<WeatherRecord> {
 }
 
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
+    // Stitch HARMONIE (first ~56 h) with ECMWF (next 10 days): a failed
+    // HARMONIE call still leaves the ECMWF series usable.
     let now = Utc::now();
     let start = now - Duration::hours(2);
     let harm_end = start + Duration::hours(56);
@@ -214,6 +228,8 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
 
 const OBS_PARAMS: &str = "temperature,dewpoint,humidity,pressure,windspeedms,winddirection,windgust,visibility,precipitation1h";
 
+/// WFS weather observation query for a ±0.5° box; `timestep=60` yields hourly
+/// groups. Returns grouped (lat, lon, time, parameters) rows.
 fn fetch_observations(lat: f64, lon: f64, start: DateTime<Utc>, end: DateTime<Utc>) -> ApiResult<Vec<(f64, f64, String, ObsGroup)>> {
     let fmt = |t: DateTime<Utc>| t.format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let body = get_bytes_url(
@@ -237,6 +253,8 @@ fn same_station(a: (f64, f64), b: (f64, f64)) -> bool {
     (a.0 - b.0).abs() < 1e-5 && (a.1 - b.1).abs() < 1e-5
 }
 
+/// Pick the nearest station (optionally requiring a temperature) and return
+/// its latest timestamped group at the same coordinates.
 fn nearest_group<'a>(
     groups: &'a [(f64, f64, String, ObsGroup)],
     lat: f64,
@@ -263,6 +281,9 @@ struct FmiStation {
 
 static STATION_NAME_CACHE: OnceLock<Mutex<Option<(Instant, Vec<FmiStation>)>>> = OnceLock::new();
 
+/// Extract names/coordinates from the FMI AWS metadata GML. Names live in a
+/// `gml:name` with `codeSpace` ending in `locationcode/name`; positions are
+/// `<gml:pos>lat lon</gml:pos>`.
 fn parse_station_list(xml: &str) -> Vec<FmiStation> {
     let mut out = Vec::new();
     const NAME_TAG: &str = "locationcode/name\">";
@@ -407,6 +428,9 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
 
 // ---- lightning (WFS simple, one element per strike parameter) ----
 
+/// Lightning WFS may return separate elements per strike parameter
+/// (multiplicity, peak_current); dedupe by (time, lat, lon) so each strike is
+/// counted once.
 fn parse_lightning_xml(xml: &str, now: DateTime<Utc>) -> StormData {
     let elements = parse_bswfs(xml);
     let mut seen: HashSet<(String, String, String)> = HashSet::new();
@@ -461,8 +485,9 @@ fn cap_entries(xml: &str) -> Vec<&str> {
     xmlscan::blocks(xml, "<entry>", "</entry>")
 }
 
+/// Read an entry-level tag with a first-match scan. CAP Atom puts identifier,
+/// msgType and references before `<info>`, so a simple scan is sufficient.
 fn entry_tag(entry: &str, tag: &str) -> Option<String> {
-    // First occurrence outside <info> blocks is handled by callers splitting infos.
     xmlscan::text(entry, tag)
 }
 
@@ -480,8 +505,9 @@ struct CapInfo {
     polygons: Vec<Vec<(f64, f64)>>,
 }
 
+/// Returns (identifier, msgType, is_cancel, infos). An entry may carry one
+/// `<info>` per language; polygon rings are read from each info block.
 fn parse_cap_entry(entry: &str) -> Option<(String, String, bool, Vec<CapInfo>)> {
-    // Returns (identifier, msgType, is_cancel, infos).
     let identifier = entry_tag(entry, "identifier")?;
     let msg_type = entry_tag(entry, "msgType").unwrap_or_default();
     let is_cancel = msg_type.eq_ignore_ascii_case("Cancel");
@@ -541,6 +567,9 @@ fn cap_polys(infos: &[CapInfo]) -> Vec<WarningPoly> {
     polys
 }
 
+/// Parse the Atom feed and drop Cancel messages plus alerts they reference
+/// (`references` is `sender,identifier,sent` in CAP). Returns (id, false,
+/// infos) for the still-active entries.
 fn parse_cap_feed(xml: &str) -> Vec<(String, bool, Vec<CapInfo>)> {
     let mut cancelled: HashSet<String> = HashSet::new();
     let mut parsed: Vec<(String, bool, Vec<CapInfo>, String)> = Vec::new();
@@ -563,12 +592,14 @@ fn parse_cap_feed(xml: &str) -> Vec<(String, bool, Vec<CapInfo>)> {
         .collect()
 }
 
+/// Pick one CAP `<info>` block, preferring English or the first entry.
 fn pick_info<'a>(infos: &'a [CapInfo], prefer_en: bool) -> Option<&'a CapInfo> {
     let en = infos.iter().find(|i| i.language.to_ascii_lowercase().starts_with("en"));
     let first = infos.first();
     if prefer_en { en.or(first) } else { first.or(en) }
 }
 
+/// Finnish UI gets the Finnish CAP feed; all other languages use English.
 fn cap_feed_url_for(lang: crate::i18n::Lang) -> &'static str {
     match lang {
         crate::i18n::Lang::Fi => "https://alerts.fmi.fi/cap/feed/atom_fi-FI.xml",
@@ -598,7 +629,8 @@ fn alerts_from_cap_lang(feed: &str, lat: f64, lon: f64, prefer: &str) -> Vec<cra
     let mut out = Vec::new();
     for (identifier, _, infos) in &entries {
         let polys = cap_polys(infos);
-        // No polygon means no verifiable area (same rule as MET Norway).
+        // No polygon means no verifiable area; skip rather than showing a
+        // national alert for every location.
         if polys.is_empty() || !crate::warning_map::point_in_polys(lat, lon, &polys) {
             continue;
         }

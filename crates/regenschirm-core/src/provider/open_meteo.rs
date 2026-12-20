@@ -1,6 +1,13 @@
 //! Open-Meteo client: the global fallback for every location without a
-//! dedicated national provider. Canonical Regenschirm values throughout
-//! (km/h wind, °C, hPa, mm, %).
+//! dedicated national provider. Canonical Regenschirm values throughout:
+//! km/h wind, °C, hPa, mm, %, solar irradiance in kW/m² and sunshine in
+//! minutes.
+//!
+//! `timezone=auto` makes Open-Meteo return local wall times without an
+//! offset plus `utc_offset_seconds`; `stamp` rebuilds parseable RFC 3339
+//! strings. The facade marks responses used as fallback via `MarkFallback`;
+//! `weather_with_model` marks `hourly_open_meteo` for provider-by-design
+//! hourly data (e.g. MeteoSwiss ICON-CH1).
 
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
@@ -13,8 +20,9 @@ const FORECAST_URL: &str = "https://api.open-meteo.com/v1/forecast";
 const ARCHIVE_URL: &str = "https://archive-api.open-meteo.com/v1/archive";
 const BODY_LIMIT: u64 = 10 * 1024 * 1024;
 
-/// WMO weather code -> canonical (condition, icon). Icons use the day
-/// variant at night too when no distinct night icon exists below.
+/// WMO weather code -> canonical `(condition, icon)`. Codes without a
+/// distinct night icon use the same icon at night; unknown codes become
+/// `("dry", "cloudy")`.
 pub fn wmo_to_condition_icon(code: i64, is_day: bool) -> (&'static str, &'static str) {
     let day = is_day;
     match code {
@@ -30,8 +38,12 @@ pub fn wmo_to_condition_icon(code: i64, is_day: bool) -> (&'static str, &'static
     }
 }
 
+/// Raw Open-Meteo forecast/archive response. `serde(default)` lets a changed
+/// upstream shape parse as an empty value, which `MarkFallback::is_empty_answer`
+/// turns into a fallback trigger.
 #[derive(Debug, Deserialize)]
 struct ForecastResponse {
+    /// Location's UTC offset in seconds; used to rebuild RFC 3339 stamps.
     #[serde(default)]
     utc_offset_seconds: i64,
     #[serde(default)]
@@ -40,6 +52,7 @@ struct ForecastResponse {
     hourly: Option<FcHourly>,
 }
 
+/// Current-condition block; every field is optional.
 #[derive(Debug, Deserialize)]
 struct FcCurrent {
     #[serde(default)]
@@ -70,6 +83,7 @@ struct FcCurrent {
     shortwave_radiation: Option<f64>,
 }
 
+/// Hourly parallel arrays aligned by `time` index; missing values are `None`.
 #[derive(Debug, Default, Deserialize)]
 struct FcHourly {
     #[serde(default)]
@@ -98,9 +112,10 @@ struct FcHourly {
     is_day: Vec<Option<i64>>,
 }
 
+/// Rebuild RFC 3339 from Open-Meteo's `timezone=auto` local wall time
+/// (`YYYY-MM-DDTHH:MM[:SS]`) plus `utc_offset_seconds`; returns the raw
+/// string if the offset or timestamp cannot be parsed.
 pub(crate) fn stamp(naive: &str, offset_secs: i64) -> String {
-    // Open-Meteo (timezone=auto) returns "YYYY-MM-DDTHH:MM" local wall
-    // times plus utc_offset_seconds; rebuild a parseable RFC 3339 stamp.
     let Some(offset) = FixedOffset::east_opt(offset_secs as i32) else {
         return naive.to_string();
     };
@@ -115,6 +130,10 @@ pub(crate) fn stamp(naive: &str, offset_secs: i64) -> String {
         .unwrap_or_else(|| naive.to_string())
 }
 
+/// Convert hourly parallel arrays into canonical records. Missing values stay
+/// `None`; a missing weather code assumes 3 (overcast) and missing `is_day`
+/// assumes day. Irradiance W/m² becomes kW/m² (`solar`), sunshine seconds
+/// become minutes; wind is already km/h and precipitation mm.
 fn hourly_records(resp: &ForecastResponse) -> Vec<WeatherRecord> {
     let Some(h) = &resp.hourly else { return Vec::new() };
     let get = |v: &[Option<f64>], i: usize| v.get(i).copied().flatten();
@@ -139,10 +158,13 @@ fn hourly_records(resp: &ForecastResponse) -> Vec<WeatherRecord> {
     }).collect()
 }
 
+/// Default 10-day hourly forecast request parameters.
 fn forecast_params(lat: f64, lon: f64) -> Vec<(&'static str, String)> {
     forecast_params_for(lat, lon, None, 10)
 }
 
+/// Hourly request parameters with an optional Open-Meteo model name and
+/// horizon length; `timezone=auto` is always requested.
 fn forecast_params_for(lat: f64, lon: f64, model: Option<&str>, days: u8) -> Vec<(&'static str, String)> {
     let mut params = vec![
         ("latitude", lat.to_string()),
@@ -157,6 +179,8 @@ fn forecast_params_for(lat: f64, lon: f64, model: Option<&str>, days: u8) -> Vec
     params
 }
 
+/// Current conditions from Open-Meteo's `current=` block. Missing fields or
+/// a missing block become `None`; the default icon is overcast.
 pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     let params = vec![
         ("latitude", lat.to_string()),
@@ -200,13 +224,16 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     })
 }
 
+/// Ten-day hourly forecast without daily rows; used directly by the fallback
+/// facade and as the horizon/hours source for other providers.
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let resp: ForecastResponse = get_json_url_limited(FORECAST_URL, &forecast_params(lat, lon), BODY_LIMIT)?;
     Ok(WeatherResponse { weather: hourly_records(&resp), fallback: false, days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false, })
 }
 
 /// Hourly forecast from one specific Open-Meteo model (e.g. MeteoSwiss
-/// ICON-CH1 for Switzerland). Marks the response as Open-Meteo-sourced.
+/// ICON-CH1 for Switzerland). Marks `hourly_open_meteo` so attribution
+/// credits Open-Meteo even though the provider is national.
 pub fn weather_with_model(lat: f64, lon: f64, model: &str, days: u8) -> ApiResult<WeatherResponse> {
     let resp: ForecastResponse = get_json_url_limited(
         FORECAST_URL, &forecast_params_for(lat, lon, Some(model), days), BODY_LIMIT,
@@ -217,7 +244,8 @@ pub fn weather_with_model(lat: f64, lon: f64, model: &str, days: u8) -> ApiResul
     })
 }
 
-/// One calendar day (YYYY-MM-DD) from the ERA5 archive.
+/// One calendar day (`YYYY-MM-DD`, already sliced by the facade) from the
+/// ERA5 archive API; returns hourly records only.
 pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherResponse>> {
     let params = vec![
         ("latitude", lat.to_string()),

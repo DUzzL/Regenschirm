@@ -1,7 +1,10 @@
-//! MET Norway client (api.met.no): Locationforecast, Nowcast and
-//! MetAlerts. Strict ToS caching: the `Expires` header is honoured and
-//! stale entries revalidate with `If-Modified-Since`; coordinates are
-//! truncated to 4 decimals on every request.
+//! MET Norway client (api.met.no).
+//!
+//! Supplies Locationforecast 2.0 (complete, hourly + 6-hourly steps), Nowcast
+//! 2.0 (5-minute precipitation rate for 2 h) and MetAlerts 2.0 GeoJSON
+//! warnings with polygons. Strict ToS caching: the `Expires` header is
+//! honoured and stale entries revalidate with `If-Modified-Since`; requests
+//! use coordinates rounded to 4 decimals.
 //!
 //! shortcut: radar is not served (the LCC parameters of the Radar 2.0
 //! images are not published, so overlays could not be georeferenced
@@ -22,6 +25,8 @@ const BODY_LIMIT: u64 = 10 * 1024 * 1024;
 
 // ---- ToS-compliant HTTP cache: provider::http_cache ----
 
+/// MET Norway ToS requires 4-decimal coordinates; this also makes nearby
+/// requests share one `revalidating_get` cache entry.
 fn latlon_parts(lat: f64, lon: f64) -> (String, String) {
     (format!("{lat:.4}"), format!("{lon:.4}"))
 }
@@ -110,6 +115,8 @@ struct FcBlockDetails {
     probability_of_precipitation: Option<f64>,
 }
 
+/// MET Norway symbol codes are lowercase stems with optional `_day`/`_night`
+/// suffix (e.g. `heavyrainshowers_night`); map keywords to condition+icon.
 fn symbol_to_icon(symbol: &str) -> (String, String) {
     let night = symbol.ends_with("_night");
     let stem = symbol.trim_end_matches("_day").trim_end_matches("_night");
@@ -137,6 +144,10 @@ fn symbol_to_icon(symbol: &str) -> (String, String) {
     (condition.to_string(), icon.to_string())
 }
 
+/// Convert one Locationforecast timeseries step. Instant details give current
+/// values; precipitation/probability/symbol come from `next_1_hours` when
+/// present, else the 6-hour block (whose amount is a period total for the
+/// daily aggregator). Wind m/s -> km/h.
 fn step_record(step: &FcStep, lat: f64, lon: f64) -> WeatherRecord {
     let d = step.data.instant.as_ref().map(|i| &i.details);
     let block1 = step.data.next_1.as_ref();
@@ -201,6 +212,8 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     )?;
     let steps = parse_locationforecast(&body)?;
     let now = Utc::now();
+    // Latest step at or before now; if the series somehow starts in the
+    // future, use its first step.
     let step = steps.iter()
         .rev()
         .find(|s| crate::api::parse_ts(&s.time).is_some_and(|t| t.with_timezone(&Utc) <= now))
@@ -261,6 +274,8 @@ pub fn rain_nowcast(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<Option<
         BODY_LIMIT,
     )?;
     let resp: NowcastResp = serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}"))?;
+    // `radar_coverage != "ok"` means the point is outside the Nordic radar
+    // mosaic; report no nowcast instead of claiming dry weather.
     if resp.properties.meta.as_ref()
         .and_then(|m| m.radar_coverage.as_deref())
         .is_some_and(|c| c != "ok") {
@@ -269,6 +284,9 @@ pub fn rain_nowcast(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<Option<
     Ok(nowcast_from_steps(&resp.properties.timeseries, lat, lon, now))
 }
 
+/// Nowcast timeseries steps are 5-minute precipitation rates (mm/h); drop old
+/// samples, convert each to the shared 0.01 mm/5 min unit, and need at least
+/// two consecutive samples.
 fn nowcast_from_steps(steps: &[FcStep], lat: f64, lon: f64, now: DateTime<Utc>) -> Option<Nowcast> {
     let mut samples = Vec::new();
     for s in steps {
@@ -308,6 +326,8 @@ fn severity_of(s: &str) -> String {
     }
 }
 
+/// MetAlerts 2.0 `current.json` holds all currently active Norwegian alerts as
+/// GeoJSON features; cached/revalidated through the shared HTTP cache.
 fn fetch_alert_features() -> ApiResult<Vec<serde_json::Value>> {
     let body = crate::provider::http_cache::revalidating_get(
         &format!("{BASE}/metalerts/2.0/current.json"),
@@ -317,6 +337,8 @@ fn fetch_alert_features() -> ApiResult<Vec<serde_json::Value>> {
     Ok(resp.features)
 }
 
+/// MetAlerts carries validity as `when.interval: [start, end]`; convert both
+/// to local RFC3339 strings.
 fn feature_interval(f: &serde_json::Value, lat: f64, lon: f64) -> (String, Option<String>) {
     let interval = f.get("when").and_then(|w| w.get("interval"));
     let get = |i: usize| interval
@@ -386,6 +408,7 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
     let features = fetch_alert_features()?;
     let mut areas = Vec::new();
     for f in &features {
+        // Map shows all active polygons; polygon-less alerts are skipped.
         let polys = crate::warning_map::geojson_polygons(f);
         if polys.is_empty() {
             continue;

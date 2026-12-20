@@ -116,6 +116,8 @@ pub fn fetch(lat: f64, lon: f64) -> ApiResult<Analysis> {
         ));
     }
 
+    // Open-Meteo answers one object per requested coordinate in request order,
+    // matching the row-major order from `grid_points`.
     let mut grid: Grid = [[None; GRID_SIZE]; GRID_SIZE];
     let mut center_hourly = Vec::new();
     for (idx, response) in responses.into_iter().enumerate() {
@@ -173,6 +175,11 @@ fn offset_km(lat: f64, lon: f64, east_km: f64, north_km: f64) -> (f64, f64) {
 
 // shortcut: regional anomaly and extremum heuristic, not closed-isobar
 // membership; upgrade if exact synoptic system assignment is needed.
+/// Classify the centre as High/Low only when it is at least 0.5 hPa from the
+/// regional median and the field contains a matching interior extremum at
+/// least 2 hPa beyond the median; otherwise Neutral. The trend is reported
+/// whenever enough history exists, even if the grid is too incomplete to
+/// classify influence.
 fn analyse(grid: &Grid, hourly: &[(i64, f64)], now: i64) -> Analysis {
     let (trend, trend_delta) = trend_at(hourly, now);
     let mut result = Analysis {

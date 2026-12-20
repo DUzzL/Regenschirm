@@ -1,7 +1,23 @@
-//! Weather-provider routing: which national service (or the Open-Meteo
-//! fallback) serves a location, and which Regenschirm features it can
-//! honestly provide there. Frontends gate fetches and UI on
-//! `Capabilities` instead of guessing from missing data.
+//! Provider routing architecture: resolve -> Capabilities -> fetch.
+//!
+//! `id::resolve` maps a coordinate to a national weather service (or the
+//! global `OpenMeteo` fallback) using the offline country rings in `geo`.
+//! `capabilities` states which Regenschirm features that provider can
+//! honestly serve (with `capabilities_for` adding place-dependent overrides);
+//! frontends gate fetches and UI on those flags instead of guessing from
+//! missing data. `fetch` is the facade that
+//! dispatches each request to the provider module and applies the shared
+//! Open-Meteo fallback and horizon-extension rules.
+//!
+//! Invariants when adding or changing a provider:
+//! - update `ProviderId`, `geo::provider_for`, `capabilities`, `fetch`
+//!   routing and `attribution` together;
+//! - provider modules are fetch/parse adapters returning canonical units;
+//!   fallback answers are marked through `fetch::MarkFallback`;
+//! - URLs or path ids taken from remote payloads must pass
+//!   `trusted_provider_url` / `valid_path_id` before being requested.
+//!
+//! This module also holds small helpers shared across provider parsers.
 
 pub mod anm;
 pub mod arso;
@@ -35,6 +51,7 @@ pub(crate) mod projection;
 pub(crate) mod xml;
 pub mod smhi;
 
+// Re-exported so frontends can clear the Bright Sky breaker on manual refresh.
 pub use crate::api::reset_brightsky_backoff;
 
 mod attribution;
@@ -133,6 +150,8 @@ pub(crate) fn dew_point_c(temp: Option<f64>, humidity: Option<f64>) -> Option<f6
     d.is_finite().then_some(d)
 }
 
+/// Stable positive 63-bit FNV-1a hash of a provider identifier, used as the
+/// alert `id` so list identity survives restarts, caching and refiltering.
 pub(crate) fn fnv1a_id(s: &str) -> i64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in s.bytes() {
@@ -143,7 +162,8 @@ pub(crate) fn fnv1a_id(s: &str) -> i64 {
 }
 
 /// Map an icon name (e.g. `rain`, `partly-cloudy-night`) back to its
-/// canonical condition key for provider daily rows.
+/// canonical condition key for provider daily rows. Checked most severe
+/// first so a thunderstorm icon that also contains `rain` stays thunderstorm.
 pub(crate) fn condition_from_icon(icon: Option<&str>) -> Option<String> {
     let icon = icon?;
     let condition = if icon.contains("thunder") {
@@ -166,6 +186,7 @@ pub(crate) fn condition_from_icon(icon: Option<&str>) -> Option<String> {
 
 /// Prepend today's row from the hourly records when a provider's daily
 /// forecast starts tomorrow (e.g. after the afternoon issuance update).
+/// "Today" is the place's local calendar date via `local_date`.
 pub(crate) fn ensure_today_daily(
     mut daily: Vec<crate::api::DailyForecast>,
     records: &[crate::api::WeatherRecord],
@@ -202,6 +223,8 @@ pub(crate) fn ensure_today_daily(
 }
 
 /// Shared precipitation/cloud icon for the OGC-EDR providers (DMI, FMI).
+/// Missing temperature assumes 10 °C and missing cloud cover 50 %. Returns
+/// `(condition, icon)`; precipitation above 0.05 mm is shown as snow below 1 °C.
 pub(crate) fn forecast_icon_from_metrics(
     temp_c: Option<f64>,
     precip: Option<f64>,
@@ -231,7 +254,13 @@ pub(crate) fn forecast_icon_from_metrics(
 }
 
 // ---- shared OGC EDR CoverageJSON shape (DMI + FMI) ----
+//
+// CoverageJSON pairs `domain.axes.t.values` (timestamps) with one positional
+// value array per range. All fields default so a changed upstream shape
+// parses as an empty response, which `MarkFallback::is_empty_answer` treats
+// like an error and lets the facade fall back.
 
+/// CoverageJSON response envelope for OGC EDR queries.
 #[derive(Debug, Deserialize)]
 pub(crate) struct CovResp {
     #[serde(default)]
@@ -240,34 +269,40 @@ pub(crate) struct CovResp {
     pub(crate) ranges: HashMap<String, CovRange>,
 }
 
+/// `domain` carries the axes; only the time axis `t` is used here.
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct CovDomain {
     #[serde(default)]
     pub(crate) axes: CovAxes,
 }
 
+/// Axes of a coverage; only time is needed for hourly point series.
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct CovAxes {
     #[serde(default)]
     pub(crate) t: CovAxis,
 }
 
+/// Timestamp axis parallel to each range's `values` array.
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct CovAxis {
     #[serde(default)]
     pub(crate) values: Vec<String>,
 }
 
+/// One variable's positional values; `None` marks a missing entry.
 #[derive(Debug, Deserialize)]
 pub(crate) struct CovRange {
     #[serde(default)]
     pub(crate) values: Vec<Option<f64>>,
 }
 
+/// Values of range `name`, or an empty slice when the variable is absent.
 pub(crate) fn cov_series<'a>(resp: &'a CovResp, name: &str) -> &'a [Option<f64>] {
     resp.ranges.get(name).map(|r| r.values.as_slice()).unwrap_or(&[])
 }
 
+/// Read index `i` of a range, mapping missing and out-of-range entries to `None`.
 pub(crate) fn cov_at(data: &[Option<f64>], i: usize) -> Option<f64> {
     data.get(i).copied().flatten()
 }

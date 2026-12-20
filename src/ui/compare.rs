@@ -1,4 +1,6 @@
-//! Side-by-side five-day comparison of saved places.
+//! Side-by-side five-day comparison of saved places, opened from the location
+//! popover. Comparison runs on the blocking pool and renders cards on the GTK
+//! main thread.
 
 use super::{condition_text, weather_icon};
 use crate::i18n::tr;
@@ -7,6 +9,8 @@ use crate::units::Units;
 use adw::prelude::*;
 use chrono::Datelike;
 
+/// Open the compare dialog. Data collection is blocking (cached API reads), so
+/// it runs on a worker thread and fills the already-presented window when done.
 pub fn show(parent: &adw::ApplicationWindow, settings: Settings, units: Units, tz: String) {
     let win = adw::Window::builder()
         .title(tr("Compare places"))
@@ -37,6 +41,8 @@ pub fn show(parent: &adw::ApplicationWindow, settings: Settings, units: Units, t
     let places = regenschirm_core::location::parse_saved(&settings.string("saved-locations"));
     let extend = settings.boolean("horizon-extend");
     let confidence = settings.boolean("confidence-band");
+    // Settings and timezone are snapshotted before the worker starts; the
+    // spinner is already visible so the window opens immediately.
     glib::MainContext::default().spawn_local(async move {
         let result = gio::spawn_blocking(move || {
             regenschirm_core::compare::compare_places(

@@ -1,7 +1,10 @@
-//! Administrația Națională de Meteorologie (ANM, Romania): automatic station
-//! observations from `starea-vremii` (EPSG:3857 coordinates in strings).
-//! Warnings use the MeteoAlarm Romania feed; the forecast comes from
-//! Open-Meteo.
+//! Administrația Națională de Meteorologie (ANM, Romania).
+//!
+//! Supplies automatic station observations from `starea-vremii`: JSON whose
+//! coordinates arrive as EPSG:3857 values in strings and are converted to
+//! WGS84 here. Warnings use the shared MeteoAlarm Romania feed; the forecast
+//! is Open-Meteo. ANM reports station pressure (QFE) without station altitude,
+//! so `pressure_msl` stays empty rather than mixing pressure references.
 
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherResponse, WeatherSource, parse_ts,
@@ -70,6 +73,8 @@ struct Station {
     timestamp: String,
 }
 
+/// ANM sends measurements as JSON numbers or Romanian-formatted strings
+/// (comma decimal separator, `indisponibil` for missing).
 fn value_num(v: &Value) -> Option<f64> {
     let number = match v {
         Value::Number(n) => n.as_f64(),
@@ -86,6 +91,7 @@ fn value_num(v: &Value) -> Option<f64> {
     number.is_finite().then_some(number)
 }
 
+/// Inverse Web Mercator (EPSG:3857 metres) to WGS84 (lat, lon) degrees.
 fn web_mercator_to_latlon(x: f64, y: f64) -> (f64, f64) {
     const R: f64 = 6_378_137.0;
     let lon = (x / R).to_degrees();
@@ -93,6 +99,9 @@ fn web_mercator_to_latlon(x: f64, y: f64) -> (f64, f64) {
     (lat, lon)
 }
 
+/// Parse `vant` values like `"4.3 m/s, directia : V"`: speed is converted
+/// from m/s to km/h, and Romanian `V` (west) is mapped to the English `W`
+/// before the shared compass lookup.
 fn parse_wind(raw: &str) -> (Option<f64>, Option<f64>) {
     let lower = raw.trim().to_ascii_lowercase();
     if lower.is_empty() || lower.contains("indisponibil") {
@@ -115,6 +124,9 @@ fn parse_wind(raw: &str) -> (Option<f64>, Option<f64>) {
     (speed, direction)
 }
 
+/// `actualizat` looks like `18-12-2026 ora 09:00` (possibly with `&nbsp;`).
+/// Resolve it with Romania's local offset for that date, falling back to the
+/// envelope `date`, then to now so a bad timestamp never drops a station.
 fn parse_updated(raw: &str, fallback: &str, lat: f64, lon: f64) -> String {
     let cleaned = raw.replace("&nbsp;", " ");
     let cleaned: String = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -132,6 +144,8 @@ fn parse_updated(raw: &str, fallback: &str, lat: f64, lon: f64) -> String {
     }
 }
 
+/// `nebulozitate` is Romanian text: `senin` (clear), `partial`,
+/// `acoperit` (overcast); map it to coarse 0/50/100 % buckets.
 fn cloud_cover_for(clouds: &str) -> Option<f64> {
     let lower = clouds.trim().to_ascii_lowercase();
     if lower.contains("senin") {
@@ -145,6 +159,8 @@ fn cloud_cover_for(clouds: &str) -> Option<f64> {
     }
 }
 
+/// Map Romanian phenomenon/cloud text to a canonical condition and icon.
+/// The cloud text only decides the icon when no precipitation matched.
 fn condition_icon(phenomenon: &str, clouds: &str, is_day: bool) -> (&'static str, &'static str) {
     let p = phenomenon.trim().to_ascii_lowercase();
     let clear = if is_day { "clear-day" } else { "clear-night" };
@@ -182,6 +198,8 @@ fn condition_icon(phenomenon: &str, clouds: &str, is_day: bool) -> (&'static str
     }
 }
 
+/// Build a station from one GeoJSON feature; the coordinate bounds reject
+/// bad Mercator conversions and stations outside Romania.
 fn parse_feature(feature: Feature, response_date: &str) -> Option<Station> {
     let props = feature.properties;
     let name = props.nume.trim();
@@ -215,6 +233,7 @@ fn parse_feature(feature: Feature, response_date: &str) -> Option<Station> {
 }
 
 fn load_stations() -> ApiResult<Vec<Station>> {
+    // Shared feed refreshed every 5 minutes; cache the body for the same span.
     let bytes = cached_get_bytes(
         BASE,
         &[("lang", "en".to_string())],
@@ -269,6 +288,8 @@ fn current_response(station: &Station, dist_km: f64, lon: f64) -> CurrentRespons
 
 pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     let stations = load_stations()?;
+    // Only stations reporting a temperature qualify; 150 km is the cutoff for
+    // still calling the nearest one local.
     let (dist_km, station) = stations
         .iter()
         .filter(|s| s.temperature.is_some())
@@ -280,6 +301,7 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
 }
 
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
+    // ANM has no machine-readable hourly forecast here; Open-Meteo serves it.
     let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
     resp.hourly_open_meteo = true;
     Ok(resp)

@@ -4,8 +4,16 @@
 //! GeoSphere Austria's WarnAPI sends municipality polygons in MGI /
 //! EPSG:31287 (Austria Lambert, metres); the shared map needs WGS84.
 //! ARSO radar grids use a spherical Lambert conformal conic in kilometres.
+//! The math is implemented locally to keep the offline/Flatpak build free
+//! of a PROJ/GDAL dependency; datum shifts are neglected because warning
+//! polygons and radar cells tolerate the small offset.
 
-/// EPSG:31287 inverse, Bessel ellipsoid.
+/// Inverse Austria Lambert conformal conic (EPSG:31287) on the Bessel
+/// ellipsoid: standard parallels 46°/49°N, origin 47.5°N, central meridian
+/// 31° Ferro (= 13.3333° E Greenwich), false origin 400 km east/north.
+/// Maps EPSG:31287 metres `(x, y)` to `(lat, lon)` degrees on the MGI datum;
+/// the MGI->WGS84 datum shift is neglected, which is fine at warning-polygon
+/// resolution.
 pub(crate) fn lcc31287_inverse(x: f64, y: f64) -> (f64, f64) {
     let a: f64 = 6377397.155;
     let f: f64 = 1.0 / 299.1528128;
@@ -29,6 +37,7 @@ pub(crate) fn lcc31287_inverse(x: f64, y: f64) -> (f64, f64) {
     let theta = (x - x0).atan2(rho0 - (y - y0));
     let tt = (rho / (a * big_f)).powf(1.0 / n);
     let mut phi = std::f64::consts::FRAC_PI_2 - 2.0 * tt.atan();
+    // Fixed-point iteration for latitude; a few passes already exceed map precision.
     for _ in 0..12 {
         phi = std::f64::consts::FRAC_PI_2
             - 2.0 * (tt * ((1.0 - e * phi.sin()) / (1.0 + e * phi.sin())).powf(e / 2.0)).atan();
@@ -36,10 +45,12 @@ pub(crate) fn lcc31287_inverse(x: f64, y: f64) -> (f64, f64) {
     (phi.to_degrees(), (lon0 + theta / n).to_degrees())
 }
 
-/// ARSO radar grid coordinates in km relative to the grid centre: x grows
+/// Forward spherical Lambert conformal conic from WGS84 `(lat, lon)` degrees
+/// to ARSO radar grid coordinates in km relative to the grid centre: x grows
 /// east (-200..=+200), y grows north (-150..=+150), including the header's
-/// +4/+6 km false easting/northing. Spherical LCC, tangent at 46.120°N,
-/// central meridian 14.815°E, R = 6371 km (SRD-3 `LCC` header values).
+/// +4/+6 km false easting/northing. Tangent at 46.120°N, central meridian
+/// 14.815°E, R = 6371 km (SRD-3 `LCC` header values); the +4/+6 km false
+/// origin matches the SRD-3 grid indexing used by `arso.rs`.
 pub(crate) fn arso_lcc_km(lat: f64, lon: f64) -> (f64, f64) {
     const R: f64 = 6371.0;
     let lat1 = 46.120f64.to_radians();

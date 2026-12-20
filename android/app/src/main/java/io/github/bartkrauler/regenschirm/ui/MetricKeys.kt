@@ -1,3 +1,8 @@
+/**
+ * Stable core storage keys for [FfiMetricKind], persisted in the
+ * `hidden-tiles` / `pinned-tiles` settings and used as widget deep-link extras
+ * handled in MainActivity. Do not rename: values are shared with the Rust core.
+ */
 package io.github.bartkrauler.regenschirm.ui
 
 import uniffi.regenschirm_ffi.FfiMetricKind

@@ -1,3 +1,8 @@
+/**
+ * Top summary of the dashboard: station/time line, current conditions,
+ * briefing pill and pinned metric tiles. Sits directly on the weather
+ * backdrop (no card surface); pinned tiles are excluded from [MetricsGrid].
+ */
 package io.github.bartkrauler.regenschirm.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi

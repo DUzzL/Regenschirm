@@ -1,4 +1,9 @@
-//! Thin wrapper over GSettings. The schema is installed by the Flatpak build.
+//! Thin wrapper over GSettings. The schema is installed by the Flatpak build;
+//! development builds stage it via build.rs (`prepare_dev_schema`).
+//!
+//! `Settings` is a cheap cloneable handle; `raw()` exposes the `gio::Settings`
+//! for change listeners (`background::start`), and `app_settings()` maps keys
+//! into the platform-free core snapshot used by notifications and helpers.
 
 use gio::prelude::*;
 
@@ -90,6 +95,8 @@ impl Settings {    pub fn new() -> Self {
         }
     }
 
+    /// True when any notification channel is enabled; gates the `--background`
+    /// autostart process and background check loop.
     pub fn notifications_enabled(&self) -> bool {
         self.boolean("notify-warnings")
             || self.boolean("notify-rain")

@@ -1,6 +1,21 @@
-//! Revalidating HTTP cache for providers whose terms require honouring
-//! `Expires`/`Last-Modified` (MET Norway) or whose national feed is large
-//! and rarely changes (GeoSphere WarnAPI `getWarnstatus`).
+//! Process-global HTTP caches: a revalidating GET cache for providers whose
+//! terms require honouring `Expires`/`Last-Modified` (MET Norway,
+//! GeoSphere WarnAPI `getWarnstatus`, MeteoAlarm) and a short-lived body
+//! cache for live provider responses shared by all clients in the process.
+//!
+//! The revalidating cache keeps a body until `Expires` (or 10 minutes when
+//! the header is absent), then sends `If-Modified-Since` with any stored
+//! `Last-Modified`; a 304 refreshes the expiry, reuses the body and sets
+//! `FetchedBody::fetched_at` to the revalidation time. A fresh in-memory hit
+//! before `Expires` returns the original fetch timestamp, which lets persisted
+//! feed caches skip redundant writes.
+//! Concurrent requests for the same URL are single-flighted: one leader
+//! performs the request and waiters share its result. The cache holds at
+//! most 64 entries / 32 MiB, dropping stale entries before the oldest.
+//!
+//! The body cache is keyed by URL plus params; when it reaches 160 entries
+//! it drops expired entries first, then evicts by age to stay within 32 MiB.
+//! Neither cache replaces the persistent offline cache.
 
 use crate::api::ApiResult;
 use chrono::{DateTime, Duration, Utc};
@@ -8,6 +23,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration as StdDuration, Instant, SystemTime};
 
+/// One cached response. Stale entries stay in the map for conditional
+/// revalidation until eviction removes them.
 struct CacheEntry {
     expires_at: Instant,
     inserted_at: Instant,
@@ -16,17 +33,25 @@ struct CacheEntry {
     body: String,
 }
 
+/// Response body plus the timestamp of the last network fetch or 304 revalidation.
 #[derive(Clone)]
 pub(crate) struct FetchedBody {
+    /// Response body read lossily as UTF-8.
     pub body: String,
+    /// Time of the last network fetch or 304 revalidation; fresh cache hits
+    /// keep the original fetch time.
     pub fetched_at: SystemTime,
 }
 
+/// Coordination record for one in-flight request: waiters block on `cv`
+/// until the leader stores the result in `done`.
 struct Flight {
     done: Mutex<Option<ApiResult<FetchedBody>>>,
     cv: Condvar,
 }
 
+/// Leader's drop guard: always removes the flight and wakes waiters, even
+/// if the leader panics or is cancelled before finishing.
 struct FlightGuard<'a> {
     cell: &'a Mutex<HttpState>,
     url: String,
@@ -35,12 +60,14 @@ struct FlightGuard<'a> {
 }
 
 impl FlightGuard<'_> {
+    /// Publish the leader's result and detach the guard.
     fn finish(mut self, result: ApiResult<FetchedBody>) -> ApiResult<FetchedBody> {
         self.publish(result.clone());
         self.finished = true;
         result
     }
 
+    /// Remove the flight and wake every waiter with `result`.
     fn publish(&self, result: ApiResult<FetchedBody>) {
         let mut state = self.cell.lock().unwrap_or_else(|e| e.into_inner());
         state.flights.remove(&self.url);
@@ -58,6 +85,8 @@ impl Drop for FlightGuard<'_> {
     }
 }
 
+/// Process-wide cache entries and in-flight requests under one mutex; the
+/// lock is never held across network I/O.
 struct HttpState {
     cache: HashMap<String, CacheEntry>,
     flights: HashMap<String, Arc<Flight>>,
@@ -76,6 +105,8 @@ fn state_cell() -> &'static Mutex<HttpState> {
     })
 }
 
+/// Parse an HTTP-date `Expires` header into an `Instant`; invalid dates
+/// yield `None` so callers use the 10-minute default, past dates yield now.
 fn http_date_to_instant(s: &str) -> Option<Instant> {
     let dt = DateTime::parse_from_rfc2822(s).ok()?
         .with_timezone(&Utc);
@@ -88,6 +119,9 @@ fn http_date_to_instant(s: &str) -> Option<Instant> {
     Some(Instant::now() + Duration::seconds(secs).to_std().ok()?)
 }
 
+/// Evict stale entries when at the entry cap, then the oldest inserted
+/// entries until both the entry and byte budgets (including the incoming
+/// body) fit.
 fn evict_http_cache(map: &mut HashMap<String, CacheEntry>, incoming_bytes: usize) {
     if map.len() >= MAX_HTTP_CACHE {
         map.retain(|_, entry| entry.expires_at > Instant::now());
@@ -105,9 +139,12 @@ fn evict_http_cache(map: &mut HashMap<String, CacheEntry>, incoming_bytes: usize
 }
 
 /// GET with an `Expires`-aware cache and `If-Modified-Since` revalidation.
-/// A 304 refreshes the expiry and serves the cached body; without an
-/// `Expires` header the entry lives for 10 minutes. The timestamp is when the
-/// body was actually fetched from the network, even on a cached answer.
+/// A 304 refreshes the expiry, serves the cached body and updates `fetched_at`
+/// to the revalidation time; without an `Expires` header the entry lives for
+/// 10 minutes. A fresh in-memory hit before `Expires` keeps the original
+/// network fetch timestamp. Concurrent callers for the same URL wait for one
+/// leader request instead of issuing parallel requests; bodies larger than
+/// 32 MiB are returned but not cached.
 pub(crate) fn revalidating_get_with_origin(url: &str, limit: u64) -> ApiResult<FetchedBody> {
     let cell = state_cell();
     let (cached_body, last_modified, flight, leader) = {
@@ -206,6 +243,7 @@ pub(crate) fn revalidating_get_with_origin(url: &str, limit: u64) -> ApiResult<F
     guard.finish(result)
 }
 
+/// Body-only convenience wrapper around `revalidating_get_with_origin`.
 pub(crate) fn revalidating_get(url: &str, limit: u64) -> ApiResult<String> {
     revalidating_get_with_origin(url, limit).map(|fetched| fetched.body)
 }
@@ -214,8 +252,11 @@ pub(crate) fn revalidating_get(url: &str, limit: u64) -> ApiResult<String> {
 /// the dashboard's alert+warning-map pair and widget/app radar calls without
 /// touching the persistent cache (these responses are live data).
 pub(crate) struct CachedBody {
+    /// Instant the body was fetched.
     pub(crate) at: Instant,
+    /// Age after which the entry is considered expired.
     pub(crate) ttl: StdDuration,
+    /// Raw response bytes.
     pub(crate) bytes: Vec<u8>,
 }
 
@@ -246,6 +287,10 @@ pub(crate) fn prune_body_cache(map: &mut HashMap<String, CachedBody>, incoming_b
     }
 }
 
+/// GET `url` with `params` through the process-wide short-lived body cache.
+/// The key includes the debug-formatted params; hits within `ttl` return a
+/// clone. Unlike `revalidating_get`, concurrent misses are not
+/// single-flighted and errors are not cached.
 pub(crate) fn cached_get_bytes(
     url: &str,
     params: &[(&str, String)],

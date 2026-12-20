@@ -1,4 +1,7 @@
 //! "Warnings" section: DWD + civil-protection alerts, most urgent first.
+//!
+//! The section starts hidden and only reveals itself when `update` finds
+//! visible alerts or when `show_error` reports a failed fetch.
 
 use super::section::Section;
 use crate::api::{Alert, AlertsResponse};
@@ -27,6 +30,8 @@ impl AlertsSection {
         self.section.error(msg, retry);
     }
 
+    /// Rebuild the warning cards from the latest response; hides the section
+    /// when no alert is currently visible.
     pub fn update(&self, resp: &AlertsResponse, units: &Units, toast: &adw::ToastOverlay) {
         let content = &self.section.content;
         while let Some(child) = content.first_child() { content.remove(&child); }
@@ -48,6 +53,8 @@ fn validity(a: &Alert, units: &Units) -> String {
     regenschirm_core::alerts::alert_validity_text(a, units)
 }
 
+/// Map a warning to its card tint; cancellations stay neutral and civil
+/// warnings always use the red outline regardless of severity.
 fn card_class(is_cancel: bool, civil: bool, severity: Option<&str>) -> Option<&'static str> {
     if is_cancel {
         None
@@ -64,6 +71,8 @@ fn card_class(is_cancel: bool, civil: bool, severity: Option<&str>) -> Option<&'
     }
 }
 
+/// One expandable warning card: a compact summary header above description,
+/// instructions, links and a copy action.
 fn card(a: &Alert, units: &Units, toast: &adw::ToastOverlay) -> gtk::Box {
     let wrapper = gtk::Box::new(gtk::Orientation::Vertical, 0);
     wrapper.add_css_class("card");

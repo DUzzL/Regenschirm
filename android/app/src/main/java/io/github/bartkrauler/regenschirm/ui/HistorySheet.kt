@@ -1,3 +1,8 @@
+/**
+ * Past-weather sheet backed by the Rust core's `fetchHistory`: date picker,
+ * last-five-years vs single-year mode, average summary and per-day temperature
+ * bars with expandable day periods.
+ */
 package io.github.bartkrauler.regenschirm.ui
 
 import androidx.compose.animation.AnimatedVisibility
@@ -76,6 +81,7 @@ fun HistorySheet(
     val effectiveDay = day.coerceAtMost(maxDay)
 
     LaunchedEffect(month, effectiveDay, lastFive, year) {
+        // Debounce rapid picker changes before asking the core/network.
         delay(350)
         loading = true
         history = viewModel.fetchHistory(month, effectiveDay, if (lastFive) 0 else year)

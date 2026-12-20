@@ -1,3 +1,10 @@
+/**
+ * Background notification pipeline shared by phone and watch. [NotificationScheduler]
+ * registers a 15-minute WorkManager job when any channel is enabled;
+ * [WeatherCheckWorker] asks the Rust core for new events at the current or
+ * manual location, re-validates place and switches mid-flight, posts events to
+ * the six notification channels and only then persists seen/cooldown state.
+ */
 package io.github.bartkrauler.regenschirm.core
 
 import android.Manifest
@@ -94,6 +101,10 @@ internal fun sameCheckPlace(
         fresh.radarCoverage == settings.radarCoverage
 }
 
+/**
+ * Merges fresh "seen" bookkeeping with the previous state: alerts on blocked
+ * channels stay unseen so they are re-posted once the user re-enables them.
+ */
 internal fun notifyStateAfterBlocked(
     result: FfiNotificationCheckResult,
     settings: FfiAppSettings,
@@ -129,7 +140,11 @@ internal suspend fun deliverThenPersist(
     persist()
 }
 
-/** Schedules the shared 15-minute notification check for phone and watch. */
+/**
+ * Schedules the shared 15-minute notification check for phone and watch.
+ * `UPDATE` keeps the existing schedule while applying changed settings and
+ * cancels the unique job when all notification switches are off.
+ */
 object NotificationScheduler {
     fun sync(context: Context, settings: FfiAppSettings) {
         if (!settings.notificationsEnabled()) {

@@ -1,4 +1,6 @@
-//! City search results shared by the header location popover and the settings.
+//! City search results shared by the header location popover and the settings
+//! window. Nominatim search is blocking and rate-limited in core, so it runs
+//! on a worker thread; a generation counter drops responses for older queries.
 
 use crate::i18n::tr;
 use crate::location::{self, Place};
@@ -6,7 +8,8 @@ use adw::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// Search Nominatim on a worker thread (Enter only) and fill `results`.
+/// Search Nominatim on a worker thread and replace the rows in `results`.
+/// `generation` discards answers from superseded searches.
 pub fn search_into(
     query: String,
     lang: &'static str,

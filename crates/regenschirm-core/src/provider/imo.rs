@@ -1,7 +1,9 @@
-//! Icelandic Meteorological Office (Veðurstofa Íslands / IMO): automatic
-//! station observations (10-minute latest, hourly fallback), station history
-//! and CAP weather warnings. The forecast comes from Open-Meteo for the
-//! full 10-day horizon and is credited separately.
+//! Icelandic Meteorological Office (Veðurstofa Íslands / IMO).
+//!
+//! Supplies automatic station observations (10-minute latest, hourly
+//! fallback), hourly station history and CAP weather warnings with polygons.
+//! Forecasts come from Open-Meteo for the full 10-day horizon and are credited
+//! separately.
 
 use crate::api::{
     Alert, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather, WeatherRecord,
@@ -40,8 +42,11 @@ struct Station {
     ending: Option<serde_json::Value>,
 }
 
+/// Active automatic station list cached in-process for 24 h.
 static STATIONS: OnceLock<Mutex<Option<(Instant, Vec<Station>)>>> = OnceLock::new();
 
+/// Keep active automatic stations: `ending` is set for closed stations and
+/// `type == "sj"` is IMO's automatic weather-station category.
 fn active_aws_stations(all: Vec<Station>) -> Vec<Station> {
     all.into_iter()
         .filter(|s| {
@@ -85,6 +90,8 @@ fn nearest_stations(stations: &[Station], lat: f64, lon: f64) -> Vec<(f64, Stati
     list
 }
 
+/// Observation row from the AWS latest/hourly endpoints. `p` is sea-level
+/// pressure; the station-pressure field `ps` is deliberately not mapped.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Reading {
@@ -105,6 +112,8 @@ fn parse_latest(bytes: &[u8]) -> ApiResult<Vec<Reading>> {
     Ok(readings)
 }
 
+/// Fetch `latest` for 10-minute or hourly data; an absent station/endpoint or
+/// an empty body (204) is `Ok(None)`, and the newest row wins.
 fn fetch_latest(station_id: i64, kind: &str) -> ApiResult<Option<Reading>> {
     let url = format!("{BASE}/weather/observations/aws/{kind}/latest");
     let params = [
@@ -121,6 +130,8 @@ fn fetch_latest(station_id: i64, kind: &str) -> ApiResult<Option<Reading>> {
     Ok(readings.into_iter().max_by(|a, b| a.time.cmp(&b.time)))
 }
 
+/// IMO timestamps are UTC and sometimes omit the `Z`; append it when the
+/// string is not already RFC3339 so `to_local_rfc3339` can parse it.
 fn local_timestamp(raw: &str, lat: f64, lon: f64) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -155,7 +166,7 @@ fn current_from_reading(
             temperature: reading.t,
             dew_point: reading.td.or_else(|| super::dew_point_c(reading.t, reading.rh)),
             relative_humidity: reading.rh,
-            // ps is station pressure and must not stand in for sea-level pressure.
+            // `p` is mean sea level pressure; station-pressure `ps` is never mapped.
             pressure_msl: reading.p,
             visibility: None,
             cloud_cover: None,
@@ -182,9 +193,11 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     if candidates.is_empty() {
         return Err("no IMO station nearby".to_string());
     }
+    // Probe the three nearest stations to tolerate failing/sparse sensors.
     let probe: Vec<&(f64, Station)> = candidates.iter().take(3).collect();
-    // Prefer 10-minute data; some older stations only serve the hourly latest.
-    // Wind-only AWS sensors (t is null) are kept only as a last resort.
+    // Prefer 10-minute data for every probe before falling back to hourly;
+    // some older stations only serve the hourly latest. Wind-only AWS sensors
+    // (t is null) are kept only as a last resort.
     let mut wind_only: Option<CurrentResponse> = None;
     for (kind, ten_minute) in [("10min", true), ("hour", false)] {
         for (dist, station) in &probe {
@@ -271,6 +284,8 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
     let candidates = nearest_stations(&stations, lat, lon);
     let url = format!("{BASE}/weather/observations/aws/hour");
     let mut wind_only = None;
+    // Try the three nearest stations; a station with temperature beats a
+    // closer wind-only sensor, which is only returned as a last resort.
     for (_, station) in candidates.iter().take(3) {
         let params = [
             ("station_id", station.station.to_string()),
@@ -315,6 +330,7 @@ struct CapWarning {
     geocode_is: HashMap<String, Vec<String>>,
 }
 
+/// CAP polygon strings are space-separated `lat,lon` latitudes/longitudes.
 fn warning_polygons(warning: &CapWarning) -> Vec<WarningPoly> {
     warning
         .polygon
@@ -358,6 +374,8 @@ fn local_cap_stamp(raw: &str, lat: f64, lon: f64) -> String {
         .to_rfc3339()
 }
 
+/// Human-readable area list from CAP geocodes; keys are sorted for stable
+/// output (serde_json maps are unordered), English first, Icelandic fallback.
 fn area_desc(warning: &CapWarning) -> Option<String> {
     let collect = |map: &HashMap<String, Vec<String>>| -> Vec<String> {
         let mut keys: Vec<&String> = map.keys().collect();
@@ -432,6 +450,8 @@ fn alerts_from_warnings(
         {
             continue;
         }
+        // Alerts without polygons are kept (unlike MET Norway), but a polygon
+        // must contain the point.
         let polygons = warning_polygons(warning);
         if !polygons.is_empty() && !crate::warning_map::point_in_polys(lat, lon, &polygons) {
             continue;
@@ -444,6 +464,8 @@ fn alerts_from_warnings(
     alerts
 }
 
+/// One CAP identifier can arrive once per affected area; merge those into a
+/// single map area with combined polygons and the highest severity rank.
 fn warning_map_from_warnings(
     warnings: &[CapWarning],
     lat: f64,

@@ -1,3 +1,8 @@
+/**
+ * Metric detail sheet rendered entirely from the core's `metricDetail` model:
+ * pollutants, official UV days, personal pollen filter checkboxes, bioweather,
+ * hazard outlooks, scale bands and explanatory text.
+ */
 package io.github.bartkrauler.regenschirm.ui
 
 import androidx.compose.foundation.background

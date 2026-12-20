@@ -1,7 +1,15 @@
-//! Provider identity and routing for a location.
+//! Provider identity and geographic routing for a location.
+//!
+//! `ProviderId` is the routing token shared by capabilities, fetch
+//! dispatch, attribution and timezone rules. The actual country lookup
+//! lives in `geo::resolve` (offline country rings); this module only names
+//! the services and exposes their stable keys and display names.
 
 use super::geo;
 
+/// Every supported national weather service plus the global `OpenMeteo`
+/// fallback. Variants are matched exhaustively in `capabilities` and
+/// `fetch`, so adding one is a deliberate cross-file change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProviderId {
     Dwd,
@@ -31,6 +39,7 @@ pub enum ProviderId {
 }
 
 impl ProviderId {
+    /// Stable lowercase key used in tests and the resolution grid hash.
     pub fn as_key(self) -> &'static str {
         match self {
             Self::Dwd => "dwd",
@@ -60,6 +69,7 @@ impl ProviderId {
         }
     }
 
+    /// Human-readable service name shown in source labels and credits.
     pub fn display_name(self) -> &'static str {
         match self {
             Self::Dwd => "Deutscher Wetterdienst (DWD)",
@@ -90,6 +100,8 @@ impl ProviderId {
     }
 }
 
+/// Route a coordinate to its provider; unknown or ocean points fall back
+/// to `OpenMeteo`. All routing policy lives in `geo::resolve`.
 pub fn resolve(lat: f64, lon: f64) -> ProviderId {
     geo::resolve(lat, lon)
 }

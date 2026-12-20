@@ -1,10 +1,16 @@
-//! A titled section with loading / error / content states.
+//! A titled section with loading / error / content states, shared by the
+//! dashboard sections and dialog result areas.
+//!
+//! Sections keep their retry callback in a replaceable slot; the window's
+//! destroy handler calls `clear_retry` to break button -> callback -> window
+//! reference cycles.
 
 use crate::i18n::tr;
 use gtk::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// State container with a title and a stack of loading/error/content pages.
 #[derive(Clone)]
 pub struct Section {
     pub root: gtk::Box,
@@ -77,6 +83,7 @@ impl Section {
     pub fn loading(&self) { self.stack.set_visible_child_name("loading"); }
     pub fn show(&self) { self.stack.set_visible_child_name("content"); }
 
+    /// Show the error page and replace any previous retry callback.
     pub fn error(&self, msg: &str, retry: impl Fn() + 'static) {
         self.error_label.set_text(msg);
         *self.retry_cb.borrow_mut() = Some(Rc::new(retry));

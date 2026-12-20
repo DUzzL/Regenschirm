@@ -1,5 +1,12 @@
 //! Location resolution, the location popover and saved places for the main
 //! window.
+//!
+//! `Ctx::set_location` is the commit point: it clears per-place state, applies
+//! provider capabilities to section visibility, preloads cached responses and
+//! starts the fetch round. User-triggered location changes go through
+//! `schedule_resolve` (debounced) or `use_my_location`; automatic mode is
+//! re-checked periodically from `check_ttl`. `loc_gen` guards async geolocation
+//! and reverse-geocoding callbacks so only the newest lookup wins.
 
 use super::window::{Ctx, State};
 use super::window_render::set_weather_bg;
@@ -16,6 +23,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::SystemTime;
 
+/// Build the header location popover: city search, automatic-location toggle,
+/// saved places and the compare action.
 pub(super) fn location_popover(
     settings: &Settings,
     state: Rc<RefCell<State>>,
@@ -171,6 +180,10 @@ pub(super) fn location_popover(
             if saved_busy.get() {
                 return;
             }
+            // Fetch stale saved-place weather and alerts on open, sequentially
+            // so one keep-alive connection is reused. The cooldown avoids
+            // retrying the same place on every popover open; the generation and
+            // visibility checks below drop late refreshes.
             let now = SystemTime::now();
             let key_of = |lat: f64, lon: f64| ((lat * 100.0).round() as i32, (lon * 100.0).round() as i32);
             let saved = location::parse_saved(&settings.string("saved-locations"));
@@ -238,8 +251,6 @@ pub(super) fn location_popover(
     popover
 }
 
-/// Rebuilds the saved-place rows from GSettings + cached mini-weather. Remove
-/// buttons re-enter this helper so the list always matches storage.
 /// Raw stored place for the GNOME Shell widget config so it applies the
 /// show-state/show-country preference itself. Empty while an automatic place
 /// is still unresolved, so the widget keeps its placeholder instead of
@@ -258,6 +269,8 @@ pub(super) fn widget_place(s: &State) -> String {
     parts.join(", ")
 }
 
+/// Rebuilds the saved-place rows from GSettings + cached mini-weather. Remove
+/// buttons re-enter this helper so the list always matches storage.
 fn fill_saved(list: &gtk::ListBox, container: &gtk::Box, settings: &Settings, units: &Units) {
     while let Some(child) = list.first_child() {
         list.remove(&child);
@@ -351,6 +364,8 @@ fn fill_saved(list: &gtk::ListBox, container: &gtk::Box, settings: &Settings, un
         });
     }
     if !warning_icons.is_empty() {
+        // Warning badges are derived from the alert cache only; the background
+        // refresh above is what fills that cache.
         let lookups: Vec<(f64, f64)> = warning_icons.iter().map(|(lat, lon, _)| (*lat, *lon)).collect();
         glib::MainContext::default().spawn_local(async move {
             let statuses = gio::spawn_blocking(move || {
@@ -379,6 +394,8 @@ fn fill_saved(list: &gtk::ListBox, container: &gtk::Box, settings: &Settings, un
 }
 
 impl Ctx {
+    /// Debounce location resolves triggered by rapid settings changes (for
+    /// example city selection); only the last scheduled resolve wins.
     pub(super) fn schedule_resolve(&self) {
         let generation = self.debounce.get() + 1;
         self.debounce.set(generation);
@@ -392,6 +409,8 @@ impl Ctx {
         self.locate(false);
     }
 
+    /// Switch to automatic location mode and resolve explicitly so an IP-based
+    /// fallback can tell the user how the location was estimated.
     pub(super) fn use_my_location(&self) {
         self.settings.set_string("location-mode", "auto");
         self.city_label.set_text(&tr("Locating…"));
@@ -488,6 +507,9 @@ impl Ctx {
         )
     }
 
+    /// Provider features for the current place. Before a location is known,
+    /// assume the DWD baseline so the initial layout stays stable; afterwards
+    /// this gates fetches and map/history visibility.
     pub(super) fn capabilities(&self) -> regenschirm_core::provider::Capabilities {
         let s = self.state.borrow();
         if s.have_location {
@@ -509,7 +531,8 @@ impl Ctx {
         }
     }
 
-    /// Drop everything that belongs to the current location.
+    /// Drop everything that belongs to the current location. Bumping all fetch
+    /// generations ensures late responses for the old place cannot refill state.
     fn clear_location(&self) {
         self.fetch_gen.invalidate();
         {
@@ -554,6 +577,10 @@ impl Ctx {
         self.update_footer();
     }
 
+    /// Commit a resolved location: reset per-place state and widgets, apply
+    /// capability-gated visibility, show cached data immediately and start the
+    /// fetch round. `automatic` marks a device/IP fix whose place name still
+    /// needs reverse geocoding.
     fn set_location(&self, lat: f64, lon: f64, place: String, automatic: bool, ip_location: bool) {
         // Invalidate any location lookup still in flight.
         self.loc_gen.set(self.loc_gen.get() + 1);
@@ -608,6 +635,8 @@ impl Ctx {
             return;
         }
         let lang = crate::units::lang_code(&self.settings);
+        // Share the current location generation: a new location invalidates the
+        // callback, and coordinates are rechecked after the await.
         let generation = self.loc_gen.get();
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
@@ -669,6 +698,8 @@ impl Ctx {
                 (s.have_location, s.lat, s.lon)
             };
             let moved = (loc.lat - lat).abs() > 0.01 || (loc.lon - lon).abs() > 0.01;
+            // A tiny move can cross a warning district boundary (for example
+            // EMMA regions), which requires reloading warnings and the report.
             let warning_moved = have_location
                 && !moved
                 && regenschirm_core::provider::warning_region_changed(lat, lon, loc.lat, loc.lon);

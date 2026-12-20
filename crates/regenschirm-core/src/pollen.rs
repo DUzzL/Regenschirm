@@ -1,5 +1,7 @@
 //! DWD pollen hazard index (`s31fg.json`, no key). One JSON document covers
 //! every German region; the location is matched to the nearest part-region.
+//! `PollenKind` and `PollenReport` are also used for MeteoSwiss pollen data,
+//! which adds beech and oak to DWD's eight species.
 
 use crate::api::{get_json_url, ApiResult};
 use crate::i18n::tr;
@@ -8,7 +10,8 @@ use std::collections::BTreeMap;
 
 pub const URL: &str = "https://opendata.dwd.de/climate_environment/health/alerts/s31fg.json";
 
-/// DWD index values, from "no load" to "high".
+/// DWD index values, from "no load" to "high"; variant order follows load and
+/// drives `max_by_key` comparisons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum PollenLevel {
     None,
@@ -48,7 +51,8 @@ impl PollenLevel {
     }
 }
 
-/// The eight pollen types in DWD display order.
+/// Pollen types in canonical display order. DWD publishes the first eight;
+/// `Buche` and `Eiche` come from MeteoSwiss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum PollenKind {
     Hasel,
@@ -222,6 +226,8 @@ const REGIONS: [(i32, i32, f64, f64); 27] = [
     (120, 124, 49.9, 10.0), // Mainfranken
 ];
 
+/// Haversine distance in km on the mean Earth radius; shared by all regional
+/// matchers (pollen, biowetter, UV, fire danger, flood, storms, report).
 pub(crate) fn distance_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 {
     const R: f64 = 6371.0088;
     let d_lat = (b_lat - a_lat).to_radians();

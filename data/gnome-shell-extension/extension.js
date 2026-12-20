@@ -3,6 +3,22 @@
  * Replaces GNOME Shell's built-in WeatherSection in the notification center
  * with an independent Regenschirm widget backed by the Rust core over D-Bus
  * (`WidgetData.GetSnapshot`).
+ *
+ * Architecture:
+ * - `src/widget.rs` installs and enables this extension and mirrors app
+ *   settings into `widget-config.json`; `readLatestConfig()` watches both the
+ *   native and Flatpak cache paths and picks the newest mtime.
+ * - Snapshot RPCs go to the app's on-demand D-Bus service (`src/search_provider.rs`,
+ *   bus `io.github.bartkrauler.Regenschirm.SearchProvider`, interface
+ *   `...WidgetData`): `GetSnapshot(lat, lon, place)` returns WidgetSnapshot JSON,
+ *   `GetIpLocation()` returns `{lat, lon, place}` JSON.
+ * - Location comes from city config, GeoClue (when enabled) or the IP fallback.
+ *   Snapshots are cached for 10 min (1 min retry on failure) and re-checked
+ *   every 60 s while the calendar is mapped. Timer, monitor, GeoClue client and
+ *   D-Bus cancellable lifecycles are owned by RegenschirmSection and torn down
+ *   in destroy().
+ * - All formatting/language/unit logic lives in `weatherLogic.js` so it can be
+ *   unit-tested with `gjs -m tests/weather_logic_test.js` without Shell imports.
  */
 
 import Clutter from 'gi://Clutter';
@@ -34,6 +50,11 @@ const SNAPSHOT_RETRY_MS = 60 * 1000;
 const NOWCAST_MAX_AGE_MS = 30 * 60 * 1000;
 const D_BUS_TIMEOUT_MS = 20000;
 
+/**
+ * Cache locations of `widget-config.json` written atomically by the app
+ * (`src/widget.rs`). Inside Flatpak XDG_CACHE_HOME points into the sandbox, so
+ * the native path is checked alongside ~/.var/app.
+ */
 function configCandidates() {
     const home = GLib.get_home_dir();
     const flatpak = GLib.build_filenamev([
@@ -46,6 +67,10 @@ function configCandidates() {
     return flatpak === native ? [flatpak] : [flatpak, native];
 }
 
+/**
+ * Reads the newest valid config candidate by mtime (seconds + microseconds),
+ * bridging the native/Flatpak cache split without ever using a stale copy.
+ */
 function readLatestConfig() {
     let best = null;
     let bestMtime = -1;
@@ -80,6 +105,7 @@ function readLatestConfig() {
     return best;
 }
 
+/** Finite in-range coordinates; 0,0 means "unset" unless allowOrigin (explicit city) is set. */
 function validCoords(lat, lon, allowOrigin = false) {
     return typeof lat === 'number' && typeof lon === 'number' &&
         !Number.isNaN(lat) && !Number.isNaN(lon) &&
@@ -87,6 +113,11 @@ function validCoords(lat, lon, allowOrigin = false) {
         (allowOrigin || lat !== 0 || lon !== 0);
 }
 
+/**
+ * Promise wrapper around a session D-Bus call to the app's WidgetData service.
+ * `parameters` must match the signatures in `src/search_provider.rs`; the JSON
+ * payload is returned as the first element of the reply tuple.
+ */
 function callWidgetData(method, parameters, cancellable, timeoutMs = D_BUS_TIMEOUT_MS) {
     return new Promise((resolve, reject) => {
         Gio.DBus.session.call(
@@ -110,6 +141,13 @@ function callWidgetData(method, parameters, cancellable, timeoutMs = D_BUS_TIMEO
     });
 }
 
+/**
+ * Notification-center widget actor. Owns the UI tree, config/location state,
+ * snapshot cache, GeoClue lifecycle and timers. `_fetchGen` drops async
+ * replies for a superseded location or after destroy(); `_render()` is a pure
+ * projection of `_config`, `_location` and `_data` and is safe to call on map,
+ * config changes, timer ticks and async completion.
+ */
 const RegenschirmSection = GObject.registerClass(
 class RegenschirmSection extends St.Button {
     _init(extensionPath) {
@@ -529,6 +567,12 @@ class RegenschirmSection extends St.Button {
         this._gclue = null;
     }
 
+    /**
+     * Chooses the active location source: manual city config, else GeoClue
+     * when system location is enabled, else the throttled IP lookup from the
+     * Rust core. Seeds auto mode with the last saved config coordinates so the
+     * widget can render immediately while GeoClue resolves.
+     */
     _resolveLocation(forceReset) {
         if (this._destroyed)
             return;
@@ -633,6 +677,7 @@ class RegenschirmSection extends St.Button {
         this._setLocation(loc.latitude, loc.longitude, '', 'geoclue');
     }
 
+    /** Fallback location from the Rust core's IP endpoint, retried at most every 10 min. */
     async _tryIpLocation() {
         if (this._destroyed || Date.now() < this._ipNextTry ||
             (this._config.location_mode ?? 'auto') !== 'auto')
@@ -679,6 +724,7 @@ class RegenschirmSection extends St.Button {
 
     _setLocation(lat, lon, place, source) {
         const prev = this._location;
+        // ~1 km jitter threshold: ignore GPS noise without missing a real move.
         const moved = !prev ||
             Math.abs(prev.lat - lat) > 0.01 ||
             Math.abs(prev.lon - lon) > 0.01;
@@ -712,6 +758,12 @@ class RegenschirmSection extends St.Button {
         this._fetchSnapshot();
     }
 
+    /**
+     * Requests a fresh WidgetSnapshot over D-Bus. On error the last good
+     * snapshot stays visible and retry happens sooner than the full TTL. A
+     * config/place change during the request bumps `_fetchGen` (reply dropped)
+     * or sets `refreshPending` so the new settings are fetched next.
+     */
     async _fetchSnapshot() {
         if (this._destroyed || !this._location)
             return;
@@ -759,6 +811,11 @@ class RegenschirmSection extends St.Button {
         }
     }
 
+    /**
+     * Projects the cached snapshot + config + location into the St UI using
+     * `weatherLogic.js` for all formatting. Nowcasts are hidden when older
+     * than NOWCAST_MAX_AGE_MS so stale rain/storm text is not shown as live.
+     */
     _render() {
         if (this._destroyed)
             return;
@@ -1015,6 +1072,11 @@ class RegenschirmSection extends St.Button {
     }
 });
 
+/**
+ * Extension lifecycle: hide GNOME's built-in WeatherSection and insert the
+ * Regenschirm actor in its place. disable() restores the built-in widget and
+ * destroy() on the actor releases timers, monitors, GeoClue and D-Bus calls.
+ */
 export default class RegenschirmExtension extends Extension {
     enable() {
         const dateMenu = Main.panel.statusArea.dateMenu;

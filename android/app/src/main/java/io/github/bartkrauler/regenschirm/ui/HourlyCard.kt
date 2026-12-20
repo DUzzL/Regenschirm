@@ -1,3 +1,9 @@
+/**
+ * 48-hour chart card with Weather/Wind toggle, tap or long-press scrubbing
+ * to pin an hour and show its core-generated summary. The canvas mirrors the
+ * GNOME hourly graph (day/night wash, temperature curve, wind arrows,
+ * precipitation bars, "now" marker); summaries/tangents come from the core.
+ */
 package io.github.bartkrauler.regenschirm.ui
 
 import androidx.compose.foundation.Canvas

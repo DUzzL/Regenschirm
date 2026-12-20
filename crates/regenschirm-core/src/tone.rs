@@ -14,6 +14,8 @@ pub const RED: &str = "tint-red";
 pub const VIOLET: &str = "tint-violet";
 pub const BLUE: &str = "tint-blue-2";
 
+// Thresholds use the app's canonical input units: km/h, metres, percent, °C,
+// mm/h, minutes of sunshine per hour, and µg/m³ for pollutants.
 pub const WIND_LIMITS: [f64; 3] = [20.0, 39.0, 62.0];
 pub const VISIBILITY_LIMITS: [f64; 3] = [10_000.0, 4_000.0, 1_000.0];
 pub const HUMIDITY_COMFORT: [f64; 2] = [30.0, 70.0];

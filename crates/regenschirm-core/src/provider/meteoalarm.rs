@@ -9,6 +9,19 @@
 //! the large feeds); the Atom entry already has everything shown here.
 //!
 //! The OGC EDR API is not used: its access control requires an API key.
+//!
+//! Caching and filtering:
+//! - HTTP responses go through `provider::http_cache` (revalidating GET
+//!   honouring `Expires`/`Last-Modified`); the raw country feed is persisted
+//!   in the offline `Cache` as `meteoalarm_feed_<ISO>` with its fetch or
+//!   revalidation timestamp via `save_feed_if_newer`;
+//! - alerts and map areas are always filtered at the requested point:
+//!   inline CAP polygons win, otherwise `EMMA_ID` codes are resolved with
+//!   the offline `emma` outlines. Cached feeds are re-filtered on read, so
+//!   small GPS moves keep warnings without refetching;
+//! - feed entries are grouped by `(CAP identifier, title)` per area and then
+//!   merged by CAP identifier for the list row (see `groups_from_feed` and
+//!   `merged_groups`).
 
 use crate::api::{Alert, AlertSource, AlertsResponse, ApiResult, parse_ts};
 use crate::cache::Cache;
@@ -23,6 +36,8 @@ const BODY_LIMIT: u64 = 16 * 1024 * 1024;
 const FEED_CACHE_PREFIX: &str = "meteoalarm_feed_";
 
 /// ISO 3166-1 alpha-2 -> MeteoAlarm feed slug (feeds.meteoalarm.org list).
+/// Also drives `capabilities_for` warning availability and
+/// `time::place_offset`; non-member countries (e.g. GL, US) return `None`.
 pub(crate) fn feed_slug(iso: &str) -> Option<&'static str> {
     Some(match iso {
         "AD" => "andorra",
@@ -68,11 +83,15 @@ pub(crate) fn feed_slug(iso: &str) -> Option<&'static str> {
     })
 }
 
+/// Resolve `(iso, feed slug)` for a point via the offline country rings;
+/// `None` outside MeteoAlarm feed coverage.
 fn feed_for(lat: f64, lon: f64) -> Option<(&'static str, &'static str)> {
     let iso = crate::provider::geo::country_code(lat, lon)?;
     feed_slug(iso).map(|slug| (iso, slug))
 }
 
+/// Fetch through the revalidating HTTP cache; `fetched_at` is the last network
+/// fetch or 304 revalidation time for the offline feed cache.
 fn fetch_origin(slug: &str) -> ApiResult<crate::provider::http_cache::FetchedBody> {
     crate::provider::http_cache::revalidating_get_with_origin(&format!("{FEED_BASE}{slug}"), BODY_LIMIT)
 }
@@ -104,12 +123,15 @@ pub(crate) fn country_offset(iso: &str, lon: f64, utc: DateTime<Utc>) -> FixedOf
         .unwrap_or_else(|| FixedOffset::east_opt(0).expect("UTC"))
 }
 
+/// Convert a CAP UTC timestamp to the country's local wall clock; invalid
+/// timestamps are dropped.
 fn local_stamp(ts: &str, iso: &str, lon: f64) -> Option<String> {
     let parsed = parse_ts(ts)?;
     let utc = parsed.with_timezone(&Utc);
     Some(utc.with_timezone(&country_offset(iso, lon, utc)).to_rfc3339())
 }
 
+/// Map CAP severity names to canonical ranks; anything unknown is `minor`.
 fn severity_from_cap(cap: &str) -> &'static str {
     match cap.to_ascii_lowercase().as_str() {
         "extreme" => "extreme",
@@ -119,6 +141,8 @@ fn severity_from_cap(cap: &str) -> &'static str {
     }
 }
 
+/// Earliest of two onset stamps when both parse; keeps the existing value on
+/// malformed input or when one side is missing.
 fn earlier(a: Option<String>, b: Option<String>) -> Option<String> {
     match (a, b) {
         (Some(a), Some(b)) => match (parse_ts(&a), parse_ts(&b)) {
@@ -129,6 +153,8 @@ fn earlier(a: Option<String>, b: Option<String>) -> Option<String> {
     }
 }
 
+/// Latest of two expiry stamps when both parse; keeps the existing value on
+/// malformed input or when one side is missing.
 fn later(a: Option<String>, b: Option<String>) -> Option<String> {
     match (a, b) {
         (Some(a), Some(b)) => match (parse_ts(&a), parse_ts(&b)) {
@@ -143,6 +169,9 @@ fn entries(xml: &str) -> Vec<&str> {
     crate::provider::xml::blocks(xml, "<entry>", "</entry>")
 }
 
+/// Parse a CAP `lat,lon ...` polygon into a `WarningPoly`; fewer than three
+/// points is rejected. Bbox order matches `WarningPoly`: `(min_lat, max_lat,
+/// min_lon, max_lon)`.
 pub(crate) fn parse_polygon(raw: &str) -> Option<WarningPoly> {
     let ring = crate::provider::xml::polygon_ring(raw);
     if ring.len() < 3 {
@@ -159,6 +188,9 @@ pub(crate) fn parse_polygon(raw: &str) -> Option<WarningPoly> {
     Some(WarningPoly { bbox: (min_lat, max_lat, min_lon, max_lon), rings: vec![ring] })
 }
 
+/// One raw Atom entry before area grouping; `is_actual` drops non-Actual
+/// messages (e.g. test or exercise) and `is_cancel` marks CAP `Cancel`
+/// messages.
 struct Entry {
     identifier: String,
     event: String,
@@ -174,6 +206,10 @@ struct Entry {
     is_actual: bool,
 }
 
+/// Only single-warning CAP links on the MeteoAlarm host are accepted:
+/// `https://feeds.meteoalarm.org/api/v1/warnings/feeds-<slug>/<id>`.
+/// Country feed URLs, other hosts and arbitrary paths are rejected so a
+/// remote feed cannot inject phishing links or unexpected requests.
 fn warning_cap_url(url: &str) -> bool {
     const BASE: &str = "https://feeds.meteoalarm.org";
     if !crate::provider::trusted_provider_url(BASE, url) {
@@ -189,6 +225,8 @@ fn warning_cap_url(url: &str) -> bool {
     feed.starts_with("feeds-") && feed.len() > "feeds-".len() && !id.is_empty()
 }
 
+/// First `application/cap+xml` link in an entry whose href passes
+/// `warning_cap_url`, with XML entities unescaped.
 fn entry_url(entry: &str) -> Option<String> {
     let mut rest = entry;
     while let Some(index) = rest.find("application/cap+xml") {
@@ -219,7 +257,8 @@ fn push_unique(out: &mut Vec<String>, code: &str) {
 
 /// EMMA_ID codes of an entry: from `cap:geocode` blocks and from the
 /// `meteoalarm.org?geocode=EMMA_ID:FR035` link (feeds that publish NUTS,
-/// FIPS or other codes still name the EMMA_ID there).
+/// FIPS or other codes still name the EMMA_ID there). Order is preserved
+/// and duplicates are removed.
 fn entry_emma_ids(entry: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut rest = entry;
@@ -249,6 +288,8 @@ fn entry_emma_ids(entry: &str) -> Vec<String> {
     out
 }
 
+/// Parse all Atom entries; entries without an identifier are skipped, a
+/// missing status counts as Actual, and missing severity defaults to minor.
 fn entries_parsed(xml: &str) -> Vec<Entry> {
     let mut out = Vec::new();
     for entry in entries(xml) {
@@ -284,6 +325,8 @@ fn entries_parsed(xml: &str) -> Vec<Entry> {
     out
 }
 
+/// Area-level warning after grouping entries that share CAP identifier and
+/// title, with combined intervals, areas, polygons and EMMA codes.
 struct Group {
     identifier: String,
     event: String,
@@ -299,8 +342,11 @@ struct Group {
 }
 
 /// Group feed entries by CAP identifier and title (one group per warning
-/// area). Inline polygons win over EMMA_ID outlines for the same group, so
-/// list and map use the same authoritative geometry.
+/// area). Non-Actual entries are dropped; severity is the maximum, onset the
+/// earliest and expiry the latest across the group, areas and EMMA codes are
+/// deduplicated, and EMMA codes are restricted to the feed's country `iso`.
+/// Inline polygons win over EMMA_ID outlines for the same group, so list and
+/// map use the same authoritative geometry.
 fn groups_from_feed(xml: &str, iso: &str) -> Vec<Group> {
     let mut map: BTreeMap<(String, String), Group> = BTreeMap::new();
     for entry in entries_parsed(xml) {
@@ -353,6 +399,8 @@ fn groups_from_feed(xml: &str, iso: &str) -> Vec<Group> {
     map.into_values().collect()
 }
 
+/// Point match for one area group: inline CAP polygons are authoritative
+/// when present, otherwise the point's EMMA codes must overlap the group's.
 fn group_matches(group: &Group, codes: &[&str], lat: f64, lon: f64) -> bool {
     if !group.inline_polygons.is_empty() {
         return crate::warning_map::point_in_polys(lat, lon, &group.inline_polygons);
@@ -360,6 +408,9 @@ fn group_matches(group: &Group, codes: &[&str], lat: f64, lon: f64) -> bool {
     group.emma_ids.iter().any(|id| codes.iter().any(|code| code == id))
 }
 
+/// Simplified EMMA region outlines for map rendering; each outer ring
+/// determines the bbox and all rings (outer plus holes) are copied into the
+/// `WarningPoly`.
 fn region_polys(region: &emma::Region) -> Vec<WarningPoly> {
     region
         .polys
@@ -382,6 +433,8 @@ fn region_polys(region: &emma::Region) -> Vec<WarningPoly> {
         .collect()
 }
 
+/// Map polygons for one area group: inline CAP polygons win; otherwise
+/// resolve EMMA_ID codes to simplified outlines, restricted to country `iso`.
 fn group_polygons(group: &Group, iso: &str) -> Vec<WarningPoly> {
     if !group.inline_polygons.is_empty() {
         return group.inline_polygons.clone();
@@ -395,6 +448,7 @@ fn group_polygons(group: &Group, iso: &str) -> Vec<WarningPoly> {
         .collect()
 }
 
+/// List-row warning merged from all area groups sharing a CAP identifier.
 struct Merged {
     event: String,
     title: String,
@@ -480,6 +534,8 @@ fn alerts_from_feed(xml: &str, iso: &str, lat: f64, lon: f64) -> Vec<Alert> {
             description_en: None,
             instruction_de: None,
             instruction_en: None,
+            // `AlertSource::Dwd` marks a non-civil warning (see `alerts::is_civil`);
+            // the visible source label comes from `alert_source_label` below.
             source: AlertSource::Dwd,
             is_civil: Some(false),
             alert_source_label: Some("MeteoAlarm".to_string()),
@@ -492,6 +548,8 @@ fn alerts_from_feed(xml: &str, iso: &str, lat: f64, lon: f64) -> Vec<Alert> {
         .collect()
 }
 
+/// Fetch the country feed and filter it to the point; places without feed
+/// coverage return an empty alert list, not an error.
 pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
     let Some((iso, slug)) = feed_for(lat, lon) else {
         return Ok(empty_alerts());
@@ -505,6 +563,10 @@ fn feed_cache_key(iso: &str) -> String {
     format!("{FEED_CACHE_PREFIX}{iso}")
 }
 
+/// Persist the raw country feed only when its fetch/revalidation timestamp is
+/// newer than the last one written by this process. Fresh in-memory cache hits
+/// keep the old `fetched_at`, so they do not cause redundant writes, and a
+/// slower parallel caller cannot overwrite a newer body with an older one.
 fn save_feed_if_newer(cache: &Cache, iso: &str, fetched_at: SystemTime, body: &str) {
     use std::collections::HashMap;
     use std::path::PathBuf;
@@ -521,6 +583,8 @@ fn save_feed_if_newer(cache: &Cache, iso: &str, fetched_at: SystemTime, body: &s
     guard.insert(key, fetched_at);
 }
 
+/// Fetch alerts and persist the raw country feed (if newer) before
+/// filtering at the current point, so offline reads can re-filter later.
 pub(crate) fn alerts_cached(cache: &Cache, lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
     let Some((iso, slug)) = feed_for(lat, lon) else {
         return Ok(empty_alerts());
@@ -531,6 +595,8 @@ pub(crate) fn alerts_cached(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Aler
     Ok(AlertsResponse { alerts, location: None, civil_failed: false })
 }
 
+/// Load the persisted raw country feed within `max_age_secs` and filter it
+/// at the current point; returns the answer and the feed's save timestamp.
 pub(crate) fn cached_alerts(
     cache: &Cache, lat: f64, lon: f64, max_age_secs: i64,
 ) -> Option<(AlertsResponse, SystemTime)> {
@@ -541,7 +607,11 @@ pub(crate) fn cached_alerts(
 }
 
 /// Map polygons for the whole feed: inline polygons when present, otherwise
-/// the EMMA_ID region outlines. Each area group keeps its own popup headline.
+/// the EMMA_ID region outlines. Cancelled and expired groups are dropped;
+/// each area group keeps its own popup headline. Areas using EMMA outlines
+/// carry `hit_iso`/`hit_emma_ids` so `WarningMap::hit_test_at` resolves the
+/// exact point region codes instead of using simplified outlines. Areas are
+/// sorted by severity rank.
 fn warning_map_from_feed(
     xml: &str, iso: &str, lon: f64, now: DateTime<Utc>,
 ) -> Vec<WarningArea> {
@@ -589,6 +659,8 @@ fn warning_map_from_feed(
     areas
 }
 
+/// Warning map areas for the country feed covering the point; no feed
+/// coverage yields an empty map.
 pub fn warning_map(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningMap> {
     let Some((iso, slug)) = feed_for(lat, lon) else {
         return Ok(WarningMap::default());

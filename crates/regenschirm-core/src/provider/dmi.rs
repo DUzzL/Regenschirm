@@ -1,7 +1,10 @@
-//! Danish Meteorological Institute client (opendataapi.dmi.dk, keyless
-//! since 2025-12-02): HARMONIE forecasts via OGC EDR CoverageJSON,
-//! MetObs station observations, lightning strikes and ClimateData
-//! daily history. Radar is intentionally not served (HDF5 only).
+//! Danish Meteorological Institute (DMI) client (opendataapi.dmi.dk, keyless
+//! since 2025-12-02).
+//!
+//! Supplies HARMONIE forecasts via OGC EDR CoverageJSON, MetObs station
+//! observations, lightning strikes and ClimateData daily history. Radar is
+//! intentionally not served (HDF5 only). Longitudes west of 20°W switch to the
+//! west-domain `harmonie_ig_sf` collection; otherwise `harmonie_dini_sf`.
 
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
@@ -30,6 +33,9 @@ const FORECAST_PARAMS: &[&str] = &[
     "fraction-of-cloud-cover",
 ];
 
+/// Pick the HARMONIE EDR collection: far-west longitudes (< -20°) use the
+/// `harmonie_ig_sf` domain, the default North Atlantic/Danish domain uses
+/// `harmonie_dini_sf`.
 fn collection_for(_lat: f64, lon: f64) -> &'static str {
     if lon < -20.0 {
         "harmonie_ig_sf"
@@ -39,6 +45,8 @@ fn collection_for(_lat: f64, lon: f64) -> &'static str {
 }
 
 fn fetch_forecast(lat: f64, lon: f64) -> ApiResult<CovResp> {
+    // Start one hour back on a whole-hour boundary so the current hour is
+    // present, and request 61 h to cover the near-term horizon.
     let now = Utc::now();
     let start = now - Duration::hours(1);
     let start = {
@@ -75,12 +83,16 @@ fn hourly_precipitation(cumulative: &[Option<f64>]) -> Vec<Option<f64>> {
                 }
                 prev = Some(current);
             }
+            // A gap breaks the running-total chain: never difference across it.
             None => prev = None,
         }
     }
     out
 }
 
+/// CoverageJSON ranges are aligned with the `t` axis. DMI uses Kelvin for
+/// temperature, fractions (0..1) for cloud cover, and m/s for wind; convert
+/// them to the Regenschirm units (C, %, km/h).
 fn records_from_cov(resp: &CovResp, lat: f64, lon: f64) -> Vec<WeatherRecord> {
     let times = &resp.domain.axes.t.values;
     let temp = cov_series(resp, "temperature-2m");
@@ -148,6 +160,9 @@ struct ObsProps {
     station_id: String,
 }
 
+/// Fetch the latest-hour observations for one parameter in a ±0.5° box.
+/// HTTP errors return an empty list so one missing parameter does not fail
+/// the whole current-weather response.
 fn obs_latest(lat: f64, lon: f64, param: &str) -> Vec<ObsFeature> {
     let resp: ObsResp = match get_json_url_limited(
         &format!("{BASE}/v2/metObs/collections/observation/items"),
@@ -177,6 +192,8 @@ fn obs_station_values(lat: f64, lon: f64, param: &str) -> HashMap<String, ObsSta
     newest_per_station(obs_latest(lat, lon, param))
 }
 
+/// Keep the newest reading per station; ISO-8601 `observed` strings compare
+/// lexicographically, so no timestamp parsing is needed.
 fn newest_per_station(feats: Vec<ObsFeature>) -> HashMap<String, ObsStation> {
     let mut newest: HashMap<String, ObsStation> = HashMap::new();
     for f in feats {
@@ -229,6 +246,8 @@ fn pick_station(
     })
 }
 
+/// In-process station-id -> name map (cleared at 128 entries) to avoid a
+/// second station-metadata request on every current-weather call.
 static STATION_NAME_CACHE: OnceLock<Mutex<std::collections::HashMap<String, String>>> = OnceLock::new();
 
 fn station_name(lat: f64, lon: f64, station_id: &str) -> Option<String> {
@@ -260,6 +279,8 @@ fn station_name(lat: f64, lon: f64, station_id: &str) -> Option<String> {
 }
 
 pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
+    // One MetObs query per parameter, fetched in parallel; indices below map
+    // into this array (`val(i)`).
     let params = [
         "temp_dry", "temp_dew", "humidity", "pressure_at_sea",
         "wind_speed", "wind_dir", "wind_gust_past10min",
@@ -336,6 +357,8 @@ struct LightningResp {
     features: Vec<serde_json::Value>,
 }
 
+/// Bucket recent lightning strikes by 10-minute epoch for the shared storm
+/// layer; the feed returns one feature per strike.
 fn parse_lightning(strikes: &[serde_json::Value], now: DateTime<Utc>) -> StormData {
     let mut cells: BTreeMap<i64, Vec<StormCell>> = BTreeMap::new();
     for f in strikes {
@@ -344,6 +367,7 @@ fn parse_lightning(strikes: &[serde_json::Value], now: DateTime<Utc>) -> StormDa
         let Some(obs) = f.get("properties").and_then(|p| p.get("observed")).and_then(|v| v.as_str()) else { continue };
         let Some(ts) = crate::api::parse_ts(obs) else { continue };
         let ts_utc = ts.with_timezone(&Utc);
+        // Ignore stale strikes and ones from the future (clock skew).
         if ts_utc < now - Duration::minutes(130) || ts_utc > now + Duration::minutes(5) {
             continue;
         }
@@ -353,6 +377,8 @@ fn parse_lightning(strikes: &[serde_json::Value], now: DateTime<Utc>) -> StormDa
     StormData::from_parts(cells, BTreeMap::new())
 }
 
+/// `radius` is a degree box around the point; DMI caps a single response at
+/// 10,000 strikes, so the wider (`storms`) view only covers ~2.5°.
 fn fetch_lightning(lat: f64, lon: f64, now: DateTime<Utc>, radius: f64) -> ApiResult<StormData> {
     let since = now - Duration::minutes(130);
     let fmt = |t: DateTime<Utc>| t.format("%Y-%m-%dT%H:%M:%SZ").to_string();
@@ -379,6 +405,8 @@ pub fn storms_local(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<StormDa
 // ---- ClimateData daily history ----
 
 pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherResponse>> {
+    // Query one whole UTC day; DMI's daily climate records are stamped per
+    // station day, so a [date, date+1) window avoids pulling the next day.
     let next = NaiveDate::parse_from_str(date, "%Y-%m-%d")
         .map(|d| (d + chrono::Duration::days(1)).to_string())
         .unwrap_or_else(|_| date.to_string());
@@ -395,9 +423,12 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
     Ok(parse_climate_day(&resp, lat, lon, date))
 }
 
+/// ClimateData returns one feature per station/parameter; regroup by station,
+/// pick the nearest station with a mean temperature, and synthesise three
+/// local-time records (03:00 min, 12:00 mean + sunshine, 15:00 max + precip)
+/// so the shared daily aggregator can rebuild the day.
 fn parse_climate_day(resp: &serde_json::Value, lat: f64, lon: f64, date: &str) -> Option<WeatherResponse> {
     let features = resp.get("features").and_then(|f| f.as_array()).cloned().unwrap_or_default();
-    // Group values by station, pick nearest station with a mean temp.
     let mut by_station: HashMap<String, (f64, f64, HashMap<String, f64>)> = HashMap::new();
     for f in &features {
         let p = f.get("properties").cloned().unwrap_or(serde_json::Value::Null);
@@ -433,6 +464,7 @@ fn parse_climate_day(resp: &serde_json::Value, lat: f64, lon: f64, date: &str) -
     Some(WeatherResponse {
         weather: vec![
             rec(3, m.get("min_temp").copied(), None, None),
+            // `bright_sunshine` is in hours; the shared field wants minutes.
             rec(12, m.get("mean_temp").copied(), None, m.get("bright_sunshine").map(|h| h * 60.0)),
             rec(15, m.get("max_temp_w_date").or_else(|| m.get("mean_daily_max_temp")).copied(),
                 m.get("acc_precip").copied(), None),

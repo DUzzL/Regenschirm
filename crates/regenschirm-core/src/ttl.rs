@@ -1,4 +1,6 @@
 //! Cache TTLs per data source and the small time helpers the dashboards share.
+//! TTLs compare wall-clock `SystemTime`; `retry_after` backdates a timestamp
+//! to force an earlier retry without a separate failure flag.
 
 use chrono::{DateTime, TimeZone};
 use std::time::SystemTime;

@@ -1,3 +1,8 @@
+/**
+ * CPU bitmap rendering for phone widgets (no Compose/Glance here): the round
+ * radar scope layers and the AQI gauge. Layers stay separate so [RadarWidget]
+ * can animate rain frames without re-rendering the static scope.
+ */
 package io.github.bartkrauler.regenschirm
 
 import android.graphics.Bitmap

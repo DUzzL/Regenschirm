@@ -1,5 +1,10 @@
 //! Pure alert filtering, severity ranking and validity labels, plus the
 //! combined DWD + civil-protection alert fetch.
+//!
+//! DWD alerts come from Bright Sky; civil warnings (NINA/KATWARN/BIWAPP/LHP/
+//! police) are merged from `nina` when the DWD place carries a Warncell. If
+//! the civil endpoint fails, the DWD answer is still returned and
+//! `civil_failed` is set so notification dedup keeps its seen keys.
 
 use crate::api::{self, Alert, AlertSource, AlertsResponse, ApiResult};
 use crate::i18n::{tr, tr_fmt};
@@ -29,6 +34,8 @@ pub fn fetch_combined(lat: f64, lon: f64, tz: &str) -> ApiResult<AlertsResponse>
     Ok(resp)
 }
 
+/// Whether an alert comes from civil protection. Older/cached alerts carry no
+/// explicit flag, so anything that is not DWD counts as civil.
 pub fn is_civil(a: &Alert) -> bool {
     a.is_civil.unwrap_or(a.source != AlertSource::Dwd)
 }

@@ -1,3 +1,11 @@
+//! Linux GTK4/libadwaita application entry point.
+//!
+//! Startup order matters: stage the dev GSettings schema before the first
+//! settings read, resolve `language` and call `i18n::init` before GTK/gettext
+//! initialisation, then dispatch the headless `--search-provider` D-Bus helper
+//! before constructing the GUI application. `--background` is the autostart
+//! path (hidden process, gated by `notifications_enabled()`).
+
 mod air;
 mod api;
 mod background;
@@ -35,11 +43,15 @@ fn main() -> glib::ExitCode {
     let language = Settings::new().string("language");
     i18n::init(&language);
 
+    // Headless D-Bus search provider/widget data helper: runs without GTK and
+    // returns before the GUI application is constructed.
     if std::env::args().any(|a| a == "--search-provider") {
         let code = search_provider::run();
         std::process::exit(if code == glib::ExitCode::SUCCESS { 0 } else { 1 });
     }
 
+    // Autostart launches with --background: stay hidden and exit immediately
+    // when notifications are off (stale autostart entry).
     let background_mode = std::env::args().any(|a| a == "--background");
     let settings = Settings::new();
     // A stale autostart entry must not keep a hidden process alive.
@@ -67,6 +79,7 @@ fn main() -> glib::ExitCode {
         std::ops::ControlFlow::Continue(())
     });
 
+    // Default action target for background notifications (`app.show`).
     let show = gio::SimpleAction::new("show", None);
     show.connect_activate({
         let app = app.clone();
@@ -85,7 +98,8 @@ fn main() -> glib::ExitCode {
     app.set_accels_for_action("win.refresh", &["<Control>r", "F5"]);
 
     // Autostart launches the app hidden; the first activation belongs to that
-    // launch and must not open a window. The next one (app icon) does.
+    // launch and must not open a window. The next one (app icon or notification
+    // `app.show`) does.
     let skip_first = Rc::new(Cell::new(background_mode));
     app.connect_activate({
         let skip_first = skip_first.clone();

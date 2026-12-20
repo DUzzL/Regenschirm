@@ -1,3 +1,10 @@
+/**
+ * Radar/weather map card built on MapLibre + OpenFreeMap (no Google Maps or
+ * Play Services). Frames, warning/storms GeoJSON and the satellite image come
+ * from the Rust core; this file turns them into MapLibre image/GeoJSON layers
+ * and playback controls. Theme flips recreate the map with the bright/fiord
+ * style; frame bitmaps are cached and FFI/decoding stays off the main thread.
+ */
 package io.github.bartkrauler.regenschirm.ui
 
 import android.content.Context
@@ -147,6 +154,8 @@ private var mapLibreInitialized = false
 
 private val mapLibreLock = Any()
 
+// MapLibre must be initialized once per process; a descriptive User-Agent is
+// required by OpenFreeMap/OSM and the 20 MB cache backs map tiles and styles.
 private fun initMapLibre(context: Context) {
     synchronized(mapLibreLock) {
         if (mapLibreInitialized) return
@@ -1299,6 +1308,7 @@ private fun setupLayers(style: Style, context: Context, centerLat: Double?, cent
     }
 }
 
+/** Earliest warning expiry in the core GeoJSON, used to rebuild the overlay locally without refetching. */
 internal fun earliestWarningExpiryMillis(geoJson: String): Long? =
     Regex("\"expires\":\"([^\"]+)\"")
         .findAll(geoJson)

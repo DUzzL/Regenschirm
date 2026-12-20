@@ -145,6 +145,8 @@ fn assemble_alerts(items: Vec<DashboardItem>, details: Vec<Option<Warning>>) -> 
         .collect()
 }
 
+/// Drop unsafe ids (URL path injection) and DWD items, which are already
+/// supplied by Bright Sky.
 fn usable_items(items: Vec<DashboardItem>) -> Vec<DashboardItem> {
     items.into_iter()
         .filter(|item| is_safe_warning_id(&item.id) && !is_dwd(item))
@@ -167,6 +169,8 @@ fn source_for(provider: Option<&str>) -> AlertSource {
     }
 }
 
+/// Stable positive i64 id for an external warning id, used where `Alert.id`
+/// needs an integer; `external_id` keeps the original string for dedup.
 fn fnv1a_i64(input: &str) -> i64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in input.bytes() {
@@ -180,6 +184,8 @@ fn alert_from(item: &DashboardItem, detail: Option<&Warning>) -> Option<Alert> {
     if !is_safe_warning_id(&item.id) {
         return None;
     }
+    // Prefer CAP detail (per-language blocks); fall back to the dashboard item
+    // when the detail request was skipped by the cap or failed.
     let infos = detail.map(|d| d.info.as_slice()).unwrap_or_default();
     let de = infos
         .iter()
@@ -194,6 +200,8 @@ fn alert_from(item: &DashboardItem, detail: Option<&Warning>) -> Option<Alert> {
     let msg_type = detail
         .and_then(|d| d.msg_type.clone())
         .or_else(|| item.msg_type());
+    // Providers signal cancellations three ways: msgType Cancel, CAP response
+    // AllClear, or a German "Entwarnung" headline.
     let response_clear = infos.iter().any(|info| {
         info.response_type
             .iter()
@@ -289,6 +297,8 @@ struct DashboardItem {
     i18n_title: Option<I18nTitle>,
 }
 
+// Dashboard items carry fields either under `payload.data` or at the top
+// level depending on provider/version; prefer the nested copy, then fall back.
 impl DashboardItem {
     fn data(&self) -> Option<&DashboardData> {
         self.payload.as_ref()?.data.as_ref()

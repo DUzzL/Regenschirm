@@ -1,3 +1,6 @@
+//! Shared provider-infrastructure tests: routing/capabilities, attribution,
+//! response merging, local-time handling and the HTTP body cache.
+
 use super::fetch::{MarkFallback, merge_horizon_extension, with_open_meteo_fallback};
 use super::http_cache::{prune_body_cache, CachedBody, MAX_BODY_CACHE_ENTRIES};
 use super::time::dwd_day_window;
@@ -170,6 +173,8 @@ fn map_ordered_keeps_order_with_limited_workers() {
 
 #[test]
 fn provider_urls_and_ids_are_restricted() {
+    // Provider-supplied URLs/ids are interpolated into requests; reject other
+    // hosts, schemes, traversal and backslash tricks (or unsafe path ids).
     assert!(trusted_provider_url(BASE_NWS, "https://api.weather.gov/gridpoints/OKX/1,2"));
     assert!(!trusted_provider_url(BASE_NWS, "https://evil.example/gridpoints"));
     assert!(!trusted_provider_url(BASE_NWS, "http://api.weather.gov/gridpoints"));
@@ -355,6 +360,8 @@ fn cross_provider_extras_are_credited_only_when_used() {
 
 #[test]
 fn warning_region_changes_follow_borders_but_ignore_drift() {
+    // Tiny GPS drift stays in the same warning region; the other pairs cross
+    // a regional boundary and must trigger a warning refresh.
     assert!(!warning_region_changed(41.90280, 12.49640, 41.90286, 12.49640));
     assert!(warning_region_changed(42.612, 11.734, 42.614, 11.726));
     assert!(warning_region_changed(47.663, 9.175, 47.646, 9.178));
@@ -403,6 +410,9 @@ fn ireland_and_poland_capabilities_and_attribution() {
 
 #[test]
 fn phase2_provider_capabilities_and_attribution() {
+    // Phase tests pin routing, capability flags and attribution per onboarding
+    // batch (phase2: LHMT, MeteoLux, HKO, NEA; phase3: CHMI, DHMZ, ARSO, IMO;
+    // phase4: RMI, Ilmateenistus, ANM, DPC).
     let lt = capabilities_for(54.687, 25.283);
     assert_eq!(resolve(54.687, 25.283), ProviderId::Lhmt);
     assert!(lt.station && lt.history && lt.warnings && lt.warning_map);
@@ -699,6 +709,7 @@ fn local_offsets_follow_winter_and_summer() {
     assert_eq!(offset(ProviderId::Fmi, 60.2, 24.9, summer), 3);
     assert_eq!(offset(ProviderId::Dmi, 55.7, 12.6, winter), 1);
     assert_eq!(offset(ProviderId::Dmi, 55.7, 12.6, summer), 2);
+    // Greenland and Hawaii have no DST; Alaska follows US DST rules.
     assert_eq!(offset(ProviderId::Dmi, 64.2, -51.7, winter), -2);
     assert_eq!(offset(ProviderId::Dmi, 64.2, -51.7, summer), -2);
     assert_eq!(offset(ProviderId::Eccc, 43.7, -79.4, winter), -5);

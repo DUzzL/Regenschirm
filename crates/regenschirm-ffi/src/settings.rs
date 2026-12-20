@@ -1,7 +1,16 @@
 //! App settings record crossing the FFI boundary.
+//!
+//! Mirrors `regenschirm_core::settings::AppSettings` field for field; the two
+//! exhaustive `From` impls below make an added core field a compile error here.
+//! Enum-like preferences travel as core keys (unit/language/severity strings),
+//! `saved_locations` is core JSON, and the `notified_*`/`last_*` fields are
+//! persisted notification bookkeeping passed in and returned by the Android
+//! worker, not user-visible preferences.
 
 use regenschirm_core::settings::AppSettings;
 
+/// Plain UniFFI record (strings/numbers/bools only) so Kotlin can persist it
+/// in DataStore and pass it back on each worker/widget call.
 #[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiAppSettings {
     pub location_mode: String,
@@ -41,6 +50,9 @@ pub struct FfiAppSettings {
     pub last_aurora_notify: i64,
 }
 
+/// Boundary conversion: Kotlin sends a complete snapshot back, so values are
+/// taken as-is without validation here; unknown enum keys are interpreted by
+/// core consumers.
 impl From<FfiAppSettings> for AppSettings {
     fn from(s: FfiAppSettings) -> Self {
         AppSettings {

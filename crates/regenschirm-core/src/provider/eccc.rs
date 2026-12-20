@@ -1,10 +1,13 @@
-//! Environment and Climate Change Canada client (MSC GeoMet OGC API):
-//! Citypage weather (current + hourly + 7-day half-day periods), weather
-//! alerts with polygons, climate-daily history and GeoMet-WMS radar
-//! (past composite + extrapolation nowcast).
+//! Environment and Climate Change Canada client (MSC GeoMet OGC API).
+//!
+//! Supplies Citypage weather (current + hourly + 7-day half-day periods),
+//! weather alerts with polygons, climate-daily history and GeoMet-WMS radar
+//! (past composite + extrapolation nowcast). GeoMet wraps text and numbers in
+//! bilingual `{en, fr}` objects (or flat `_en`/`_fr` fields on alerts) and
+//! follows the UI language. Citypage responses are cached per 0.01° point.
 //!
 //! shortcut: daily periods carry no timestamps, so synthetic records are
-//! placed at 15:00/23:00 UTC of the derived calendar date.
+//! placed at 15:00/23:00 local time of the derived calendar date.
 
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
@@ -32,6 +35,8 @@ fn eccc_fr() -> bool {
     matches!(crate::i18n::lang(), crate::i18n::Lang::Fr)
 }
 
+/// Extract text from a GeoMet value: plain string/number or a `{en, fr}`
+/// object, preferring the requested language and falling back to English.
 fn txt_lang(v: &Value, fr: bool) -> Option<String> {
     match v {
         Value::String(s) => Some(s.clone()),
@@ -46,6 +51,8 @@ fn txt_lang(v: &Value, fr: bool) -> Option<String> {
     }
 }
 
+/// Numeric counterpart of `txt_lang`: accepts number, numeric string, or a
+/// `{en, fr}` wrapper with English fallback.
 fn num_lang(v: &Value, fr: bool) -> Option<f64> {
     match v {
         Value::Number(n) => n.as_f64(),
@@ -68,6 +75,8 @@ fn en_f64(v: &Value) -> Option<f64> {
     num_lang(v, eccc_fr())
 }
 
+/// Alerts use flat `{base}_en` / `{base}_fr` properties instead of nested
+/// wrappers; fall back to `_en` when the requested language is absent.
 fn localized_field(p: &Value, base: &str, fr: bool) -> Option<String> {
     let suffix = if fr { "fr" } else { "en" };
     p.get(format!("{base}_{suffix}"))
@@ -96,6 +105,9 @@ fn s_at(v: &Value, path: &[&str]) -> Option<String> {
     en_str(at(v, path)?)
 }
 
+/// Classify English or French forecast/observation text into condition+icon.
+/// French `éclaircie` (sunny interval) contains `clair`; the clear branch
+/// explicitly excludes it and treats it as partly cloudy instead.
 fn icon_from_text(text: &str, day: bool) -> (String, String) {
     let t = text.to_ascii_lowercase();
     let clear = if day { "clear-day" } else { "clear-night" };
@@ -150,6 +162,8 @@ fn is_day_at(ts: &str, lon: f64) -> bool {
 static CITYPAGE_CACHE: OnceLock<Mutex<HashMap<(i64, i64), (Instant, Value)>>> = OnceLock::new();
 const MAX_CITYPAGE_CACHE: usize = 32;
 
+/// Citypage feature nearest to `lat`/`lon` (cached for 10 minutes per 0.01°
+/// grid cell, at most 32 entries).
 fn citypage(lat: f64, lon: f64) -> ApiResult<Value> {
     let key = ((lat * 100.0).round() as i64, (lon * 100.0).round() as i64);
     let cell = CITYPAGE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -214,6 +228,8 @@ fn props(feature: &Value) -> &Value {
 fn current_from_feature(feature: &Value, lat: f64, lon: f64) -> CurrentResponse {
     let p = props(feature);
     let cc = at(p, &["currentConditions"]).cloned().unwrap_or(Value::Null);
+    // currentConditions carries no weather text; use the first hourly
+    // forecast's condition (and its timestamp for day/night) for the icon.
     let hourly0 = at(p, &["hourlyForecastGroup", "hourlyForecasts"])
         .and_then(|v| v.as_array())
         .and_then(|a| a.first().cloned());
@@ -238,6 +254,7 @@ fn current_from_feature(feature: &Value, lat: f64, lon: f64) -> CurrentResponse 
             temperature: f_at(&cc, &["temperature", "value"]),
             dew_point: f_at(&cc, &["dewpoint", "value"]),
             relative_humidity: f_at(&cc, &["relativeHumidity", "value"]),
+            // GeoMet pressure is kPa; Regenschirm stores hPa.
             pressure_msl: f_at(&cc, &["pressure", "value"]).map(|kpa| kpa * 10.0),
             visibility: f_at(&cc, &["visibility", "value"]),
             cloud_cover: None,
@@ -245,6 +262,7 @@ fn current_from_feature(feature: &Value, lat: f64, lon: f64) -> CurrentResponse 
             sunshine_60: None,
             solar_60: None,
             wind_speed_10: f_at(&cc, &["wind", "speed", "value"]),
+            // Prefer the numeric bearing; some sites only give a compass word.
             wind_direction_10: f_at(&cc, &["wind", "direction", "bearing", "value"])
                 .or_else(|| s_at(&cc, &["wind", "direction", "value"]).and_then(|s| compass_deg_pub(&s))),
             wind_gust_speed_10: f_at(&cc, &["wind", "gust", "value"]),
@@ -332,6 +350,8 @@ fn weather_from_feature(feature: &Value, lat: f64, lon: f64) -> Vec<WeatherRecor
                 wind_gust_speed: wind0.and_then(|w| f_at(w, &["gust", "value"])),
             }
         };
+        // Each half-day period becomes a synthetic 15:00 high or 23:00 low
+        // record; a low ends the day so the next high starts the next date.
         for period in periods.iter().skip(skip) {
             if period_temp(period, "high").is_some() {
                 records.push(synth(period, date, 15, period_temp(period, "high")));
@@ -365,6 +385,8 @@ fn uv_from_feature(feature: &Value, lat: f64, lon: f64) -> Option<OfficialUvRepo
     let today_str = hours.first()
         .and_then(|h| local_ts(h))
         .and_then(|t| t.get(..10).map(|s| s.to_string()));
+    // ECCC has no daily UV product here: take the max hourly index per local
+    // calendar date for today, tomorrow and the day after.
     let uv_on = |date: &str| -> Option<u8> {
         hours.iter()
             .filter(|h| local_ts(h).is_some_and(|t| t.starts_with(date)))
@@ -440,6 +462,8 @@ fn fetch_alert_features(lat: f64, lon: f64) -> ApiResult<Vec<Value>> {
     Ok(resp.get("features").and_then(|f| f.as_array()).cloned().unwrap_or_default())
 }
 
+/// Map ECCC risk colours (red/orange/yellow) to Regenschirm severities; if
+/// the colour is missing, fall back to warning/watch wording.
 fn alert_severity(props: &Value) -> &'static str {
     match props.get("risk_colour_en").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase().as_str() {
         "red" => "severe",
@@ -494,7 +518,8 @@ fn alerts_from_features(features: &[Value], lat: f64, lon: f64) -> Vec<crate::ap
     let mut out = Vec::new();
     for f in features {
         let polys = crate::warning_map::geojson_polygons(f);
-        // No polygon means no verifiable area (same rule as MET Norway).
+        // No polygon means no verifiable area; showing such an alert would
+        // leak it to every Canadian location fetched from the ±2° box.
         if polys.is_empty() || !crate::warning_map::point_in_polys(lat, lon, &polys) {
             continue;
         }
@@ -561,7 +586,9 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
         BODY_LIMIT,
     )?;
     let features = resp.get("features").and_then(|f| f.as_array()).cloned().unwrap_or_default();
-    // Group by station (geometry point), pick nearest with a mean temp.
+    // Climate features are station-day rows; pick the nearest station that
+    // reports a mean temperature, then synthesise 03:00/12:00/15:00 local
+    // records for the daily aggregator.
     let mut best: Option<(f64, Value)> = None;
     for f in &features {
         let p = props(f);
@@ -619,6 +646,8 @@ fn wms_url(layer: &str, bbox: (f64, f64, f64, f64), time: DateTime<Utc>) -> Stri
 }
 
 pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    // ECCC composites update every 6 minutes; fetch 20 past frames (2 h) and
+    // 10 extrapolated frames (1 h) in local timestamps.
     let now = Utc::now();
     let floor6 = now - Duration::minutes(now.minute() as i64 % 6) - Duration::seconds(now.second() as i64);
     let mut jobs: Vec<(DateTime<Utc>, &'static str)> = Vec::new();
@@ -684,6 +713,9 @@ fn fetch_frames(
     }).into_iter().flatten().collect()
 }
 
+/// Convert each radar PNG frame to a wet/dry sample (10/0 in the shared
+/// classifier's units) at the requested point and run the shared nowcast
+/// logic over the 6-minute cadence.
 fn nowcast_from_frames(
     frames: &[(String, RadarFrameData)],
     lat: f64,

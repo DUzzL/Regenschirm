@@ -1,4 +1,12 @@
 //! The FFI client object and its internal state.
+//!
+//! `RegenschirmClient` is the single exported stateful UniFFI object. Its
+//! `Mutex<ClientState>` is never held across HTTP or disk-cache I/O: fetch
+//! methods read what they need under `with_state`, run the blocking request
+//! unlocked, then re-acquire the lock and apply the result only if the location
+//! generation (and for forecasts the settings generation) still matches.
+//! Language selection is process-global in core; settings updates apply it via
+//! `apply_lang`.
 
 use crate::helpers::{
     CachedBundle, apply_lang, effective_units, epoch_of, err, floor5, load_bundle,
@@ -37,6 +45,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
+/// Per-client state protected by `RegenschirmClient::state`. Location-scoped
+/// responses are replaced on `set_location`; `fetched` holds fetch/backoff stamps
+/// for `stale_sources`, while `generation`/`settings_generation` stop slow
+/// in-flight requests from applying to a newer location or forecast mode.
 pub(crate) struct ClientState {
     pub(crate) cache: Cache,
     pub(crate) settings: AppSettings,
@@ -100,6 +112,9 @@ impl ClientState {
         self.lat == Some(lat) && self.lon == Some(lon)
     }
 
+    /// Guard for applying async results: coordinates and location generation
+    /// must match what the fetch captured. Forecast-affecting settings are
+    /// checked separately via `settings_generation`.
     pub(crate) fn still_at_gen(&self, lat: f64, lon: f64, generation: u64) -> bool {
         self.still_at(lat, lon) && self.generation == generation
     }
@@ -123,6 +138,9 @@ impl ClientState {
         regenschirm_core::i18n::lang().code()
     }
 
+    /// Fill slots not yet populated in memory from the disk bundle and stamp them
+    /// with their original save time so staleness survives restarts. Existing
+    /// in-memory data always wins over disk entries.
     fn apply_cached(&mut self, bundle: CachedBundle) {
         macro_rules! apply {
             ($name:literal, $field:ident, $value:expr, $saved:expr) => {
@@ -725,6 +743,10 @@ impl ClientState {
     }
 }
 
+/// Exported UniFFI object holding one client's state. All methods are
+/// synchronous/blocking; I/O happens unlocked and state is read/written via
+/// `with_state`. `clock_12h` is atomic so `format_clock` never blocks on the
+/// mutex during rendering.
 #[derive(uniffi::Object)]
 pub struct RegenschirmClient {
     pub(crate) state: Mutex<ClientState>,
@@ -755,6 +777,9 @@ impl RegenschirmClient {
     }
 
     /// Store a fetched value under the lock and save it to disk outside it.
+    /// `valid` re-checks generation-sensitive preconditions under the lock; on
+    /// failure the retry backoff stamp is recorded only if the request still
+    /// belongs to the current location/generation.
     fn finish_cached<T>(
         &self,
         lat: f64,
@@ -792,6 +817,8 @@ impl RegenschirmClient {
 
 #[uniffi::export]
 impl RegenschirmClient {
+    /// Create a client rooted at `cache_dir`. In-memory state starts empty; the
+    /// disk cache is shared with other clients/workers using the same directory.
     #[uniffi::constructor]
     pub fn new(cache_dir: String) -> Arc<Self> {
         let cache = Cache::new(PathBuf::from(cache_dir));
@@ -827,6 +854,12 @@ impl RegenschirmClient {
         })
     }
 
+    /// Replace in-memory settings and derived units (Android DataStore owns
+    /// persistence). Also updates the process-global core language. A language
+    /// or decimal-separator change invalidates an automatic place name;
+    /// horizon/confidence changes bump `settings_generation` and clear the
+    /// `weather` fetch stamp (marking it stale while keeping `s.weather` visible
+    /// until refreshed).
     pub fn update_settings(&self, settings: FfiAppSettings, system_language: String, clock_12h: bool) {
         let settings: AppSettings = settings.into();
         self.clock_12h.store(clock_12h, Ordering::Relaxed);
@@ -857,6 +890,11 @@ impl RegenschirmClient {
         });
     }
 
+    /// Set the active coordinates and return a snapshot immediately, warmed from
+    /// the disk cache for this place (no network). Bumps the generation before
+    /// loading the disk cache unlocked; once loaded (if the generation still
+    /// matches), clears previous location-scoped responses and applies the
+    /// bundle. Invalid coordinates clear the active location instead.
     pub fn set_location(&self, lat: f64, lon: f64, place: String, automatic: bool, tz: String) -> FfiDashboardSnapshot {
         if regenschirm_core::location::validate(lat, lon).is_err() {
             return self.with_state(|s| {
@@ -922,7 +960,8 @@ impl RegenschirmClient {
     }
 
     /// Resolve the main place name (and region/country) for the current
-    /// automatic location via Nominatim, independent of Bright Sky.
+    /// automatic location via Nominatim, independent of Bright Sky. No-op for
+    /// manual cities, already resolved names, or during failure backoff.
     pub fn resolve_place(&self) -> Result<(), FfiError> {
         let (lat, lon, automatic, resolved, backoff, cache, lang, generation) = self.with_state(|s| {
             let fetched = s.fetched.get("place").and_then(|e| {
@@ -1002,6 +1041,9 @@ impl RegenschirmClient {
         Ok(recovered)
     }
 
+    /// Fetch the multi-day forecast using the current horizon/confidence
+    /// settings. `settings_generation` is checked before applying so a toggle
+    /// mid-flight discards the old-format response.
     pub fn fetch_weather(&self) -> Result<(), FfiError> {
         let (lat, lon, tz, generation) = self.loc_gen()?;
         let (extend, confidence, settings_generation) = self.with_state(|s| {
@@ -1083,6 +1125,9 @@ impl RegenschirmClient {
         })
     }
 
+    /// Fetch radar frames/nowcast for the configured coverage. DWD returns the
+    /// raw pixel-grid response (decoded lazily per frame); other providers use
+    /// the core facade's pre-rendered/derived frames.
     pub fn fetch_radar(&self) -> Result<(), FfiError> {
         let (lat, lon, tz, generation) = self.loc_gen()?;
         let caps = regenschirm_core::provider::capabilities_for(lat, lon);
@@ -1354,6 +1399,10 @@ impl RegenschirmClient {
         Ok(())
     }
 
+    /// Which sources need refetching, judged from fetch/backoff stamps and
+    /// per-source TTLs. Fallback (Open-Meteo) current/weather expire sooner;
+    /// failed fetches carry a retry stamp so they back off instead of staying
+    /// stale forever.
     pub fn stale_sources(&self) -> FfiStaleFlags {
         self.with_state(|s| {
             let stale = |key: &'static str, ttl_secs: u64| {
@@ -1486,6 +1535,9 @@ impl RegenschirmClient {
         })
     }
 
+    /// Render one radar frame to RGBA, capped at `max_dim` (and 1024 to bound
+    /// the decoded bitmap and binder payload). Only the requested frame is
+    /// cloned under the lock; decoding/rendering runs unlocked.
     pub fn render_radar_frame(&self, index: u32, max_dim: u32) -> Option<FfiRadarOverlayImage> {
         let max_dim = max_dim.min(1024);
         // Clone only the requested frame, never the whole animation; a
@@ -1543,6 +1595,8 @@ impl RegenschirmClient {
         })
     }
 
+    /// Hit-test warning polygons at a coordinate and format the validity range
+    /// in the warning's own UTC offset rather than UTC or device local time.
     pub fn hit_test_warning(&self, lat: f64, lon: f64) -> Option<FfiWarningPopup> {
         self.with_state(|s| {
             let now = Utc::now();
@@ -1611,6 +1665,9 @@ impl RegenschirmClient {
         Ok(FfiLocation { lat, lon, city, ip: true })
     }
 
+    /// Cache-backed preview for the saved-places list; `fetch_stale` refreshes
+    /// missing entries from the network. State is cloned out first, then each
+    /// place loads/fetches in parallel scoped threads without holding the mutex.
     pub fn saved_places_preview(&self, fetch_stale: bool) -> Vec<FfiSavedPlacePreview> {
         let (saved_json, cache, units, tz) = self.with_state(|s| {
             (
@@ -1739,6 +1796,12 @@ impl RegenschirmClient {
         })
     }
 
+    /// One-shot notification check for Android WorkManager (blocking).
+    /// Coordinates, settings and bookkeeping are passed explicitly because the
+    /// worker uses a fresh client; only enabled channels due by cooldown/window
+    /// are fetched. Returns new events plus updated `notified_alerts`/cooldown
+    /// fields to persist, and `should_retry` when any enabled feed failed. The
+    /// state mutex is only used to clone the cache; language is applied globally.
     pub fn check_notifications(&self, lat: f64, lon: f64, tz: String, settings: FfiAppSettings, system_language: String, clock_12h: bool) -> FfiNotificationCheckResult {
         let settings: AppSettings = settings.into();
         apply_lang(&settings, &system_language);
@@ -1888,6 +1951,13 @@ impl RegenschirmClient {
         })
     }
 
+    /// Snapshot for Android home-screen widgets and Wear OS tiles/complications
+    /// (blocking; callers run it on `Dispatchers.IO`). Refreshes settings and
+    /// location, then fetches every stale source plus storm/radar nowcast in
+    /// parallel scoped threads, reusing cache entries inside TTLs. The state
+    /// mutex only guards short reads/writes; HTTP and PNG decode happen unlocked.
+    /// `include_radar_image` adds up to six small frames for phone widgets; watch
+    /// clients pass false to skip radar rendering and only take nowcast samples.
     pub fn widget_snapshot(&self, lat: f64, lon: f64, place: String, tz: String, settings: FfiAppSettings, system_language: String, clock_12h: bool, include_radar_image: bool) -> FfiWidgetSnapshot {
         self.update_settings(settings, system_language, clock_12h);
         let automatic = place.is_empty();
@@ -2101,6 +2171,7 @@ impl RegenschirmClient {
         }
     }
 
+    /// Translate `msgid` using the process-global core language.
     pub fn tr(&self, msgid: String) -> String {
         tr(&msgid)
     }

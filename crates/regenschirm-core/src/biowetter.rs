@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 pub const URL: &str = "https://opendata.dwd.de/climate_environment/health/alerts/biowetter.json";
 
+/// Biometeorological hazard level. Variant order matters: derived `Ord`
+/// powers `max_by_key` (High > Low > None > Positive), and `highest_for`
+/// filters out `None`/`Positive`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum BioLevel {
     Positive,
@@ -156,6 +159,7 @@ pub fn short_effect_name(name: &str) -> String {
     }
 }
 
+/// Shorter variant of `short_effect_name` for compact tiles.
 pub fn tile_effect_name(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
     if lower.contains("allgemeine") || lower.contains("biometeorolo") || lower.contains("opće") {
@@ -286,6 +290,7 @@ fn convert_period(raw: RawPeriod, half: DayHalf) -> BioPeriod {
                 .collect(),
         })
         .collect();
+    // DWD uses "keine" for "no recommendations"; drop those and blanks.
     let recomms = raw
         .recomms
         .into_iter()

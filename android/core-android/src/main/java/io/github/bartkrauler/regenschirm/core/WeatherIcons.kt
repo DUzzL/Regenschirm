@@ -1,3 +1,8 @@
+/**
+ * Shared lookups from Rust-core string/enum keys to Android drawables and
+ * msgids, used by both phone and watch. [parseHexRgb] accepts the `#rrggbb`
+ * tone values produced by the core's metric/tone mapping.
+ */
 package io.github.bartkrauler.regenschirm.core
 
 import uniffi.regenschirm_ffi.FfiMetricKind
@@ -8,6 +13,7 @@ fun parseHexRgb(hex: String?): Int? {
     return hex.substring(1).toIntOrNull(16)
 }
 
+/** Bright Sky icon key -> drawable; unknown/empty falls back to cloudy. */
 fun weatherIconRes(icon: String?): Int = when (icon) {
     "clear-day" -> R.drawable.ic_regenschirm_clear_day
     "clear-night" -> R.drawable.ic_regenschirm_clear_night
@@ -23,6 +29,7 @@ fun weatherIconRes(icon: String?): Int = when (icon) {
     else -> R.drawable.ic_regenschirm_cloudy
 }
 
+/** Metric tile kind -> drawable icon matching the Linux gauges. */
 fun metricIconRes(kind: FfiMetricKind): Int = when (kind) {
     FfiMetricKind.WIND -> R.drawable.ic_wind
     FfiMetricKind.PRESSURE -> R.drawable.ic_pressure

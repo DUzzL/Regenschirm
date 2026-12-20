@@ -1,3 +1,8 @@
+/**
+ * Feeds Android platform locale, 12/24-hour clock and time zone into the Rust
+ * core on every FFI call. The core renders all localized strings and clock
+ * times, so Compose code never formats dates, numbers or units itself.
+ */
 package io.github.bartkrauler.regenschirm.core
 
 import android.content.Context

@@ -1,8 +1,11 @@
-//! Czech Hydrometeorological Institute (ČHMÚ) open data: automatic station
-//! observations (10-minute data), daily history, national text forecast and
-//! the PseudoCAPPI 2 km radar composite with its 60-minute extrapolation.
-//! Warnings use the MeteoAlarm Czechia feed; the forecast comes from
-//! Open-Meteo and is credited separately.
+//! Czech Hydrometeorological Institute (ČHMÚ) open data.
+//!
+//! Supplies 10-minute automatic station observations, daily station history,
+//! a national JSON text forecast, and the 2 km PseudoCAPPI PNG radar composite
+//! with its 60-minute TAR extrapolation (also used for the rain nowcast).
+//! Warnings use the shared MeteoAlarm Czechia feed; the hourly forecast comes
+//! from Open-Meteo and is credited separately. Station lists are indexed by
+//! WSI and cached in-process for 24 h.
 
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
@@ -63,6 +66,7 @@ struct Table {
     values: Vec<Vec<Value>>,
 }
 
+/// Process-local cache for the filtered Czech temperature-station list.
 static METADATA: OnceLock<Mutex<Option<(Instant, Vec<Station>)>>> = OnceLock::new();
 
 fn num(v: &Value) -> Option<f64> {
@@ -160,6 +164,8 @@ fn load_stations() -> ApiResult<Vec<Station>> {
             return Ok(list.clone());
         }
     }
+    // Metadata files are stamped with today's UTC date; before the daily
+    // publication lands, yesterday's file is still the latest one available.
     let today = Utc::now().date_naive();
     let stations = match fetch_metadata_for(today)? {
         Some(list) => list,
@@ -195,6 +201,8 @@ fn nearest_station(stations: &[Station], lat: f64, lon: f64) -> Option<(f64, Sta
 
 // ---- current observations (10-minute data) ----
 
+/// True once the table has any timestamped temperature value; empty or
+/// gauge-only tables exist for some stations on some days.
 fn has_measurements(table: &Table) -> bool {
     table.values.iter().any(|row| {
         row.get(1).and_then(text).is_some_and(|el| el == "T")
@@ -203,6 +211,7 @@ fn has_measurements(table: &Table) -> bool {
 }
 
 fn fetch_10m(station: &Station) -> ApiResult<Table> {
+    // Today's file can be missing just after UTC midnight; try yesterday too.
     let today = Utc::now().date_naive();
     let mut found = None;
     for day in [today, today - Duration::days(1)] {
@@ -222,6 +231,9 @@ fn fetch_10m(station: &Station) -> ApiResult<Table> {
 }
 
 fn parse_current(table: &Table, station: &Station, dist_km: f64, lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
+    // The 10-minute table is a long element/timestamp/value list; keep the
+    // newest non-null row per element, then discard elements that lag the
+    // reference time by more than 30 minutes.
     let mut latest: std::collections::HashMap<String, (String, f64)> =
         std::collections::HashMap::new();
     for row in &table.values {
@@ -256,14 +268,18 @@ fn parse_current(table: &Table, station: &Station, dist_km: f64, lat: f64, lon: 
     let timestamp = to_local_rfc3339(&timestamp_utc, ProviderId::Chmi, lat, lon);
     let temperature = value("T");
     let humidity = value("H");
+    // CHMI P is station pressure; reduce to MSL with the station altitude
+    // when metadata provides one, otherwise leave it as reported.
     let pressure = value("P").map(|p| {
         match station.elevation {
             Some(elev) => super::sea_level_pressure(p, elev, temperature),
             None => p,
         }
     });
+    // SRA10M: mm accumulated over the last 10 minutes -> hourly rate.
     let precipitation_60 = value("SRA10M").map(|v| v * 6.0);
-    // SSV10M is sunshine duration in seconds over the last 10 minutes.
+    // SSV10M is sunshine seconds in the last 10-minute slot; dividing by 10
+    // turns it into sunshine minutes per hour (5 min of sun -> 30).
     let sunshine_sec = value("SSV10M");
     let sunshine_60 = sunshine_sec.map(|s| s / 10.0);
     let sunny = sunshine_sec.map(|s| s > 0.0);
@@ -366,6 +382,8 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
     let month = day.format("%m");
     let year_month = day.format("%Y%m");
     let filename = format!("dly-{}-{year_month}.json", station.wsi);
+    // Recent daily files are served either flat or under a month directory
+    // depending on the archive layout; try the flat path first.
     let mut bytes = get_bytes_url_optional(
         &format!("{BASE}/climate/recent/data/daily/{filename}"),
         &[],
@@ -388,6 +406,10 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
 
 // ---- national text report ----
 
+/// Pick the newest national report link from the directory HTML. Only
+/// `web_pCR0tx_*.json` / `web_pCR1tx_*.json` basenames are accepted; the
+/// href is appended to the report base URL, so slashes, backslashes and `..`
+/// are rejected to prevent path escapes.
 fn latest_report_href(html: &str) -> Option<String> {
     let mut best: Option<(NaiveDateTime, String)> = None;
     for line in html.lines() {
@@ -419,6 +441,9 @@ fn latest_report_href(html: &str) -> Option<String> {
     best.map(|(_, href)| href)
 }
 
+/// National forecast is one GeoJSON feature whose `properties.data` list
+/// holds named text sections (`textIntro`, `textWeather`, ...). Intro and
+/// weather sections double as the synoptic summary.
 fn parse_report(value: &Value) -> Option<DwdReport> {
     let feature = value.pointer("/data/features/0")?;
     let props = feature.get("properties")?;
@@ -538,6 +563,7 @@ const RADAR_COLORS: [([u8; 3], f64); 15] = [
     ([252, 252, 252], 60.0),
 ];
 
+/// Marshall-Palmer Z-R relation: dBZ = 10 log10(Z), Z = 200 R^1.6.
 fn dbz_to_mmh(dbz: f64) -> f64 {
     (10f64.powf(dbz / 10.0) / 200.0).powf(1.0 / 1.6)
 }
@@ -550,6 +576,8 @@ fn color_value(r: u8, g: u8, b: u8) -> Option<i16> {
     Some(((mmh / 0.12).round() as i16).max(1))
 }
 
+/// Repaint a CHMI radar PNG in the shared palette; unknown colours and
+/// transparent pixels become fully transparent.
 fn radar_overlay_from_png(bytes: &[u8]) -> Option<RadarOverlayImage> {
     let (width, height, mut rgba) = decode_png_rgba(bytes).ok()?;
     // Map colours in place: a second full-size buffer doubles peak memory.
@@ -571,6 +599,8 @@ fn radar_overlay_from_png(bytes: &[u8]) -> Option<RadarOverlayImage> {
     })
 }
 
+/// Read one pixel for a point from a radar PNG (linear longitude, Mercator
+/// latitude) and decode it to palette units; transparent means no rain.
 fn sample_radar_png(bytes: &[u8], lat: f64, lon: f64) -> Option<i16> {
     let (width, height, rgba) = decode_png_rgba(bytes).ok()?;
     if !(RADAR_SOUTH..=RADAR_NORTH).contains(&lat)
@@ -594,6 +624,9 @@ fn sample_radar_png(bytes: &[u8], lat: f64, lon: f64) -> Option<i16> {
     color_value(px[0], px[1], px[2])
 }
 
+/// Minimal TAR reader for the extrapolation archive: walk 512-byte headers
+/// (octal size in bytes 124..136, typeflag at 156), pull `*.png` members and
+/// derive their UTC timestamp from the `YYYYMMDD.HHMM` filename pieces.
 fn parse_tar_frames(bytes: &[u8]) -> Vec<(DateTime<Utc>, Vec<u8>)> {
     let mut frames = Vec::new();
     let mut pos = 0usize;
@@ -651,6 +684,8 @@ fn floor_five(now: DateTime<Utc>) -> DateTime<Utc> {
         .and_utc()
 }
 
+/// The TAR name embeds its 5-minute slot; publication lags, so walk back up
+/// to 30 minutes looking for the newest archive that actually exists.
 fn fetch_forecast_tar(now: DateTime<Utc>) -> ApiResult<Vec<(DateTime<Utc>, Vec<u8>)>> {
     let start = floor_five(now);
     for step in 0..6 {
@@ -684,6 +719,7 @@ fn local_frame_ts(utc: DateTime<Utc>, lat: f64, lon: f64) -> String {
 
 pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
     let now = Utc::now();
+    // 25 past frames at 5-minute steps cover the last two hours.
     let end = floor_five(now);
     let times: Vec<DateTime<Utc>> = (0..25)
         .rev()
@@ -731,14 +767,16 @@ pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
     if frames.is_empty() {
         return Err("CHMI radar frames unavailable".to_string());
     }
+    // Sort by parsed instant: local RFC3339 strings break lexical order across
+    // the DST fall-back hour.
     frames.sort_by_key(|(ts, _)| crate::api::parse_ts(ts).map(|t| t.timestamp()));
     Ok(RadarFrames { frames, has_forecast })
 }
 
 pub fn rain_nowcast(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<Option<Nowcast>> {
     let mut samples: Vec<(DateTime<chrono::FixedOffset>, i16)> = Vec::new();
-    // The forecast tar starts at +10 minutes; fetch the latest past frame as
-    // the current observation.
+    // The forecast TAR starts at +10 minutes; use the newest available past
+    // frame (walking back up to 15 minutes) as the current observation.
     let end = floor_five(now);
     for step in 0..4 {
         let t = end - Duration::minutes(step * 5);

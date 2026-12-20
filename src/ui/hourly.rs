@@ -1,4 +1,10 @@
-//! "Next 48 hours" section: temperature & precipitation, plus a Wind view (Cairo).
+//! "Next 48 hours" section: temperature & precipitation, plus a Wind view
+//! (Cairo).
+//!
+//! The chart is a horizontally scrolled canvas of fixed-width columns; the icon
+//! strip above it uses the same COL_W pitch so icons line up with the Cairo
+//! columns. `update` takes 48 hours from local "now", resets selection and
+//! redraws on the GTK main thread.
 
 use super::gauges;
 use super::section::Section;
@@ -260,6 +266,7 @@ impl HourlySection {
         let records = next_48(records, chrono::Local::now().fixed_offset());
         *self.confidence.borrow_mut() = confidence.to_vec();
         *self.units.borrow_mut() = *units;
+        // A new forecast invalidates the pinned hour index.
         self.selected.set(None);
         let mode = self.mode.get();
 
@@ -386,7 +393,8 @@ fn text_center(cr: &gtk::cairo::Context, s: &str, x: f64, y: f64) {
     }
 }
 
-/// Temperature and probability colours that stay legible on both themes.
+/// Theme-aware series colours: `line` for the primary temperature/gust curve
+/// and `prob` for precipitation probability and wind accents.
 fn series_colors(fg: &gtk::gdk::RGBA) -> ((f64, f64, f64), (f64, f64, f64)) {
     // Dark text means a light theme, where deeper tones keep >3:1 contrast.
     if (fg.red() as f64 + fg.green() as f64 + fg.blue() as f64) < 1.5 {
@@ -460,6 +468,8 @@ fn chart_key(mode: HourlyMode) -> gtk::Box {
     row
 }
 
+/// Stroke a smooth cubic curve through points using monotone tangents so it
+/// never overshoots between temperature or wind samples.
 fn trace_monotone(cr: &gtk::cairo::Context, points: &[(f64, f64)]) {
     if points.is_empty() {
         return;

@@ -1,3 +1,9 @@
+/**
+ * "Weather now" home-screen widget. Picks a layout from the exact Glance
+ * size: 2x2 gets the umbrella canopy shape, short/narrow sizes get a compact
+ * row and wide sizes get the full card. Content comes from [WidgetDataCache];
+ * periodic refresh is scheduled by [BaseRegenschirmWidgetReceiver].
+ */
 package io.github.bartkrauler.regenschirm
 
 import android.content.Context
@@ -109,11 +115,13 @@ private fun WeatherNowContent(snapshot: FfiWidgetSnapshot?) {
     }
 }
 
+/** "max / min" pill text; each side is optional so missing data leaves no stray separator. */
 internal fun highLowText(snapshot: FfiWidgetSnapshot): String = listOfNotNull(
     snapshot.todayMaxText?.let(::shortTemp),
     snapshot.todayMinText?.let(::shortTemp),
 ).joinToString(" / ")
 
+/** Single secondary line: civil alert outranks rain nowcast, which outranks storm nowcast. */
 internal fun alertOrNowcast(snapshot: FfiWidgetSnapshot, civil: Boolean): String? = when {
     civil -> snapshot.civilAlertHeadline
     !snapshot.rainNowcast.isNullOrBlank() -> snapshot.rainNowcast

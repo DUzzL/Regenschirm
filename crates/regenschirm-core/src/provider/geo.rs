@@ -1,9 +1,20 @@
 //! Offline country resolution for the active weather provider.
 //!
-//! Natural Earth 1:50m country rings (public domain) are checked first;
-//! a coarse coastline can cut a harbour by a few km, so a point no ring
-//! contains falls back to the nearest ring within 3.5 km. Everything
-//! else uses the Open-Meteo fallback.
+//! Natural Earth 1:50m country rings (public domain, packed in
+//! `geo_regions.bin`) are checked first. A coarse coastline can cut a harbour
+//! by a few km, so a point no ring contains falls back to the nearest ring
+//! within a per-country tolerance (`COAST_FALLBACK_KM` or the tighter
+//! `border_fallback_km` for countries with exact borders). Everything else
+//! uses the Open-Meteo fallback.
+//!
+//! Coordinates in this module are `(lat, lon)`; region bboxes are
+//! `(min_lat, min_lon, max_lat, max_lon)`. `country_code` additionally reads
+//! the coarser `eu_countries` rings for MeteoAlarm/flood lookups and uses a
+//! wider 10 km fallback so islands and coastal cities keep their feed.
+//!
+//! Routing is pure and offline. Changing the tables or tolerances changes
+//! the golden grid hash test at the bottom of this file; review the new
+//! routing before updating that hash.
 
 use crate::provider::geo_regions;
 use crate::provider::ProviderId;
@@ -31,6 +42,10 @@ fn border_fallback_km(code: &str) -> Option<f64> {
 const FEED_FALLBACK_KM: f64 = 10.0;
 const KM_PER_DEG_LAT: f64 = 111.32;
 
+/// ISO 3166-1 alpha-2 code -> national provider; everything else uses
+/// Open-Meteo. Keep in sync with `ProviderId`, `capabilities.rs`,
+/// `fetch.rs`, `attribution.rs` and `time::local_offset`, and ensure the
+/// packed `countries` table has a ring for every code mapped here.
 fn provider_for(code: &str) -> ProviderId {
     match code {
         "DE" => ProviderId::Dwd,
@@ -94,9 +109,9 @@ pub(crate) fn ring_distance_km(lat: f64, lon: f64, ring: &[(f64, f64)]) -> f64 {
 /// ISO 3166-1 alpha-2 code of the country containing `(lat, lon)`.
 ///
 /// Provider countries come first (they define routing); the European rings
-/// only exist for the MeteoAlarm feed lookup. A point up to the coastline
-/// tolerance away from a ring belongs to that country, so harbour cities and
-/// small islands do not lose their feed.
+/// only exist for the MeteoAlarm/flood lookup. If no ring contains the point,
+/// the nearest ring within `FEED_FALLBACK_KM` (10 km) supplies the country,
+/// so harbour cities and small islands do not lose their feed.
 pub fn country_code(lat: f64, lon: f64) -> Option<&'static str> {
     let all = || geo_regions::countries().iter().chain(geo_regions::eu_countries());
     for region in all() {
@@ -122,6 +137,10 @@ pub fn country_code(lat: f64, lon: f64) -> Option<&'static str> {
     best.filter(|(_, distance)| *distance <= FEED_FALLBACK_KM).map(|(code, _)| code)
 }
 
+/// Resolve a coordinate to its weather provider: an inside-ring match wins,
+/// otherwise the nearest provider ring within its border/coast tolerance,
+/// otherwise Open-Meteo. `country_code` and `resolve` intentionally use
+/// different tolerances and ring tables.
 pub fn resolve(lat: f64, lon: f64) -> ProviderId {
     for region in geo_regions::countries() {
         if !in_bbox(lat, lon, region.bbox, 0.0) {

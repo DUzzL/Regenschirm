@@ -1,8 +1,11 @@
-//! Met Éireann (Ireland): OGC EDR-style point forecast from
-//! `openaccess.pf.api.met.ie` (HARMONIE + ECMWF, up to 10 days), present
-//! weather observations (`obs_present.xml`), county warnings
-//! (`warning_IRELAND.json`) with county polygons and the national text
-//! forecast.
+//! Met Éireann (Ireland) open data.
+//!
+//! Supplies OGC EDR-style point forecasts from `openaccess.pf.api.met.ie`
+//! (HARMONIE + ECMWF, up to 10 days), present weather observations
+//! (`obs_present.xml`), county warnings (`warning_IRELAND.json`, matched by
+//! county code; polygons come from the bundled county shapes) and the national
+//! JSON text forecast. Station coordinates come from a local table because
+//! `obs_present.xml` only contains station names.
 //!
 //! shortcut: radar is not included; Met Éireann's open data portal requires an
 //! account/login for radar products. upgrade if a public radar feed appears.
@@ -93,6 +96,8 @@ struct TimePeriod {
     to: String,
 }
 
+/// EDR parameters are `{"value": ..., "probability": ...}` objects whose
+/// values may be JSON numbers or numeric strings.
 fn param_f64(params: &BTreeMap<String, serde_json::Value>, key: &str) -> Option<f64> {
     let raw = params.get(key)?.get("value")?;
     let value = match raw {
@@ -171,6 +176,8 @@ fn parse_forecast(json: &str, lat: f64, lon: f64) -> ApiResult<Vec<WeatherRecord
             .or_else(|| param_f64(p, "weatherSymbol"))
             .map(|v| v.round() as i64);
         let local = crate::provider::to_local_dt(ts, ProviderId::MetEireann, lat, lon);
+        // Use measured radiation (> 5 W/m²) for day/night when present;
+        // otherwise approximate with 07:00..19:00 local hours.
         let is_day = radiation
             .map(|r| r > 5.0)
             .unwrap_or_else(|| (7..=19).contains(&local.hour()));
@@ -183,6 +190,7 @@ fn parse_forecast(json: &str, lat: f64, lon: f64) -> ApiResult<Vec<WeatherRecord
             relative_humidity: humidity,
             condition: Some(condition.to_string()),
             icon: Some(icon.to_string()),
+            // Global radiation W/m² -> kW/m²; wind m/s -> km/h.
             solar: radiation.map(|r| r / 1000.0),
             sunshine: None,
             wind_speed: wind_ms.map(|v| v * 3.6),
@@ -215,6 +223,7 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
 
 // ---- present observations (obs_present.xml) ----
 
+/// 16-point compass name -> degrees.
 fn compass_degrees(text: &str) -> Option<f64> {
     let index = [
         "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW",
@@ -224,6 +233,8 @@ fn compass_degrees(text: &str) -> Option<f64> {
     Some(index as f64 * 22.5)
 }
 
+/// Observations provide an icon filename (`clear.png`,
+/// `scattered_clouds.png`, ...) plus a short text; match substrings of both.
 fn obs_condition(symbol: &str, text: &str, is_day: bool) -> (&'static str, &'static str) {
     let raw = format!("{} {}", symbol.to_ascii_lowercase(), text.to_ascii_lowercase());
     let up = symbol.to_ascii_lowercase();
@@ -260,6 +271,9 @@ fn obs_condition(symbol: &str, text: &str, is_day: bool) -> (&'static str, &'sta
     ("dry", "cloudy")
 }
 
+/// Parse `obs_present.xml`: the shared observation time is the root `time`
+/// attribute, stations are `<station name="...">` blocks with wind in knots
+/// (converted to km/h); entries whose symbol is `no_data` are skipped.
 fn parse_obs(xml: &str, lat: f64, lon: f64) -> Option<CurrentResponse> {
     let observed = xml
         .split("time=\"")
@@ -344,6 +358,8 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
 
 // ---- warnings (county based, polygons from county rings) ----
 
+/// The live warning feed sends numeric `id`s while fixtures/older payloads used
+/// strings; normalise both to a string.
 fn string_or_number<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     Ok(match serde_json::Value::deserialize(deserializer)? {
         serde_json::Value::String(s) => s,
@@ -380,6 +396,8 @@ struct IeWarning {
     regions: Vec<String>,
 }
 
+/// Met Éireann warning colours/levels: red is extreme, orange severe,
+/// yellow (and anything else) moderate.
 fn severity_for(level: &str) -> &'static str {
     match level.trim().to_ascii_lowercase().as_str() {
         "red" | "extreme" => "extreme",
@@ -388,6 +406,9 @@ fn severity_for(level: &str) -> &'static str {
     }
 }
 
+/// Warning descriptions arrive as small HTML fragments; drop tags, decode
+/// entities and collapse whitespace. `&bull;` is replaced before unescaping
+/// so double-escaped `&amp;bull;` stays visible as literal text.
 fn strip_html(html: &str) -> String {
     let mut out = String::new();
     let mut in_tag = false;
@@ -436,6 +457,9 @@ fn county_for(lat: f64, lon: f64) -> Option<(&'static str, &'static str)> {
     best.filter(|(d, _)| *d < 120.0).map(|(_, county)| county)
 }
 
+/// Warnings are joined to the point's county code (not polygons): keep rows
+/// with status `warning` (or empty), unexpired, and covering that county (an
+/// empty region list means nationwide).
 fn fetch_warnings(lat: f64, lon: f64) -> ApiResult<Vec<IeWarning>> {
     let all: Vec<IeWarning> = get_json_url_limited(WARNINGS_URL, &[], BODY_LIMIT)?;
     let now = Utc::now();
@@ -477,7 +501,10 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
     let alerts = fetch_warnings(lat, lon)?
         .into_iter()
         .map(|w| {
+            // `level` is the colour word when present; fall back to `severity`.
             let severity = severity_for(if w.level.is_empty() { &w.severity } else { &w.level });
+            // Prefer the issuing time + type as the notification identity so
+            // an updated warning replaces the old one; otherwise use CAP id/id.
             let identity = if w.issued.is_empty() {
                 if w.cap_id.is_empty() { w.id.clone() } else { w.cap_id.clone() }
             } else {
@@ -578,6 +605,9 @@ fn first_sentence(text: &str, max: usize) -> String {
     }
 }
 
+/// National forecast JSON nests `forecasts[0].regions` as a list of
+/// single-key objects; flatten every string into one field map (`today`,
+/// `tonight`, `tomorrow`, `outlook`, `issued`, `region`, ...).
 pub fn report(lat: f64, lon: f64) -> ApiResult<Option<TextReport>> {
     let raw = crate::api::get_json_url_limited::<serde_json::Value>(NATIONAL_URL, &[], BODY_LIMIT)?;
     let regions = raw

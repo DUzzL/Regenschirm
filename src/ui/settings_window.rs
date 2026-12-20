@@ -1,5 +1,10 @@
-//! Settings window: location, language, units, appearance. Writes GSettings;
-//! the main window reacts to the changed signals.
+//! Settings window: location, language, units, appearance, tiles and
+//! notifications. Widgets write GSettings directly; the main window listens to
+//! `Settings::raw().connect_changed` and reacts to changed keys, so this module
+//! never touches the dashboard state.
+//!
+//! A few settings affect fetching (location, short outlook) and therefore call
+//! the callbacks passed into `build`; the dialog itself stays UI-only.
 
 use crate::i18n::tr;
 use crate::settings::Settings;
@@ -12,6 +17,9 @@ use super::details::MetricKind;
 
 type TileControls = Rc<RefCell<Vec<(MetricKind, gtk::Switch, gtk::ToggleButton)>>>;
 
+/// Build the settings dialog. `tiles_first` opens the Tiles page (Customize
+/// button), `horizon_short` shows the outlook-extension switch, and
+/// `on_location` / `on_horizon` trigger reloads in the main window.
 pub fn build(
     settings: &Settings,
     parent: &adw::ApplicationWindow,
@@ -290,6 +298,7 @@ pub fn build(
         }
     });
     update_status();
+    // Coalesce overlapping background-permission requests across switches.
     let requesting = Rc::new(Cell::new(false));
 
     let warnings = notify_switch(
@@ -603,6 +612,8 @@ fn sync_pins(controls: &TileControls, pinned: &[String]) {
     }
 }
 
+/// Build a notification switch row; enabling it writes GSettings and lazily
+/// asks for background permission through `ensure_background`.
 fn notify_switch(
     settings: &Settings,
     key: &str,
@@ -631,6 +642,9 @@ fn notify_switch(
     row
 }
 
+/// Request background-run permission once when a notification switch turns on;
+/// the result is stored in `background-granted` for the status row and
+/// hide-on-close behaviour.
 fn ensure_background(
     settings: &Settings,
     status_row: &adw::ActionRow,
@@ -657,6 +671,8 @@ fn ensure_background(
     });
 }
 
+/// Bind a ComboRow to a GSettings string key, showing translated labels and
+/// storing the stable option keys.
 fn combo(settings: &Settings, key: &str, title: &str, opts: &[(&str, &str)]) -> adw::ComboRow {
     let row = adw::ComboRow::new();
     row.set_title(title);
@@ -676,6 +692,9 @@ fn combo(settings: &Settings, key: &str, title: &str, opts: &[(&str, &str)]) -> 
     row
 }
 
+/// GNOME Shell notification-center integration: installs or removes the
+/// extension via blocking helpers on worker threads. `op_gen` drops results
+/// from superseded toggle operations.
 fn shell_widget_group(settings: &Settings) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
     group.set_title(&tr("GNOME Notification Center"));

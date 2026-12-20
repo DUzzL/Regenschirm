@@ -1,8 +1,11 @@
-//! Slovenian Environment Agency (ARSO): station observations, regional and
-//! national text/numeric forecasts, the PseudoCAPPI-like rain radar composite
-//! (SRD-3) and regional text report. Warnings use the MeteoAlarm Slovenia
-//! feed; the 48-hour chart and optional day 6–10 extension use Open-Meteo and
-//! are credited separately.
+//! Slovenian Environment Agency (ARSO).
+//!
+//! Supplies XML station observations (`observation_si_latest.xml`), a 5-day
+//! national XML daily forecast, seven regional XML text reports and one
+//! SRD-3 rain-radar frame (PseudoCAPPI-like composite in ARSO's Lambert
+//! projection, decoded to the shared palette). Warnings use the shared
+//! MeteoAlarm Slovenia feed; the hourly forecast and optional day 6–10
+//! extension use Open-Meteo and are credited separately.
 
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
@@ -49,6 +52,8 @@ fn parse_utc_stamp(raw: &str) -> Option<DateTime<Utc>> {
         .map(|naive| naive.and_utc())
 }
 
+/// Local CET/CEST stamps are only used for `.date_naive()`, so treating the
+/// wall clock as UTC is sufficient here.
 fn parse_local_stamp(raw: &str) -> Option<DateTime<Utc>> {
     let clean = raw.trim().trim_end_matches(" CET").trim_end_matches(" CEST").trim();
     NaiveDateTime::parse_from_str(clean, "%d.%m.%Y %H:%M")
@@ -60,6 +65,8 @@ fn local_stamp(utc: DateTime<Utc>, lat: f64, lon: f64) -> String {
     to_local_dt(utc, ProviderId::Arso, lat, lon).to_rfc3339()
 }
 
+/// Map ARSO's icon name and Slovenian weather text (`dež` rain, `sneg` snow,
+/// `nevihta` storm, `megla` fog, ...) to the canonical condition and icon.
 fn condition_from_text(icon: &str, weather_short: &str, weather_long: &str, is_day: bool) -> (&'static str, &'static str) {
     let text = format!("{weather_short} {weather_long}").to_lowercase();
     let clear = if is_day { "clear-day" } else { "clear-night" };
@@ -106,6 +113,9 @@ struct ObsStation {
     condition: (&'static str, &'static str),
 }
 
+/// Parse `<metData>` observation blocks. Units differ per tag: `vis_value`
+/// is km (converted to m), wind speed falls back from `ff_val_kmh` to m/s,
+/// and only `msl` counts as pressure so station pressure `p` is ignored.
 fn parse_obs(xml: &str) -> Vec<ObsStation> {
     let mut out = Vec::new();
     for block in crate::provider::xml::blocks(xml, "<metData>", "</metData>") {
@@ -162,6 +172,7 @@ fn fetch_obs_xml() -> ApiResult<String> {
 pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     let xml = fetch_obs_xml()?;
     let stations = parse_obs(&xml);
+    // Require at least one measurement and keep the station within 100 km.
     let capable = |s: &&ObsStation| s.temp.is_some() || s.humidity.is_some();
     let (dist, station) = stations
         .iter()
@@ -214,6 +225,8 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
 fn parse_national_daily(xml: &str) -> Vec<DailyForecast> {
     let mut days = Vec::new();
     for (index, block) in crate::provider::xml::blocks(xml, "<metData>", "</metData>").into_iter().enumerate() {
+        // Fall back to today + index when both timestamp tags are absent, so
+        // the row keeps its position even from a malformed block.
         let day = text(block, "valid_UTC")
             .and_then(|s| parse_utc_stamp(&s))
             .map(|utc| utc.date_naive())
@@ -230,6 +243,7 @@ fn parse_national_daily(xml: &str) -> Vec<DailyForecast> {
         let nn_short = text(block, "nn_shortText").unwrap_or_default();
         let short = format!("{} {}", text(block, "wwsyn_shortText").unwrap_or_default(), nn_short);
         let long = text(block, "wwsyn_longText").unwrap_or_default();
+        // Daily rows carry no day/night split; use daytime icons.
         let (condition, icon) = condition_from_text(&icon_name, &short, &long, true);
         days.push(DailyForecast {
             date: date.to_string(),
@@ -269,6 +283,8 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
         confidence: Vec::new(),
         confidence_open_meteo: false,
     });
+    // Only credit Open-Meteo hourly when it actually produced records; the
+    // national daily list replaces whatever Open-Meteo returned.
     resp.hourly_open_meteo = !resp.weather.is_empty();
     resp.daily = daily;
     Ok(resp)
@@ -329,6 +345,7 @@ pub fn region_for(lat: f64, lon: f64) -> (&'static str, &'static str, f64, f64) 
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, key, name, r_lat, r_lon)| (key, name, r_lat, r_lon))
+        // `REGIONS` is never empty; index 2 (central Slovenia) is the neutral fallback.
         .unwrap_or(REGIONS[2])
 }
 
@@ -336,6 +353,7 @@ fn region_url(region: &str) -> String {
     format!("{REGION_BASE}/fcast_SI_{region}_latest.xml")
 }
 
+/// Canonicalise the Slovenian daypart names used in regional XML titles.
 fn daypart_label(raw: &str) -> &'static str {
     match raw.trim().to_lowercase().as_str() {
         "zjutraj" => "zjutraj",
@@ -347,6 +365,9 @@ fn daypart_label(raw: &str) -> &'static str {
     }
 }
 
+/// Regional XML report: issued time and headline come from the first block,
+/// and each block becomes one day/daypart forecast row. Wind/temperature are
+/// appended as short text so the shared report view needs no schema changes.
 fn parse_region_report(xml: &str, region_key: &str, region_name: &str) -> Option<DwdReport> {
     let mut forecasts = Vec::new();
     let mut area_name = region_name.to_string();
@@ -453,6 +474,9 @@ struct SrdHeader {
     time_utc: DateTime<Utc>,
 }
 
+/// SRD-3 is a small text-header binary grid: ASCII `key value` header lines
+/// until `DATA`, followed by `ny` lines of `nx` one-byte codes (row 0 north).
+/// `offset`, `start` and `slope` define how codes map to rain rate.
 fn parse_srd(bytes: &[u8]) -> ApiResult<(SrdHeader, Vec<u8>)> {
     let mut pos = 0usize;
     let mut nx = 0usize;
@@ -525,6 +549,8 @@ fn parse_srd(bytes: &[u8]) -> ApiResult<(SrdHeader, Vec<u8>)> {
     ))
 }
 
+/// Decode one SRD code to the shared Regenschirm palette units (0.12 mm/h
+/// steps); nodata or below-threshold codes become 0 (transparent).
 fn srd_grid_value(header: &SrdHeader, code: u8) -> i16 {
     if code == header.nodata {
         return 0;
@@ -538,6 +564,9 @@ fn srd_grid_value(header: &SrdHeader, code: u8) -> i16 {
     ((mmh / 0.12).round() as i16).max(1)
 }
 
+/// Resample the SRD grid onto a Web-Mercator overlay. Each output pixel is
+/// converted back to WGS84 and then projected into ARSO's Lambert grid via
+/// `projection::arso_lcc_km`; note that SRD rows run north to south.
 fn srd_overlay(header: &SrdHeader, values: &[u8]) -> Option<RadarOverlayImage> {
     let max_dim = 512u32;
     let width = max_dim;
@@ -582,6 +611,7 @@ fn srd_overlay(header: &SrdHeader, values: &[u8]) -> Option<RadarOverlayImage> {
 }
 
 pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
+    // ARSO publishes only the latest composite, refreshed every 5 minutes.
     let bytes = cached_get_bytes(RADAR_URL, &[], RADAR_LIMIT, StdDuration::from_secs(60))?;
     let (header, values) = parse_srd(&bytes)?;
     let overlay = srd_overlay(&header, &values)

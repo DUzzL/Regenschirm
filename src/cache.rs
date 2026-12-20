@@ -1,4 +1,9 @@
 //! Linux cache adapter: the core `Cache` rooted at the XDG cache dir.
+//!
+//! One process-wide instance is shared by the GTK app, background checks and
+//! the headless D-Bus helper. Serialization, atomic writes and TTL pruning live
+//! in `regenschirm_core::cache`; this module only wires the platform path.
+//! `prune` runs once on startup (`main.rs`) and daily from `background::start`.
 
 use std::sync::LazyLock;
 use std::time::SystemTime;
@@ -11,6 +16,7 @@ static CACHE: LazyLock<Cache> = LazyLock::new(|| {
     Cache::new(glib::user_cache_dir().join("regenschirm"))
 });
 
+/// Process-wide cache handle used by both the UI and background workers.
 pub fn instance() -> &'static Cache {
     &CACHE
 }

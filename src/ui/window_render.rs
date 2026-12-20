@@ -1,4 +1,10 @@
 //! Rendering helpers and the display refresh path for the main window.
+//!
+//! Runs on the GTK main thread: reads `State` filled by window_fetch.rs and
+//! pushes it into the section widgets, attribution footer and window weather
+//! tint. `render_all` rebuilds everything after a location change or a setting
+//! that affects units; `render_current` coalesces frequent tile-affecting
+//! updates onto one idle callback.
 
 use super::window::{Ctx, State};
 use crate::api;
@@ -9,6 +15,7 @@ use crate::settings::Settings;
 use crate::units::Units;
 use adw::prelude::*;
 
+/// Apply the stored color-scheme preference to libadwaita's style manager.
 pub(super) fn apply_color_scheme(settings: &Settings) {
     let mgr = adw::StyleManager::default();
     mgr.set_color_scheme(match settings.string("color-scheme").as_str() {
@@ -17,6 +24,9 @@ pub(super) fn apply_color_scheme(settings: &Settings) {
         _ => adw::ColorScheme::Default,
     });
 }
+/// Apply (or clear) the weather-tinted root window classes. Civil alerts tint
+/// even when the user disabled weather backgrounds; high-contrast themes skip
+/// the tint because the dedicated banner carries the warning instead.
 pub(super) fn set_weather_bg(win: &adw::ApplicationWindow, enabled: bool, icon: Option<&str>, civil: bool) {
     win.remove_css_class("weather-bg");
     for cls in super::WEATHER_BG_CLASSES {
@@ -41,6 +51,7 @@ fn climate_line_for(s: &State) -> Option<String> {
     let mean = day.tmin.zip(day.tmax).map(|(lo, hi)| (lo + hi) / 2.0)?;
     regenschirm_core::climate::comparison_line(normals, day.date, mean, &s.units)
 }
+/// Today's forecast low/high in local time, used by the hero card.
 fn today_range(weather: Option<&api::WeatherResponse>) -> Option<(f64, f64)> {
     let today = chrono::Local::now().date_naive();
     let day = super::daily::days_for(weather?)
@@ -51,7 +62,8 @@ fn today_range(weather: Option<&api::WeatherResponse>) -> Option<(f64, f64)> {
         _ => None,
     }
 }
-/// One line per failed background request; the UI stays quiet after the first toast.
+/// One stderr line per failed background request. User-facing offline toasts
+/// are rate-limited separately through the error/offline flags in `State`.
 pub(super) fn log_fetch<T, E: std::fmt::Debug>(what: &str, result: &Result<Result<T, String>, E>) {
     match result {
         Ok(Err(error)) => eprintln!("regenschirm: {what}: {error}"),
@@ -87,6 +99,8 @@ impl Ctx {
         self.rain_btn.set_visible(true);
     }
 
+    /// Recompute the civil-alert banner and weather background from the current
+    /// state and theme; called after fetches and on high-contrast changes.
     pub(super) fn apply_weather_bg(&self) {
         let (icon, civil, civil_headline) = {
             let s = self.state.borrow();
@@ -184,6 +198,8 @@ impl Ctx {
         self.footer.set_visible(true);
     }
 
+    /// Full render pass after location/cache changes or settings that alter
+    /// units or tile composition. Borrows `State` synchronously; no awaits here.
     pub(super) fn render_all(&self) {
         let pollen_filter = PollenKind::from_keys(&self.settings.strv("pollen-filter"));
         let s = self.state.borrow();
@@ -233,9 +249,9 @@ impl Ctx {
         self.apply_weather_bg();
     }
 
-    /// Rebuild the dashboard after current weather, air or sun data changes.
-    /// Coalesced onto an idle callback: at startup a dozen fetch completions
-    /// land in the same main-loop turn and must rebuild the tiles only once.
+    /// Rebuild the dashboard when data feeding the hero, briefing, tiles, footer
+    /// or tint changes. Coalesced onto an idle callback: at startup a dozen fetch
+    /// completions land in the same main-loop turn and must rebuild tiles once.
     pub(super) fn render_current(&self) {
         if self.render_pending.replace(true) {
             return;
@@ -249,6 +265,8 @@ impl Ctx {
         });
     }
 
+    /// Actual redraw behind `render_current`: only the hero/tiles, footer and
+    /// background depend on these updates, so hourly/daily/alerts are left alone.
     fn render_current_now(&self) {
         let pollen_filter = PollenKind::from_keys(&self.settings.strv("pollen-filter"));
         let s = self.state.borrow();

@@ -1,4 +1,12 @@
 //! OpenFreeMap vector tiles, style preparation and the map's drawing caches.
+//!
+//! - `VectorTileSource` is a custom libshumate DataSource: fetches vector tiles
+//!   off the main thread with a custom user agent and on-disk cache, then emits
+//!   them back on the GTK main thread.
+//! - `load_style` fetches and trims OpenFreeMap styles to the subset
+//!   libshumate 1.7 parses, caching style, TileJSON and sprites.
+//! - `RadarRenderCache` and `MapLayerCache` memoize projected Cairo surfaces
+//!   keyed by frame generation and viewport, so panning and playback stay cheap.
 
 use glib::subclass::prelude::*;
 use shumate::prelude::*;
@@ -76,6 +84,8 @@ impl VectorTileSource {
     pub(super) fn set_url(&self, url: String) { self.imp().url.replace(url); }
 }
 
+/// Run blocking IO on the pool and complete the libshumate request on the GTK
+/// main thread, dropping the result if the request was cancelled meanwhile.
 fn fulfill<F>(
     req: shumate::DataSourceRequest,
     cancellable: Option<gio::Cancellable>,
@@ -101,6 +111,8 @@ fn fulfill<F>(
     });
 }
 
+/// On-disk tile path; hashing the URL template keeps cache entries from
+/// different tile URL revisions and styles apart.
 fn vector_tile_path(cache_dir: &Path, url_template: &str, x: i32, y: i32, z: i32) -> PathBuf {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     url_template.hash(&mut hasher);
@@ -154,6 +166,8 @@ fn fetch_http(url: &str, body_limit: u64) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("fetch {url}: {e}"))
 }
 
+/// Read a cached resource file if fresh, otherwise download and cache it,
+/// falling back to a stale copy when offline.
 fn fetch_cached(
     url: &str, cache_dir: &Path, extension: &str, max_age_secs: u64, body_limit: u64,
 ) -> Result<Vec<u8>, String> {
@@ -288,6 +302,8 @@ fn sanitize_openfreemap_style(style_json: &str, tilejson: &str) -> Result<Prepar
     Ok(PreparedStyle { style_json, source_name, tile_url, minzoom, maxzoom, sprite_base, sprites: Vec::new() })
 }
 
+/// Recursively rewrite `["linear", ...]` specs to the one-element form
+/// libshumate 1.7 accepts.
 fn fix_interpolate(value: &mut serde_json::Value) {
     if let Some(array) = value.as_array_mut() {
         if array.first().and_then(|value| value.as_str()) == Some("interpolate") {
@@ -322,6 +338,8 @@ pub(super) fn placeholder_renderer(dark: bool, source: &VectorTileSource) -> Res
 
 // ---------------- Direct radar viewport renderer ----------------
 
+/// Cache key for the viewport projection: widget size, camera, tile size and
+/// radar grid geometry. Floats are stored as raw bits so comparison is exact.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct LutKey {
     pub(super) w: i32,
@@ -337,6 +355,9 @@ pub(super) struct LutKey {
     pub(super) grid_h: usize,
 }
 
+/// Memoized projection output for the radar overlay: `lut` maps grid cells to
+/// the viewport, `surface` is the painted grid frame, and `overlay_surface`
+/// caches pre-projected PNG overlays (legacy/non-DWD providers).
 #[derive(Default)]
 pub(super) struct RadarRenderCache {
     pub(super) lut_key: Option<LutKey>,
@@ -358,6 +379,8 @@ impl RadarRenderCache {
     }
 }
 
+/// Rendered satellite/map-layer surface for the current layer generation and
+/// viewport.
 #[derive(Default)]
 pub(super) struct MapLayerCache {
     pub(super) key: Option<(u64, u32, u32, u64, u64, u64, u64, u64)>,

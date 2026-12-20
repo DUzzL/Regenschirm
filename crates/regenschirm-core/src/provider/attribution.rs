@@ -1,8 +1,28 @@
 //! Licence attributions for providers and the sources actually used.
+//!
+//! Two views:
+//! - `attribution(id)` returns the mandatory base credits for a provider
+//!   (static licence notices, e.g. CC BY 4.0);
+//! - `active_attribution(id, used)` returns the credits for the currently
+//!   shown place and live state, so the UI never names a source that was not
+//!   used. Frontends fill `UsedSources` from their loaded state.
+//!
+//! Rules:
+//! - Open-Meteo is credited once when any Open-Meteo-backed feature was
+//!   used: air/pressure extras, fallback weather, horizon extension,
+//!   provider-by-design hourly data, confidence band or climate normals;
+//! - MeteoAlarm is credited only for providers that route alerts through it
+//!   and only when alerts were actually loaded;
+//! - map credits (OpenFreeMap/OpenMapTiles/OSM) follow effective map
+//!   visibility: `caps.has_map()` normally, but for Open-Meteo only
+//!   `used.map`, because its map exists only when MeteoAlarm carried polygons;
+//! - when adding a provider, add its base credit here and a branch in
+//!   `active_attribution` if it has provider-specific extra sources.
 
 use super::{capabilities, ProviderId};
 
-/// Mandatory licence attributions for a provider (CC BY where required).
+/// Mandatory base licence attributions for a provider (CC BY where required).
+/// `active_attribution` refines this list with what was actually used.
 pub fn attribution(id: ProviderId) -> Vec<(&'static str, &'static str)> {
     match id {
         ProviderId::Dwd => vec![
@@ -49,12 +69,23 @@ pub fn attribution(id: ProviderId) -> Vec<(&'static str, &'static str)> {
 /// names a source that was not used (e.g. Open-Meteo on a pure NWS place).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UsedSources {
+    /// Open-Meteo air-quality data (CAMS) was loaded; also selects the
+    /// "Open-Meteo / CAMS" credit label.
     pub air: bool,
+    /// Open-Meteo regional MSL-pressure field was loaded.
     pub pressure: bool,
+    /// Sun times were loaded. They are computed locally in `sun.rs`, so this
+    /// flag currently adds no third-party credit.
     pub sun: bool,
+    /// Alerts were loaded; gates extra alert source credits (MeteoAlarm,
+    /// VMA, BBK/NINA).
     pub alerts: bool,
+    /// The civil-protection alert feed failed; suppresses the civil credit
+    /// even when `alerts` is set.
     pub civil_failed: bool,
+    /// The place name came from Nominatim reverse geocoding.
     pub nominatim: bool,
+    /// The initial position came from ipwho.is.
     pub ip_location: bool,
     /// Current weather or forecast came from Open-Meteo because the national
     /// provider failed.
@@ -82,6 +113,7 @@ pub struct UsedSources {
     pub climate: bool,
 }
 
+/// Shared Open-Meteo credit pair; `with_cams` labels air-quality data.
 fn open_meteo_attribution(with_cams: bool) -> (&'static str, &'static str) {
     if with_cams {
         ("Open-Meteo / CAMS (CC BY 4.0)", "https://open-meteo.com")
@@ -92,6 +124,8 @@ fn open_meteo_attribution(with_cams: bool) -> (&'static str, &'static str) {
 
 /// Attribution list for the currently shown place. `None` means no location
 /// yet, which yields an empty list instead of a misleading DWD default.
+/// The provider's own credit comes first, followed by extra data sources,
+/// map credits and geocoding credits in that order.
 pub fn active_attribution(
     id: Option<ProviderId>,
     used: UsedSources,

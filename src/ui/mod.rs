@@ -1,3 +1,9 @@
+//! Shared UI plumbing for the Linux GTK frontend: global CSS (tile tints,
+//! weather backdrop, alert cards), reusable widget builders, icon mapping and
+//! the one-time style installation every dashboard section depends on.
+//!
+//! The stylesheet is installed once per process against the default display;
+//! section modules only add and remove the class names defined here.
 pub mod about;
 pub mod alerts;
 pub mod current;
@@ -25,6 +31,8 @@ use gtk::prelude::*;
 use std::cell::RefCell;
 use std::sync::Once;
 
+// App-wide stylesheet installed once by `install_tints`. Color-mix keeps the
+// tints readable against libadwaita's card and window backgrounds.
 const TINTS: &str = "
 .tint-green   { background-color: color-mix(in srgb, #22c55e 16%, @card_bg_color); }
 .tint-yellow  { background-color: color-mix(in srgb, #fbbf24 20%, @card_bg_color); }
@@ -137,10 +145,12 @@ thread_local! {
     static MOON_CSS: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
+/// Build the moon-phase gradient CSS; `illumination` is the visible disc
+/// percentage and `waxing` chooses which side is lit.
 fn moon_css(illumination: f64, waxing: bool, dark: bool) -> String {
     // Both halves keep enough contrast for the theme foreground.
     let (lit, shadow) = if dark { ("#6f6f6f", "#2f2f2f") } else { ("#e4e4e4", "#a8a8a8") };
-    // A hairline of shadow on a nearly full moon only looks like a glitch.
+    // Snap a nearly full moon to 100 %: a hairline of shadow looks like a glitch.
     let p = if illumination >= 99.5 {
         100.0
     } else {
@@ -178,7 +188,7 @@ fn tints_css() -> String {
     css
 }
 
-/// Install the tile tint classes once for this display.
+/// Install the shared tile/alert CSS once per process for the default display.
 pub fn install_tints() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
@@ -299,6 +309,8 @@ pub fn weather_icon(api: Option<&str>) -> &'static str {
     }
 }
 
+/// Root-window weather classes managed by `window_render::set_weather_bg`;
+/// each refresh removes all of them before applying at most one.
 pub const WEATHER_BG_CLASSES: [&str; 8] = [
     "weather-clear-day",
     "weather-clear-night",

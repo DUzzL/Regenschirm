@@ -1,3 +1,8 @@
+/**
+ * Multi-day forecast card (up to 10 days) with a shared temperature-range
+ * scale, expandable morning/afternoon/evening periods and an Open-Meteo
+ * extension footer when the core extended a short national outlook.
+ */
 package io.github.bartkrauler.regenschirm.ui
 
 import androidx.compose.animation.AnimatedVisibility

@@ -1,4 +1,10 @@
-//! Location: automatic via the XDG location portal, manual via Nominatim search.
+//! Location: automatic via the XDG location portal, manual via Nominatim search,
+//! IP fallback and reverse geocoding, plus saved-place helpers.
+//!
+//! Nominatim calls are throttled process-wide to at most one request per
+//! second. Reverse geocodes are cached in memory (24 h, 128 entries max) and
+//! on disk under rounded coordinates plus language; `ResolvedPlace` formatting
+//! stays provider-independent.
 
 use crate::api::ApiResult;
 use serde::{Deserialize, Serialize};
@@ -351,6 +357,8 @@ fn throttle_wait(last: Option<Instant>, now: Instant) -> Duration {
 }
 
 fn wait_nominatim_throttle() {
+    // Hold the mutex while sleeping so concurrent callers queue up instead of
+    // all waking at the same deadline.
     let mut guard = LAST_SEARCH.lock().unwrap();
     let wait = throttle_wait(*guard, Instant::now());
     if !wait.is_zero() {
@@ -393,6 +401,7 @@ pub fn search_city(query: &str, lang: &str) -> ApiResult<Vec<Place>> {
 
 
 
+/// Parse a Nominatim reverse-geocode response into a main place name.
 fn parse_reverse_geocode(body: &str) -> ApiResult<ResolvedPlace> {
     let r: NomReverseResult =
         serde_json::from_str(body).map_err(|e| format!("parse reverse geocode: {e}"))?;
@@ -436,9 +445,11 @@ pub fn reverse_geocode(lat: f64, lon: f64, lang: &str) -> ApiResult<ResolvedPlac
     parse_reverse_geocode(&body)
 }
 
+/// In-memory reverse-geocode cache: 24 h TTL, cleared wholesale at 128 entries.
 static PLACE_CACHE: OnceLock<Mutex<HashMap<(i64, i64, String), (Instant, ResolvedPlace)>>> =
     OnceLock::new();
 
+/// Key at ~1 km precision plus language, matching the disk entry resolution.
 fn place_cache_key(lat: f64, lon: f64, lang: &str) -> (i64, i64, String) {
     (
         (lat * 100.0).round() as i64,
@@ -509,6 +520,7 @@ pub struct SavedLocation {
 
 pub const MAX_SAVED: usize = 10;
 
+/// Malformed stored JSON falls back to an empty list rather than failing.
 pub fn parse_saved(json: &str) -> Vec<SavedLocation> {
     serde_json::from_str(json).unwrap_or_default()
 }
@@ -528,6 +540,7 @@ pub fn remove_saved(list: &mut Vec<SavedLocation>, target: &SavedLocation) {
     list.retain(|saved| !same_place(saved, target));
 }
 
+/// Treat places within ~1 km as the same saved location.
 fn same_place(a: &SavedLocation, b: &SavedLocation) -> bool {
     (a.lat - b.lat).abs() < 0.01 && (a.lon - b.lon).abs() < 0.01
 }

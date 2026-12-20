@@ -1,5 +1,16 @@
-//! Background checks for new DWD warnings and rain nowcasts. Runs while the
-//! app is open and, after the background portal granted autostart, after login.
+//! Background notification checks for warnings, saved places, rain/storm
+//! nowcasts, pollen and aurora.
+//!
+//! Two entry modes share `start`: the regular GUI process runs the same
+//! 15-minute check timer while open, and the autostart `regenschirm --background`
+//! process stays alive without a window via a `gio::ApplicationHoldGuard` until
+//! all notification switches are turned off. Flatpak requests background
+//! permission through the XDG background portal (`regenschirm --background`).
+//!
+//! Invariants: no network on the GTK main loop (fetches run in
+//! `gio::spawn_blocking`), `busy` prevents overlapping checks, checks are skipped
+//! while the app window is active, and results are discarded if the location or
+//! a notification switch changed while a check was in flight.
 
 use crate::i18n::tr;
 use crate::location;
@@ -26,6 +37,9 @@ pub fn request_permission(reason: String) -> Option<bool> {
     .flatten()
 }
 
+/// Register the notification preference listener and check timers. Also
+/// re-requests the background portal permission on startup if notifications are
+/// enabled but the earlier grant was not recorded.
 pub fn start(app: &adw::Application, settings: Settings, background_mode: bool) {
     let busy = Rc::new(Cell::new(false));
     // Keep the process alive for background checks, but only while they are on.
@@ -127,6 +141,8 @@ fn loc_key(settings: &Settings) -> LocKey {
     }
 }
 
+/// Run one check for the configured location (manual city or portal fix). The
+/// `busy` flag is always cleared on failure so the next timer tick can retry.
 fn check(app: &adw::Application, settings: &Settings, busy: &Rc<Cell<bool>>) {
     if busy.get() || !settings.notifications_enabled() { return; }
     // The dashboard and background checks would fetch the same data; every
@@ -161,6 +177,9 @@ fn check(app: &adw::Application, settings: &Settings, busy: &Rc<Cell<bool>>) {
     });
 }
 
+/// Fetch enabled feeds for one location off the main loop, then hand the results
+/// to the core notification checker and post new events. Results are dropped if
+/// the location or a notification switch changed mid-flight.
 fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f64, lon: f64, key: LocKey) {
     let want_alerts = settings.boolean("notify-warnings");
     let want_saved = want_alerts && settings.boolean("notify-saved-places");
@@ -335,6 +354,8 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
 }
 
 
+/// Post via `GApplication`, using `app.show` as the click action (registered in
+/// `main.rs`) and a priority based on the notification channel.
 fn post_event(app: &adw::Application, event: &regenschirm_core::notifications::NotificationEvent) {
     use regenschirm_core::notifications::NotificationChannel;
     let n = gio::Notification::new(&event.title);

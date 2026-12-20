@@ -1,5 +1,7 @@
-//! Unit conversion and formatting. Input is always Bright Sky's `dwd` units:
-//! temperature °C, wind km/h, pressure hPa, precipitation mm, visibility m.
+//! Unit conversion and formatting. Inputs across the core are canonical
+//! metric values (Bright Sky's `dwd` units): temperature °C, wind km/h,
+//! pressure hPa, precipitation mm, visibility m. Providers convert their
+//! values at parse time, so formatters never see provider-specific units.
 
 use chrono::Timelike;
 

@@ -1,8 +1,11 @@
-//! Croatian Meteorological and Hydrological Service (DHMZ): SYNOP station
-//! observations, 7-day graphical city forecast, official UV index, forest
-//! fire danger index and biometeorological forecast. Warnings use the
-//! MeteoAlarm Croatia feed; the forecast falls back to Open-Meteo when no
-//! station matches or the distance is over 30 km.
+//! Croatian Meteorological and Hydrological Service (DHMZ).
+//!
+//! Supplies XML SYNOP station observations (`hrvatska_n.xml`), a 7-day
+//! graphical city forecast (`7d_graf_i_simboli.xml`), official UV index
+//! (`uvi.xml`), forest fire danger index (`indeks.xml`) and biometeorological
+//! forecast (`bio_novo.xml`). Warnings use the shared MeteoAlarm Croatia
+//! feed; the 7-day forecast falls back to Open-Meteo when the nearest
+//! observation station is over 30 km away or has no matching forecast entry.
 
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse, WeatherSource,
@@ -40,6 +43,8 @@ fn parse_f64(text: Option<String>) -> Option<f64> {
     text?.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
+/// Parse Symfony-style `<Grad ...>` observation blocks; numbers may use a
+/// comma decimal separator.
 fn parse_obs(xml: &str) -> Vec<Station> {
     let mut out = Vec::new();
     for block in crate::provider::xml::blocks(xml, "<Grad ", "</Grad>") {
@@ -87,6 +92,8 @@ fn nearest_station(stations: &[Station], lat: f64, lon: f64) -> Option<(f64, &St
         .min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
+/// `Datum` is `dd.mm.yyyy` and `Termin` is the local hour; DHMZ encodes
+/// midnight at the end of a day as hour 24 of that day, so roll it forward.
 fn parse_timestamp(xml: &str) -> String {
     let date = crate::provider::xml::text(xml, "Datum").unwrap_or_default();
     let hour: u32 = crate::provider::xml::text(xml, "Termin")
@@ -111,6 +118,8 @@ fn parse_timestamp(xml: &str) -> String {
         .unwrap_or_else(|| naive.and_utc().to_rfc3339())
 }
 
+/// DHMZ symbol numbers 1..42 (trailing `n`/`N` forces a night icon) mapped to
+/// conditions; `-` and empty slots mean no data.
 fn symbol_condition(symbol: &str, is_day: bool) -> Option<(&'static str, &'static str)> {
     let raw = symbol.trim();
     if raw.is_empty() || raw == "-" {
@@ -134,6 +143,7 @@ fn symbol_condition(symbol: &str, is_day: bool) -> Option<(&'static str, &'stati
     })
 }
 
+/// Croatian weather-text fallback when `VrijemeZnak` (symbol) is missing.
 fn text_condition(weather: &str, temp: Option<f64>) -> Option<(&'static str, &'static str)> {
     let lower = weather.to_lowercase();
     if lower.contains("kiš") || lower.contains("pljus") || lower.contains("rosulj") {
@@ -166,6 +176,7 @@ fn current_from_obs(station: &Station, xml: &str, dist_km: f64, _lat: f64, lon: 
             condition,
             temperature: station.temp,
             dew_point: super::dew_point_c(station.temp, station.humidity),
+            // 0 % is a missing-sensor sentinel in the DHMZ feed.
             relative_humidity: station.humidity.filter(|v| *v > 0.0),
             pressure_msl: station.pressure,
             visibility: None,
@@ -200,6 +211,8 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
 
 // ---- 7-day forecast ----
 
+/// Fold Croatian diacritics and drop administrative/noise tokens (`rc`, `np`,
+/// `sv`, `aerodrom`, `zracna luka`) so observation and forecast names match.
 fn normalize_name(input: &str) -> String {
     let mut tokens = Vec::new();
     for raw in input.to_lowercase().split(|c: char| !c.is_alphanumeric()) {
@@ -241,6 +254,8 @@ fn normalize_name(input: &str) -> String {
     out
 }
 
+/// Pre-scan `<grad ime="...">` names and byte offsets once: the 7-day XML is
+/// up to 12 MB and we only slice out the one station block we need.
 fn forecast_station_entries(xml: &str) -> Vec<(String, usize)> {
     let mut names = Vec::new();
     let mut rest = xml;
@@ -256,6 +271,9 @@ fn forecast_station_entries(xml: &str) -> Vec<(String, usize)> {
     names
 }
 
+/// Match an observation station name to a forecast block: exact normalized
+/// match, then explicit aliases for reordered/renamed stations, then shortest
+/// containing candidate.
 fn match_forecast_station(obs_name: &str, entries: &[(String, usize)]) -> Option<(String, usize)> {
     let want = normalize_name(obs_name);
     if want.is_empty() {
@@ -348,6 +366,7 @@ fn parse_forecast_block(block: &str, lat: f64, lon: f64) -> ApiResult<Vec<Weathe
             continue;
         };
         let Ok(mut hour) = hour_raw.trim().parse::<u32>() else { continue };
+        // Same hour-24 midnight convention as the observation `Termin`.
         if hour >= 24 {
             date += Duration::days(1);
             hour -= 24;
@@ -446,6 +465,8 @@ const UV_FALLBACK_COORDS: [(&str, f64, f64); 3] = [
     ("crikvenica", 45.171, 14.690),
 ];
 
+/// UV feed: one `<Podatci>` block per station with hourly `<Termin>` values;
+/// take the station's daily maximum, ignoring `-` and empty slots.
 fn parse_uv_xml(xml: &str) -> Option<(String, Vec<(String, u8)>)> {
     let datum = crate::provider::xml::text(xml, "Datum")?;
     let date = NaiveDate::parse_from_str(datum.trim(), "%d.%m.%Y").ok()?;
@@ -486,6 +507,9 @@ fn parse_uv_xml(xml: &str) -> Option<(String, Vec<(String, u8)>)> {
     Some((date.to_string(), reports))
 }
 
+/// Resolve a station name from a feed that has no coordinates (UV, fire) to
+/// lat/lon: normalized exact match in observations, then curated `extra`
+/// coordinates, then a containing-name match.
 fn station_coords(
     name: &str,
     obs: &[Station],
@@ -553,6 +577,8 @@ const FIRE_EXTRA_COORDS: [(&str, f64, f64); 9] = [
     ("gorice", 45.16, 17.25),
 ];
 
+/// Prefer the localized `indeks` text (Croatian or English); fall back to the
+/// Canadian FWI class thresholds when the text is absent or unknown.
 fn fire_level(indeks: &str, fwi: f64) -> Option<u8> {
     let text = indeks.to_lowercase();
     if text.contains("vrlo mala") || text.contains("very low") { return Some(1); }
@@ -623,6 +649,8 @@ const BIO_REGIONS: [(&str, &str); 5] = [
     ("juznijadran", "Južni Jadran"),
 ];
 
+/// Map a point to DHMZ's five hand-drawn biometeorological regions; points
+/// outside Croatia default to central Croatia.
 fn bio_region(lat: f64, lon: f64) -> &'static str {
     if !(42.0..=46.8).contains(&lat) || !(13.0..=19.7).contains(&lon) {
         return "sredisnja";
@@ -660,6 +688,8 @@ fn parse_bio_station(block: &str, key: &str) -> Option<i64> {
     rest[..end].trim().parse().ok()
 }
 
+/// DHMZ biometeorological scale: 1 = high load, 2 = low, everything else
+/// (3) = positive/neutral conditions.
 fn bio_level(value: i64) -> BioLevel {
     match value {
         1 => BioLevel::High,
@@ -677,6 +707,8 @@ fn parse_bio_xml(xml: &str, lat: f64, lon: f64) -> Option<BiowetterReport> {
         .unwrap_or("Hrvatska");
     let last_update = crate::provider::xml::text(xml, "Prognozirano").unwrap_or_default();
     let mut periods = Vec::new();
+    // Daily bulletin only: each block is one date, reported as an afternoon
+    // period, with the zone's free-text recommendation attached.
     for block in crate::provider::xml::blocks(xml, "<Podaci>", "</Podaci>") {
         let Some(datum) = crate::provider::xml::text(block, "Datum") else { continue };
         let Ok(day) = NaiveDate::parse_from_str(datum.trim(), "%d.%m.%Y") else { continue };

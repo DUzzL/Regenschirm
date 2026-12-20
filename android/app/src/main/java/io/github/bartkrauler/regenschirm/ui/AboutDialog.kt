@@ -1,3 +1,4 @@
+/** About dialog: version, project links and the snapshot's data source list. */
 package io.github.bartkrauler.regenschirm.ui
 
 import androidx.compose.foundation.clickable

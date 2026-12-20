@@ -1,3 +1,10 @@
+/**
+ * Framework-only location pipeline shared by phone, watch and background
+ * workers (no Play Services). Resolution order: recent system fix, parallel
+ * provider race, last-known/stored fix, then the Rust core's IP estimate.
+ * Only coarse permission is requested; fixes older than [MAX_FIX_AGE_MS] are
+ * rejected so stale coordinates never drive widgets or alerts.
+ */
 package io.github.bartkrauler.regenschirm.core
 
 import android.Manifest
@@ -28,10 +35,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.regenschirm_ffi.FfiLocation
 import kotlin.coroutines.resume
 
+/** Persistent last-known fix used as an offline fallback across app restarts. */
 val Context.locationDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "regenschirm_location",
 )
 
+/** A resolved coordinate; [ip] marks the coarse Rust-core IP estimate, not a system fix. */
 data class DeviceLocation(
     val lat: Double,
     val lon: Double,

@@ -1,5 +1,9 @@
 //! "Past weather" dialog: five years of one calendar day, or a single past
 //! year, from the active provider's station observations or archive.
+//!
+//! Opened from the header button once the location has history capability.
+//! Date controls debounce reloads and each load carries a generation id so late
+//! worker results are dropped after the user changes date or closes the dialog.
 
 use super::section::Section;
 use crate::history::{self, HistoryEntry, Summary, YearChoice};
@@ -34,6 +38,7 @@ struct HistoryUi {
 
 impl HistoryUi {
     fn choice(&self) -> YearChoice {
+        // Combo index 0 is "Last 5 years"; 1 is the newest single year, counting down.
         match self.period.selected() {
             0 => YearChoice::LastFive,
             selected => YearChoice::Year(self.first_year - (selected as i32 - 1)),
@@ -46,6 +51,7 @@ impl HistoryUi {
         if self.day_adjustment.upper() == upper {
             return;
         }
+        // Clamp the day without letting programmatic changes trigger a reload.
         self.updating.set(true);
         self.day_adjustment.set_upper(upper);
         if self.day.value() > upper {
@@ -54,6 +60,7 @@ impl HistoryUi {
         self.updating.set(false);
     }
 
+    /// Coalesce rapid spin/combo edits into one fetch after a short pause.
     fn schedule(&self) {
         let generation = self.debounce.get() + 1;
         self.debounce.set(generation);
@@ -360,6 +367,7 @@ fn year_card(entries: &[HistoryEntry], units: &Units, single_year: bool) -> gtk:
         .iter()
         .filter_map(|entry| entry.day.as_ref().and_then(|day| day.tmax))
         .fold(f64::MIN, f64::max);
+    // Same normalization as the forecast list: bars share one min/max span.
     let span = if gmax - gmin < 0.1 { 1.0 } else { gmax - gmin };
 
     for (index, entry) in entries.iter().enumerate() {

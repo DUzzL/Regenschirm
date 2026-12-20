@@ -1,7 +1,10 @@
-//! MeteoSwiss open data: localised 9-day daily forecasts from the FSDI STAC
-//! API (data.geo.admin.ch), SwissMetNet 10-minute stations and daily history,
-//! and pollen station measurements. Warnings come from the MeteoAlarm CH feed
-//! (`meteoalarm`).
+//! MeteoSwiss open data (data.geo.admin.ch OGD/STAC).
+//!
+//! Supplies localised 9-day daily forecasts from the FSDI STAC API,
+//! SwissMetNet 10-minute station observations and daily history, and pollen
+//! station measurements. Warnings come from the shared MeteoAlarm CH feed.
+//! OGD CSV files are Latin-1, semicolon-separated; STAC items are ordered by
+//! id (timestamp-like) to pick the newest complete six-parameter run.
 //!
 //! The hourly local-forecast CSVs are ~33 MB per parameter, so the hourly
 //! chart uses Open-Meteo's MeteoSwiss ICON-CH1 model instead (credited as an
@@ -41,6 +44,8 @@ const FORECAST_PARAMS: [&str; 6] = [
 const HOURLY_MODEL: &str = "meteoswiss_icon_ch1";
 const HOURLY_DAYS: u8 = 3;
 
+/// OGD CSV files are ISO-8859-1 (not UTF-8); a byte-to-char mapping preserves
+/// umlauts like `Zürich` without a decoding dependency.
 fn latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| b as char).collect()
 }
@@ -185,6 +190,8 @@ fn parse_points(bytes: &[u8]) -> Vec<Point> {
     out
 }
 
+/// Forecast point metadata is stable; keep the parsed list in the disk cache
+/// for a week instead of re-downloading the CSV.
 fn forecast_points(cache: &Cache) -> ApiResult<Vec<Point>> {
     if let Some((points, _)) = cache.load::<Vec<Point>>("history_ch-lf-points", 0.0, 0.0, 7 * 24 * 3600) {
         if !points.is_empty() {
@@ -226,9 +233,11 @@ struct StacAsset {
 /// A run during publication can have files for some parameters only; an
 /// item without a complete run is skipped instead of mixing runs.
 fn select_latest_run(mut features: Vec<StacFeature>) -> Option<BTreeMap<String, String>> {
+    // STAC item ids are timestamp-prefixed (e.g. `20261215-ch`); newest first.
     features.sort_by(|a, b| b.id.cmp(&a.id));
     for feature in features {
         let mut by_param: BTreeMap<&str, BTreeMap<String, String>> = BTreeMap::new();
+        // Asset names look like `vnut12.lssw.<run>.<param>.csv`.
         for (name, asset) in &feature.assets {
             let parts: Vec<&str> = name.split('.').collect();
             if parts.len() != 5 || parts[0] != "vnut12" || parts[4] != "csv" {
@@ -272,12 +281,18 @@ fn latest_run() -> ApiResult<BTreeMap<String, String>> {
         .ok_or_else(|| "no MeteoSwiss local forecast run available".to_string())
 }
 
+/// Parameter CSV timestamps start with `YYYYMMDD` (followed by hour/run);
+/// keep only the calendar date for daily aggregation.
 fn iso_date(stamp: &str) -> Option<String> {
     let day = stamp.get(..8)?;
     let date = NaiveDate::parse_from_str(day, "%Y%m%d").ok()?;
     Some(date.format("%Y-%m-%d").to_string())
 }
 
+/// One national CSV holds rows for every forecast point; column 3 is the
+/// date-run stamp and column 4 the value. Filter by both point id and point
+/// type because a numeric id can exist for different point types (e.g. town
+/// vs ZIP code).
 fn parse_param_csv(text: &str, pid: u32, ptype: u8) -> BTreeMap<String, f64> {
     let mut out = BTreeMap::new();
     let mut lines = text.lines();
@@ -319,6 +334,9 @@ fn pictogram(code: u32) -> (&'static str, &'static str) {
     }
 }
 
+/// Build daily rows for one point from the six parameter CSVs. Dates come
+/// from precipitation plus the temperature/pictogram series; a date without
+/// any temperature or precipitation is skipped. Native q10/q90 are kept.
 fn build_days(
     texts: &BTreeMap<&'static str, String>,
     pid: u32,
@@ -374,6 +392,8 @@ fn build_days(
 /// files for every forecast point.
 const ASSET_TTL_SECS: i64 = 6 * 3600;
 
+/// Cache keys must be filename-safe, so hash the long STAC href (FNV-1a)
+/// and prefix it with the parameter name.
 fn asset_cache_key(param: &str, href: &str) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
     for byte in href.as_bytes() {
@@ -447,6 +467,8 @@ pub fn weather(cache: &Cache, lat: f64, lon: f64, _tz: &str) -> ApiResult<Weathe
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, p)| p.clone())
         .ok_or("no MeteoSwiss forecast point")?;
+    // The cached forecast is keyed by coarse location; only reuse it when it
+    // was built for the same nearest point id/type (the grid may change).
     let days = match cache.load::<CachedForecast>("ch-forecast", lat, lon, FORECAST_TTL_SECS) {
         Some((cached, _)) if cached.ptype == point.ptype && cached.pid == point.id => cached.days,
         _ => {
@@ -461,6 +483,8 @@ pub fn weather(cache: &Cache, lat: f64, lon: f64, _tz: &str) -> ApiResult<Weathe
             days
         }
     };
+    // Hourly chart uses Open-Meteo's MeteoSwiss ICON-CH1 model (3 days), but a
+    // failure there must not discard MeteoSwiss's own daily forecast.
     let (hourly, hourly_open_meteo) =
         match crate::provider::open_meteo::weather_with_model(lat, lon, HOURLY_MODEL, HOURLY_DAYS) {
             Ok(resp) if !resp.weather.is_empty() => (resp.weather, true),
@@ -479,6 +503,7 @@ pub fn weather(cache: &Cache, lat: f64, lon: f64, _tz: &str) -> ApiResult<Weathe
 
 // ---- SwissMetNet current weather + history ----
 
+/// SwissMetNet station CSVs live under the lowercase station abbreviation.
 fn smn_csv_url(abbr: &str, kind: &str) -> String {
     let lower = abbr.to_ascii_lowercase();
     format!("{SMN_BASE}/{lower}/ogd-smn_{lower}_{kind}.csv")
@@ -531,9 +556,12 @@ fn parse_current(
     let temperature = num(&last, i_temp);
     let humidity = num(&last, i_hum);
     let dew_point = num(&last, i_dew).or_else(|| super::dew_point_c(temperature, humidity));
+    // 10-minute sums/durations scaled to hourly rates: precipitation and
+    // sunshine minutes in the last 10 min are both ×6.
     let precip_60 = num(&last, i_precip).map(|v| v * 6.0);
     let solar_60 = num(&last, i_rad).map(|v| v / 1000.0);
     let sunshine_60 = num(&last, i_sun).map(|v| v * 6.0);
+    // Radiation > 50 W/m² counts as sunny for the condition icon.
     let sunny = num(&last, i_rad).map(|v| v > 50.0);
     let (condition, icon) =
         crate::provider::current_icon(temperature, precip_60, None, sunny, lon);
@@ -546,6 +574,7 @@ fn parse_current(
             temperature,
             dew_point,
             relative_humidity: humidity,
+            // pp0qffs0 is QFF (pressure reduced to sea level).
             pressure_msl: num(&last, i_rh),
             visibility: None,
             cloud_cover: None,
@@ -576,6 +605,9 @@ pub fn history_day(
         .map_err(|e| format!("invalid date {day}: {e}"))?;
     let stations = smn_stations()?;
     let (_, station) = nearest_station(&stations, lat, lon).ok_or("no SwissMetNet station")?;
+    // The current year's CSV grows daily and is small (`d_recent`), so fetch
+    // it fresh. Past years are immutable huge files (`d_historical`, ~3.8 MB),
+    // cached parsed per station-year in the disk cache.
     let recent = date.year() >= chrono::Local::now().year();
     let rows: Vec<DailyForecast> = if recent {
         // The current year's file changes daily, so it is fetched fresh (~58 KB).
@@ -672,6 +704,7 @@ fn pollen_level(count: f64) -> PollenLevel {
     }
 }
 
+/// (OGD species group, (preferred, fallback) column ids, app species).
 const POLLEN_COLUMNS: [(&str, (&str, &str), PollenKind); 7] = [
     ("kaalnu", ("kaalnud1", "kaalnud0"), PollenKind::Erle),
     ("kabetu", ("kabetud1", "kabetud0"), PollenKind::Birke),
@@ -682,6 +715,9 @@ const POLLEN_COLUMNS: [(&str, (&str, &str), PollenKind); 7] = [
     ("khpoac", ("khpoacd1", "khpoacd0"), PollenKind::Graeser),
 ];
 
+/// Parse the newest row of a pollen station's `d_recent.csv`. Values are
+/// daily mean concentrations (No/m³); prefer the `d1` column and fall back to
+/// `d0` when it is missing.
 fn parse_pollen_daily(text: &str, station: &str, today: NaiveDate) -> Option<PollenReport> {
     let mut lines = text.lines();
     let header: Vec<String> = fields(lines.next()?).iter().map(|s| s.to_string()).collect();
@@ -735,6 +771,7 @@ pub fn pollen(lat: f64, lon: f64) -> ApiResult<Option<PollenReport>> {
             .total_cmp(&crate::pollen::distance_km(lat, lon, b.lat, b.lon))
     });
     let today = chrono::Local::now().date_naive();
+    // Not every pollen station publishes recent data; try the three nearest.
     for station in ordered.into_iter().take(3) {
         let lower = station.abbr.to_ascii_lowercase();
         let url = format!("{POLLEN_BASE}/{lower}/ogd-pollen_{lower}_d_recent.csv");

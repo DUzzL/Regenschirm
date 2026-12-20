@@ -1,6 +1,10 @@
-//! Singapore NEA / MSS open data (data.gov.sg): station observations, two-hour
-//! forecast nowcast, four-day outlook (+ Open-Meteo hourly and days 5-10) and
-//! official UV index.
+//! Singapore NEA / MSS open data (data.gov.sg).
+//!
+//! Supplies station observations (`air-temperature`, `relative-humidity`,
+//! `rainfall`, `wind-speed`, `wind-direction`), the two-hour area forecast
+//! nowcast, the four-day outlook (v2 API) plus Open-Meteo hourly/days 5-10,
+//! and the official UV index. Both v1 (`/v1/environment`) and v2
+//! (`/v2/real-time/api`) data.gov.sg bases are in use.
 
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
@@ -15,6 +19,8 @@ use std::collections::BTreeMap;
 const BASE: &str = "https://api.data.gov.sg/v1/environment";
 const V2_BASE: &str = "https://api-open.data.gov.sg/v2/real-time/api";
 const BODY_LIMIT: u64 = 2 * 1024 * 1024;
+/// Order matters: `current_weather` requires index 0 (temperature) and treats
+/// the remaining four as optional.
 const CURRENT_ENDPOINTS: [&str; 5] = [
     "air-temperature",
     "relative-humidity",
@@ -78,6 +84,9 @@ struct NearestReading {
     distance_km: f64,
 }
 
+/// Each NEA endpoint returns station metadata plus timestamped reading lists;
+/// pick the newest item, then the nearest station with a finite value and
+/// known coordinates.
 fn parse_nearest_reading(
     resp: &StationResponse,
     endpoint: &str,
@@ -118,6 +127,9 @@ fn fetch_station(endpoint: &str, lat: f64, lon: f64) -> ApiResult<NearestReading
 }
 
 pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
+    // All five metric endpoints are independent; fetch concurrently and keep
+    // their order (temperature first). A failure of an optional endpoint just
+    // leaves that field empty.
     let mut readings = crate::provider::map_ordered(&CURRENT_ENDPOINTS, 5, |ep| {
         fetch_station(ep, lat, lon)
     })
@@ -136,6 +148,8 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
         Some(temperature.value), precip_60, None, None, lon,
     );
     let humidity_value = humidity.as_ref().map(|h| h.value);
+    // Even though each metric picks its own nearest station, response source
+    // metadata reports the temperature station's name/distance.
     Ok(CurrentResponse {
         weather: CurrentWeather {
             timestamp: temperature.timestamp.clone(),
@@ -211,6 +225,9 @@ struct FourDayItem {
     temperature: HighLow,
 }
 
+/// NEA four-day outlook gives short codes (`SU`, `PC`, `TL`, ...) with a
+/// summary; older/partial rows omit the code, so derive one from the summary
+/// keywords before mapping.
 fn code_condition(code: &str, summary: &str, is_day: bool) -> (&'static str, &'static str) {
     let clear = if is_day { "clear-day" } else { "clear-night" };
     let partly = if is_day { "partly-cloudy-day" } else { "partly-cloudy-night" };
@@ -258,6 +275,8 @@ fn code_condition(code: &str, summary: &str, is_day: bool) -> (&'static str, &'s
     }
 }
 
+/// Flatten the four-day records into daily rows; sort and deduplicate by date
+/// (the records may overlap).
 fn parse_four_day(env: FourDayEnvelope) -> Vec<DailyForecast> {
     let mut days = Vec::new();
     for record in env.data.records {
@@ -303,6 +322,8 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
         confidence_open_meteo: false,
     });
     resp.hourly_open_meteo = !resp.weather.is_empty();
+    // Start with days rebuilt from Open-Meteo hourly records, then overwrite
+    // matching dates with NEA's native 4-day rows; Open-Meteo fills day 5+.
     let mut by_date: BTreeMap<String, DailyForecast> = BTreeMap::new();
     for day in crate::daily::aggregate(&resp.weather) {
         let date = day.date.to_string();
@@ -375,11 +396,16 @@ struct TwoHourResponse {
     items: Vec<TwoHourItem>,
 }
 
+/// NEA's two-hour forecast is a text phrase per area; treat rain/shower/
+/// drizzle/thunder as rain.
 fn forecast_is_rain(text: &str) -> bool {
     let t = text.to_ascii_lowercase();
     t.contains("rain") || t.contains("shower") || t.contains("drizzle") || t.contains("thunder")
 }
 
+/// Two-hour forecast: match the nearest NEA area, read the latest valid
+/// period, and express it as Starting/Raining/Dry relative to `now`. Once the
+/// period has ended there is no nowcast.
 fn nowcast_from_two_hour(
     resp: &TwoHourResponse,
     lat: f64,
@@ -455,6 +481,8 @@ struct UvResponse {
     items: Vec<UvItem>,
 }
 
+/// UV endpoint returns timestamped index values; take the latest item and the
+/// maximum value among entries dated to that forecast day.
 fn parse_uv(resp: &UvResponse) -> Option<OfficialUvReport> {
     let item = resp.items.last()?;
     let forecast_day = crate::api::parse_ts(&item.timestamp)

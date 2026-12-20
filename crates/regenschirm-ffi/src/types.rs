@@ -1,4 +1,10 @@
 //! FFI records and enums mirrored from `regenschirm-core`.
+//!
+//! UniFFI records cannot contain core types directly, so these structs form a
+//! flat boundary: core viewmodels preformat localized/unit strings (see
+//! `FfiDashboardSnapshot`) and the Android/Wear UIs only render them. Enums
+//! mirror core 1:1; the exhaustive `From` matches mean a new core variant fails
+//! to compile here until this binding is updated.
 
 use regenschirm_core::api::AlertSource;
 use regenschirm_core::notifications::NotificationChannel as CoreChannel;
@@ -188,6 +194,8 @@ pub struct FfiMetricTile {
     pub tone_alpha: Option<f32>,
 }
 
+/// Provider feature flags for the current coordinates; the UI uses these to
+/// hide or disable sections instead of issuing doomed fetches.
 #[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiCapabilities {
     pub station: bool, pub forecast_days: u8, pub radar: bool,
@@ -200,10 +208,10 @@ pub struct FfiCapabilities {
     pub biowetter: bool, pub fire_danger: bool,
     /// The provider's WMS serves raster map layers as PNG.
     pub map_layers: bool,
-    /// River gauge data is available (PEGELONLINE, Germany).
+    /// River-gauge flood context is available via the flood facade.
     pub flood: bool,
-    /// The outlook can be extended to 10 days from Open-Meteo (AT/DK,
-    /// enabled by default).
+    /// The outlook can be extended to 10 days from Open-Meteo where the national
+    /// provider stops short (e.g. GeoSphere, DMI, ARSO; enabled by default).
     pub horizon_extend: bool,
 }
 
@@ -226,6 +234,8 @@ impl From<regenschirm_core::provider::Capabilities> for FfiCapabilities {
 #[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiSource { pub name: String, pub url: String }
 
+/// Complete dashboard model for one location, built by `ClientState::snapshot_inner`
+/// under the client lock and consumed by stateless UI renderers.
 #[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiDashboardSnapshot {
     pub place: String,

@@ -1,4 +1,15 @@
 //! Local wall clocks and DWD day windows, without a bundled tz database.
+//!
+//! Most national providers return UTC timestamps, while the UI displays
+//! local wall time and groups daily rows by the local calendar date.
+//! Offsets are therefore computed from fixed per-provider rules and the
+//! EU/NA DST switches in this module. DWD and Open-Meteo timestamps already
+//! carry the location's offset, so `local_offset` returns UTC for them;
+//! `place_offset` still computes their wall-clock offset for local-date and
+//! sun-time calculations.
+//!
+//! Shortcuts are marked `shortcut:` where a longitude band approximates a
+//! real timezone; upgrade to bundled tz data if exact regional zones matter.
 
 use super::{geo, meteoalarm, resolve, ProviderId};
 use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Timelike, Utc, Weekday};
@@ -7,6 +18,8 @@ use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Timelike, Utc
 /// Bright Sky timestamps and daily grouping depend on it.
 pub(super) const DWD_TZ: &str = "Europe/Berlin";
 
+/// `(start, end)` RFC 3339 window for Bright Sky's 10-day request, starting
+/// at local midnight in Berlin (not UTC) so DWD daily rows line up.
 pub(super) fn dwd_day_window(now: DateTime<Utc>) -> (String, String) {
     let current_offset = zone_minutes(60, is_eu_dst(now));
     let local_date = now.with_timezone(&current_offset).date_naive();
@@ -59,6 +72,7 @@ pub fn place_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
 // services below send UTC, so the UI would show UTC and group daily rows by
 // the wrong calendar date. The switches are computed without a tz database.
 
+/// Last `weekday` of a month, used for the EU DST switch Sundays.
 fn last_weekday_of_month(year: i32, month: u32, weekday: Weekday) -> NaiveDate {
     let first_next = if month == 12 {
         NaiveDate::from_ymd_opt(year + 1, 1, 1)
@@ -73,6 +87,8 @@ fn last_weekday_of_month(year: i32, month: u32, weekday: Weekday) -> NaiveDate {
     day
 }
 
+/// `n`-th `weekday` of a month (1-based), used for the North American
+/// DST switch Sundays.
 fn nth_weekday_of_month(year: i32, month: u32, weekday: Weekday, n: u32) -> NaiveDate {
     let first = NaiveDate::from_ymd_opt(year, month, 1).expect("valid month");
     let offset = (weekday.num_days_from_monday() as i64
@@ -81,6 +97,9 @@ fn nth_weekday_of_month(year: i32, month: u32, weekday: Weekday, n: u32) -> Naiv
     first + Duration::days(offset + (n as i64 - 1) * 7)
 }
 
+/// EU summer time: last Sunday in March 01:00 UTC to last Sunday in October
+/// 01:00 UTC. Drives DST for European providers and MeteoAlarm countries
+/// except explicit exceptions (Iceland, non-EU members).
 pub(crate) fn is_eu_dst(utc: DateTime<Utc>) -> bool {
     let year = utc.year();
     let start = last_weekday_of_month(year, 3, Weekday::Sun)
@@ -92,6 +111,9 @@ pub(crate) fn is_eu_dst(utc: DateTime<Utc>) -> bool {
     utc >= start && utc < end
 }
 
+/// North American summer time: 2nd Sunday in March to 1st Sunday in
+/// November. `std_minutes` is the standard offset (negative west of UTC);
+/// switch times are defined in local standard time, hence the subtraction.
 fn is_na_dst(utc: DateTime<Utc>, std_minutes: i32) -> bool {
     let year = utc.year();
     let start = nth_weekday_of_month(year, 3, Weekday::Sun, 2)
@@ -103,6 +125,7 @@ fn is_na_dst(utc: DateTime<Utc>, std_minutes: i32) -> bool {
     utc >= start.and_utc() && utc < end.and_utc()
 }
 
+/// Fixed offset from standard offset in minutes, adding one hour for DST.
 fn zone_minutes(base_minutes: i32, dst: bool) -> FixedOffset {
     FixedOffset::east_opt((base_minutes + if dst { 60 } else { 0 }) * 60)
         .unwrap_or_else(|| FixedOffset::east_opt(0).expect("UTC"))
@@ -151,6 +174,7 @@ pub(crate) fn local_offset(id: ProviderId, _lat: f64, lon: f64, utc: DateTime<Ut
                 zone_minutes(-480, is_na_dst(utc, -480))
             }
         }
+        // Outlying US zones first, then approximate CONUS bands by longitude.
         ProviderId::Nws => {
             if _lat < 20.0 && lon > -70.0 {
                 zone_minutes(-240, false) // Puerto Rico / USVI
@@ -171,6 +195,8 @@ pub(crate) fn local_offset(id: ProviderId, _lat: f64, lon: f64, utc: DateTime<Ut
     }
 }
 
+/// Convert a UTC instant to the provider's local wall clock. DWD and
+/// Open-Meteo return UTC here because their stamps already carry an offset.
 pub(crate) fn to_local_dt(
     dt: DateTime<Utc>,
     id: ProviderId,
@@ -192,6 +218,8 @@ pub(crate) fn to_local_rfc3339(ts: &str, id: ProviderId, lat: f64, lon: f64) -> 
     }
 }
 
+/// Offset for a `YYYY-MM-DD` date, evaluated at noon UTC; invalid dates
+/// fall back to UTC. Used for synthetic daily-row timestamps.
 pub(crate) fn local_date_offset(
     id: ProviderId,
     lat: f64,
@@ -205,7 +233,8 @@ pub(crate) fn local_date_offset(
         .unwrap_or_else(|| FixedOffset::east_opt(0).expect("UTC"))
 }
 
-/// `date` at `hour` local wall time as RFC 3339.
+/// `date` at `hour` local wall time as RFC 3339; falls back to `+00:00`
+/// when the date or local time cannot be resolved.
 pub(crate) fn local_stamp(date: &str, hour: u32, offset: FixedOffset) -> String {
     let Ok(day) = NaiveDate::parse_from_str(date, "%Y-%m-%d") else {
         return format!("{date}T{hour:02}:00:00+00:00");
@@ -216,12 +245,15 @@ pub(crate) fn local_stamp(date: &str, hour: u32, offset: FixedOffset) -> String 
         .unwrap_or_else(|| format!("{date}T{hour:02}:00:00+00:00"))
 }
 
-/// Rough solar day (07:00–19:00 local solar time) from a UTC hour and lon.
+/// Rough solar day (07:00–19:00 local solar time) from a UTC hour and
+/// rounded longitude offset; ignores DST and real solar equations.
 pub(crate) fn is_solar_day(hour_utc: i64, lon: f64) -> bool {
     let local = (hour_utc + (lon / 15.0).round() as i64).rem_euclid(24);
     (7..19).contains(&local)
 }
 
+/// Solar-day test for a timestamp string; unparseable stamps use the
+/// current UTC hour so a single bad timestamp never drops the icon.
 pub(crate) fn is_solar_day_ts(ts: &str, lon: f64) -> bool {
     crate::api::parse_ts(ts)
         .map(|t| is_solar_day(t.with_timezone(&Utc).hour() as i64, lon))

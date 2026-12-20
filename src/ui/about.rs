@@ -1,4 +1,8 @@
 //! About dialog: version, description, data sources, credits and links.
+//!
+//! The credits here must stay in sync with the providers named in the
+//! dashboard footer; each service used by the app gets a link or
+//! acknowledgement entry.
 
 use crate::i18n::tr;
 

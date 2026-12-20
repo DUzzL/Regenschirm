@@ -1,5 +1,23 @@
-//! Fetch facades: route a request to the national provider and fall back to
-//! Open-Meteo where that keeps the app usable.
+//! Fetch facades: route a request by coordinate to the national provider
+//! and apply shared fallback / extension rules around the provider modules.
+//!
+//! Routing is always `resolve(lat, lon)` -> provider module. Provider
+//! modules fetch and parse into canonical API types; cross-cutting policy
+//! lives here:
+//! - `with_open_meteo_fallback` retries failed or empty national answers
+//!   through Open-Meteo, marks the response as `fallback` so attribution
+//!   and the UI credit the real source, and keeps both errors when both
+//!   providers fail so offline caches still work;
+//! - providers that already use Open-Meteo for a dataset by design (hourly
+//!   forecast for IMGW/CHMI/IMO/RMI/Ilmateenistus/ANM/DPC, history for
+//!   NWS/HKO/NEA/DPC, current conditions for DPC) skip the second fallback;
+//! - the optional 10-day horizon extension only applies to providers with
+//!   `Capabilities::horizon_extend` (GeoSphere, DMI, ARSO);
+//! - MeteoAlarm-routed providers share per-country raw feed caching and
+//!   point refiltering (`alerts_cached` / `cached_alerts`).
+//!
+//! Frontends gate calls on `Capabilities`; unsupported providers return
+//! an empty/default value or `Ok(None)` rather than an error.
 
 use super::time::{dwd_day_window, is_solar_day, DWD_TZ};
 use super::{
@@ -116,6 +134,9 @@ pub(crate) fn with_open_meteo_fallback<T: MarkFallback>(
     }
 }
 
+/// Current conditions for a place. Falls back to Open-Meteo on failure or
+/// an empty answer, except for DPC (already Open-Meteo-based) and
+/// Open-Meteo itself.
 pub fn current_weather(lat: f64, lon: f64, _tz: &str) -> ApiResult<CurrentResponse> {
     let id = resolve(lat, lon);
     let primary = match id {
@@ -151,6 +172,12 @@ pub fn current_weather(lat: f64, lon: f64, _tz: &str) -> ApiResult<CurrentRespon
     with_open_meteo_fallback(primary, || open_meteo::current_weather(lat, lon))
 }
 
+/// Hourly forecast plus optional daily rows, with the shared Open-Meteo
+/// fallback and horizon-extension policy. `extend` is the user's 10-day
+/// opt-in: GeoSphere/DMI merge extra days, ARSO extends its national list,
+/// and an Open-Meteo fallback answer (already 10 days) is returned as-is.
+/// `confidence` optionally attaches the Open-Meteo ensemble band and never
+/// fails the forecast when that optional band fetch fails.
 pub fn weather(
     cache: &Cache,
     lat: f64,
@@ -281,6 +308,11 @@ pub(super) fn merge_horizon_extension(
     primary
 }
 
+/// One past day. `Ok(None)` from a provider means history is intentionally
+/// not offered there and is returned without fallback; an error triggers
+/// the Open-Meteo archive fallback and marks the answer as fallback. Most
+/// providers receive the `YYYY-MM-DD` prefix of `date`; DWD keeps the full
+/// date-window strings.
 pub fn history_day(
     cache: &Cache,
     lat: f64,
@@ -332,6 +364,13 @@ pub fn history_day(
     }
 }
 
+/// Official alerts for the place. National providers with their own feeds
+/// are dispatched first; DMI, providers without a national alert feed and
+/// the Open-Meteo fallback go through MeteoAlarm by country. Keep the
+/// MeteoAlarm-routed lists in `alerts`, `warning_map`, `alerts_cached`,
+/// `cached_alerts` and `warning_region_changed` aligned with
+/// `capabilities_for`; MeteoLux and Ilmateenistus merge their own feeds with
+/// MeteoAlarm inside their provider modules.
 pub fn alerts(lat: f64, lon: f64, _tz: &str) -> ApiResult<AlertsResponse> {
     match resolve(lat, lon) {
         ProviderId::Dwd => dwd::alerts(lat, lon, DWD_TZ),
@@ -358,7 +397,9 @@ pub fn alerts(lat: f64, lon: f64, _tz: &str) -> ApiResult<AlertsResponse> {
 
 /// True when moving between the two points crosses a provider, country or
 /// MeteoAlarm warning-region border, even when the move is shorter than the
-/// general GPS drift threshold.
+/// general GPS drift threshold. Includes providers whose alerts merge
+/// MeteoAlarm filtering (MeteoLux, Ilmateenistus) alongside the pure
+/// MeteoAlarm routes.
 pub fn warning_region_changed(from_lat: f64, from_lon: f64, to_lat: f64, to_lon: f64) -> bool {
     let from_provider = resolve(from_lat, from_lon);
     if from_provider != resolve(to_lat, to_lon) {
@@ -416,6 +457,8 @@ pub fn cached_alerts(
     }
 }
 
+/// Storm cell and lightning forecast for the map (DWD, DMI, FMI only;
+/// other providers return an empty `StormData`).
 pub fn storms(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<StormData> {
     match resolve(lat, lon) {
         ProviderId::Dwd => dwd::storms(lat, lon, now),
@@ -425,6 +468,8 @@ pub fn storms(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<StormData> {
     }
 }
 
+/// Lightweight local storm fetch for the watch and notification path; same
+/// providers as `storms`.
 pub fn storms_local(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<StormData> {
     match resolve(lat, lon) {
         ProviderId::Dwd => dwd::storms_local(lat, lon, now),
@@ -434,6 +479,9 @@ pub fn storms_local(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<StormDa
     }
 }
 
+/// Warning polygons/areas for the map; unsupported providers return an
+/// empty `WarningMap`. MeteoAlarm routes use the same country feeds as
+/// `alerts` but emit map areas instead of point-filtered list rows.
 pub fn warning_map(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningMap> {
     match resolve(lat, lon) {
         ProviderId::Dwd => dwd::warning_map(lat, lon, now),
@@ -455,6 +503,9 @@ pub fn warning_map(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningM
     }
 }
 
+/// Whether the routed provider serves an official UV report. Callers use
+/// this to label the UV source as official; keep it aligned with
+/// `official_uv`.
 pub fn supports_official_uv(lat: f64, lon: f64) -> bool {
     matches!(
         resolve(lat, lon),
@@ -468,6 +519,8 @@ pub fn supports_official_uv(lat: f64, lon: f64) -> bool {
     )
 }
 
+/// Official UV report if the routed provider has one; unsupported
+/// providers return `Ok(None)`.
 pub fn official_uv(lat: f64, lon: f64) -> ApiResult<Option<OfficialUvReport>> {
     match resolve(lat, lon) {
         ProviderId::Dwd => dwd::official_uv(lat, lon),
@@ -481,6 +534,8 @@ pub fn official_uv(lat: f64, lon: f64) -> ApiResult<Option<OfficialUvReport>> {
     }
 }
 
+/// Official pollen report where the provider offers one (DWD, MeteoSwiss);
+/// otherwise `Ok(None)`.
 pub fn pollen(lat: f64, lon: f64) -> ApiResult<Option<PollenReport>> {
     match resolve(lat, lon) {
         ProviderId::Dwd => dwd::pollen(lat, lon),
@@ -489,6 +544,8 @@ pub fn pollen(lat: f64, lon: f64) -> ApiResult<Option<PollenReport>> {
     }
 }
 
+/// Official bioweather report where the provider offers one (DWD, DHMZ);
+/// otherwise `Ok(None)`.
 pub fn biowetter(lat: f64, lon: f64) -> ApiResult<Option<BiowetterReport>> {
     match resolve(lat, lon) {
         ProviderId::Dwd => dwd::biowetter(lat, lon),
@@ -497,6 +554,8 @@ pub fn biowetter(lat: f64, lon: f64) -> ApiResult<Option<BiowetterReport>> {
     }
 }
 
+/// Forest-fire danger index where the provider offers one (DWD, SMHI,
+/// DHMZ); otherwise `Ok(None)`.
 pub fn fire_danger(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Option<FireDangerReport>> {
     match resolve(lat, lon) {
         ProviderId::Dwd => dwd::fire_danger(cache, lat, lon),
@@ -506,6 +565,9 @@ pub fn fire_danger(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Option<FireDa
     }
 }
 
+/// Regional/national text forecast report; `state` is the optional German
+/// federal state for DWD region selection. Other providers ignore it, and
+/// unsupported providers return `Ok(None)`.
 pub fn report(lat: f64, lon: f64, state: Option<&str>) -> ApiResult<Option<DwdReport>> {
     match resolve(lat, lon) {
         ProviderId::Dwd => dwd::report(lat, lon, state),
@@ -521,8 +583,10 @@ pub fn report(lat: f64, lon: f64, state: Option<&str>) -> ApiResult<Option<DwdRe
     }
 }
 
-/// Contextual river-level tile: PEGELONLINE in Germany, IMGW hydro gauges in
-/// Poland. Both report only elevated water levels.
+/// Contextual river-level tile: PEGELONLINE in Germany (DWD), IMGW hydro
+/// gauges in Poland, NOAA NWPS for NWS, and the Environment Agency /
+/// Vigicrues services for the Open-Meteo fallback in GB and FR. Only
+/// elevated water levels are reported; unsupported places return `Ok(None)`.
 pub fn flood(lat: f64, lon: f64) -> ApiResult<Option<crate::flood::FloodReport>> {
     match resolve(lat, lon) {
         ProviderId::Dwd | ProviderId::Nws | ProviderId::OpenMeteo => {
@@ -533,6 +597,9 @@ pub fn flood(lat: f64, lon: f64) -> ApiResult<Option<crate::flood::FloodReport>>
     }
 }
 
+/// Short-term precipitation nowcast; the DWD path samples Bright Sky's
+/// radar over the recent 15 minutes and next 2 hours at 20 km distance.
+/// Unsupported providers return `Ok(None)`.
 pub fn rain_nowcast(
     lat: f64,
     lon: f64,
@@ -555,9 +622,11 @@ pub fn rain_nowcast(
     }
 }
 
-/// EPSG:3857 bbox (min_x, min_y, max_x, max_y) and its lat/lon bounds for a
-/// ground radius around a point. Mercator metres stretch by 1/cos(lat), so a
-/// fixed ±150 km in projected metres would shrink the real area far north.
+/// EPSG:3857 bbox `(min_x, min_y, max_x, max_y)` and its
+/// `(north, south, west, east)` lat/lon bounds for a ground radius around a
+/// point. Mercator metres stretch by 1/cos(lat), so a fixed ±radius in
+/// projected metres would shrink the real area far north; the half-size is
+/// divided by cos(lat), clamped at 0.15 to stay finite near the poles.
 pub(crate) fn wms_mercator_box(
     lat: f64,
     lon: f64,
@@ -577,7 +646,8 @@ pub(crate) fn wms_mercator_box(
 /// response in the frontends and decodes one frame on demand, so this
 /// facade only serves providers that deliver finished Mercator images.
 /// `coverage` is a `radar-coverage` setting; SMHI always returns its national
-/// composite, NWS and ECCC honour the radius.
+/// composite, NWS and ECCC honour the radius, and Chmi/ARSO/DPC serve their
+/// native grids. Unsupported providers return an empty `RadarFrames`.
 pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
     match resolve(lat, lon) {
         ProviderId::Smhi => smhi::radar_frames(lat, lon),

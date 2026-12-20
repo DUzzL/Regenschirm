@@ -1,3 +1,9 @@
+/**
+ * Single-activity phone UI. Hosts the Compose dashboard, resolves widget
+ * deep links (metric detail sheet / radar focus via intent extras) and asks
+ * for coarse location permission only while automatic location is active.
+ * All state, FFI access and background scheduling live in [WeatherViewModel].
+ */
 package io.github.bartkrauler.regenschirm
 
 import android.Manifest
@@ -115,6 +121,8 @@ class MainActivity : ComponentActivity() {
         handleDeepLinks(intent)
     }
 
+    // Widgets use openAppAction()/radarRemoteViews() to pass these extras; both
+    // cold starts and taps into an existing task arrive here (or onNewIntent).
     private fun handleDeepLinks(intent: Intent?) {
         if (intent == null) return
         intent.getStringExtra(EXTRA_METRIC_KIND)?.let { key ->

@@ -1,3 +1,10 @@
+/**
+ * Watch counterpart of the phone's WeatherViewModel. Owns its own Rust
+ * [RegenschirmClient] in the same cache directory, forces compact 100 km radar
+ * coverage, and fetches a leaner subset of sources. Shares the settings store
+ * and notification worker from `core-android`; tiles/complications read
+ * snapshots through core's WidgetSnapshotFetcher instead of this ViewModel.
+ */
 package io.github.bartkrauler.regenschirm.wear
 
 import android.app.Application
@@ -719,6 +726,7 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun historySummary(): FfiHistoryModel? {
         val today = LocalDate.now()
+        // Year 0 asks the core for the same "last 5 years" view the phone opens with.
         return withContext(Dispatchers.IO) {
             runCatching {
                 client.fetchHistory(today.monthValue.toUInt(), today.dayOfMonth.toUInt(), 0)

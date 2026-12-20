@@ -1,6 +1,7 @@
-//! Side-by-side comparison of saved places. Reuses the same cache entries as
-//! the saved-place preview (`current`) plus the hourly forecast cache
-//! (`weather`), fetching missing entries only when asked to.
+//! Side-by-side comparison of saved places. Reads the same cache entries as
+//! the dashboard (`current`, `weather` keyed by flags, and provider alerts via
+//! `provider::cached_alerts`), fetching missing or stale entries only when
+//! `fetch_stale` is set so opening compare normally adds no network traffic.
 
 use crate::api::{self, AlertsResponse, CurrentResponse, WeatherResponse};
 use crate::cache::{Cache, weather_key};
@@ -33,6 +34,9 @@ pub struct PlaceComparison {
     pub days: Vec<CompareDay>,
 }
 
+/// Load current, forecast and alerts within their normal TTLs. With
+/// `fetch_stale`, refetch missing/stale current and forecast entries and
+/// alerts when the provider supports warnings; failed fetches stay `None`.
 fn load_or_fetch(
     cache: &Cache,
     place: &SavedLocation,
@@ -78,6 +82,8 @@ fn load_or_fetch(
     (current, weather, alerts)
 }
 
+/// Count visible non-cancellation alerts and summarize max severity and whether
+/// any civil-protection warning is present.
 fn alert_summary(resp: Option<&AlertsResponse>, now: chrono::DateTime<Utc>) -> (u32, Option<String>, bool) {
     let Some(resp) = resp else { return (0, None, false) };
     let mut count = 0u32;

@@ -1,6 +1,10 @@
-//! GeoSphere Austria client (ZAMG): TAWES stations, AROME NWP, INCA
-//! nowcast, ZAMG warnings (EPSG:31287 polygons) and SPARTACUS history.
-//! All endpoints keyless, CC BY 4.0.
+//! GeoSphere Austria client (ZAMG) open-data hub, CC BY 4.0.
+//!
+//! Supplies TAWES station observations, AROME NWP forecasts (61 h hourly),
+//! INCA rain nowcast (+3 h, 15 min), ZAMG warnings (coordinate text feed plus
+//! national WarnAPI EPSG:31287 polygons) and SPARTACUS daily history. All
+//! endpoints are keyless. Timeseries GeoJSON returns parameter arrays aligned
+//! with one shared `timestamps` list.
 
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
@@ -47,6 +51,8 @@ struct TsParam {
     data: Vec<Option<f64>>,
 }
 
+/// Values of one parameter from the single GeoJSON feature, aligned with
+/// `resp.timestamps`; missing parameters yield an empty slice.
 fn param<'a>(resp: &'a TsResp, name: &str) -> &'a [Option<f64>] {
     resp.features
         .first()
@@ -59,6 +65,8 @@ fn at(data: &[Option<f64>], i: usize) -> Option<f64> {
     data.get(i).copied().flatten()
 }
 
+/// Convert u/v wind components (m/s) to speed (km/h) and meteorological
+/// direction (degrees the wind blows from).
 fn wind_from_uv(u: Option<f64>, v: Option<f64>) -> (Option<f64>, Option<f64>) {
     match (u, v) {
         (Some(u), Some(v)) => {
@@ -71,7 +79,9 @@ fn wind_from_uv(u: Option<f64>, v: Option<f64>) -> (Option<f64>, Option<f64>) {
 }
 
 /// Rain/snow/cloud icon derivation from amounts (the `sy` symbol codes are
-/// undocumented; amounts + cloud cover + radiation are stable).
+/// undocumented; amounts + cloud cover + radiation are stable). Snow dominates
+/// when it makes up at least half of the precipitation, and CAPE above
+/// 250 J/kg promotes any precipitation to a thunderstorm.
 fn derive_icon(precip: Option<f64>, snow: Option<f64>, cape: Option<f64>, cloud: Option<f64>, day: bool) -> (&'static str, &'static str) {
     let p = precip.unwrap_or(0.0);
     let s = snow.unwrap_or(0.0);
@@ -96,6 +106,8 @@ fn derive_icon(precip: Option<f64>, snow: Option<f64>, cape: Option<f64>, cloud:
 
 // ---- forecast (AROME NWP, 61 h hourly) ----
 
+/// AROME parameters: 2 m temp, rain, snowfall, total precip, 10 m u/v wind,
+/// gust, 2 m RH, cloud cover, global radiation, sunshine duration, CAPE.
 const NWP_PARAMS: &str = "2t,rain,sf,tp,10u,10v,10fg,2r,tcc,ssrd,sund,cape";
 
 fn parse_nwp(body: &str, lat: f64, lon: f64) -> ApiResult<Vec<WeatherRecord>> {
@@ -117,6 +129,7 @@ fn records_from_nwp(resp: &TsResp, lat: f64, lon: f64) -> Vec<WeatherRecord> {
     let sund = param(resp, "sund");
     let cape = param(resp, "cape");
     resp.timestamps.iter().enumerate().map(|(i, ts)| {
+        // `tp` is total precipitation; if absent, sum rain + snowfall.
         let precip = at(tp, i).or_else(|| match (at(rain, i), at(snow, i)) {
             (Some(r), Some(s)) => Some(r + s),
             (Some(r), None) => Some(r),
@@ -124,6 +137,7 @@ fn records_from_nwp(resp: &TsResp, lat: f64, lon: f64) -> Vec<WeatherRecord> {
             _ => None,
         });
         let (wind_speed, wind_dir) = wind_from_uv(at(u, i), at(v, i));
+        // Radiation or sunshine duration > 0 marks a daytime step.
         let day = at(ssrd, i).unwrap_or(0.0) > 0.0 || at(sund, i).unwrap_or(0.0) > 0.0;
         let (condition, icon) = derive_icon(precip, at(snow, i), at(cape, i), at(cloud, i), day);
         WeatherRecord {
@@ -134,6 +148,7 @@ fn records_from_nwp(resp: &TsResp, lat: f64, lon: f64) -> Vec<WeatherRecord> {
             relative_humidity: at(rh, i),
             condition: Some(condition.to_string()),
             icon: Some(icon.to_string()),
+            // Radiation W/m² -> kW/m²; sunshine seconds -> minutes.
             solar: at(ssrd, i).map(|w| w / 1000.0),
             sunshine: at(sund, i).map(|s| s / 60.0),
             wind_speed,
@@ -191,6 +206,8 @@ struct TawesStationRaw {
 
 static STATION_CACHE: OnceLock<Mutex<Option<(Instant, Vec<TawesStation>)>>> = OnceLock::new();
 
+/// Active TAWES stations, cached in-process for 24 h; station ids may arrive
+/// as JSON numbers or strings, so normalise them to strings.
 fn tawes_stations() -> ApiResult<Vec<TawesStation>> {
     let cell = STATION_CACHE.get_or_init(|| Mutex::new(None));
     if let Some((at, stations)) = cell.lock().unwrap().as_ref() {
@@ -225,6 +242,7 @@ fn tawes_stations() -> ApiResult<Vec<TawesStation>> {
     Ok(stations)
 }
 
+/// Upstream station names are ALL CAPS; title-case them for display.
 fn title_case(s: &str) -> String {
     s.to_lowercase()
         .split_whitespace()
@@ -264,6 +282,7 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     let rh = at(param(&resp, "RF"), 0);
     let dew_point = super::dew_point_c(temp, rh);
     let dist_m = distance_km(lat, lon, station.lat, station.lon) * 1000.0;
+    // RR is the 10-minute precipitation sum in mm; ×6 gives an hourly rate.
     let precip = at(param(&resp, "RR"), 0);
     let (condition, icon) = crate::provider::current_icon(
         temp,
@@ -286,6 +305,7 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
             temperature: temp,
             dew_point,
             relative_humidity: rh,
+            // PRED is the station's sea-level pressure (QFF), already in hPa.
             pressure_msl: at(param(&resp, "PRED"), 0),
             visibility: None,
             cloud_cover: None,
@@ -345,6 +365,7 @@ fn nowcast_from_series(series: &[(String, f64)], lat: f64, lon: f64, now: DateTi
         if parsed.with_timezone(&Utc) < now - chrono::Duration::minutes(30) {
             continue;
         }
+        // mm per 15 min -> 0.01 mm per 5 min sample unit: (mm/15min / 3) * 100.
         samples.push((parsed, (amount * 100.0 / 3.0).round() as i16));
     }
     if samples.len() < 2 {
@@ -456,6 +477,8 @@ fn zamg_lang() -> &'static str {
     zamg_lang_for(crate::i18n::lang())
 }
 
+/// Coordinate warning feed returns localized text per warning (`text`,
+/// `auswirkungen`, `empfehlungen`) in German or English; cache for 1 minute.
 fn fetch_zamg(lat: f64, lon: f64) -> ApiResult<ZamgResp> {
     let lang = zamg_lang();
     let body = crate::provider::cached_get_bytes(
@@ -564,6 +587,8 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<crate::api::AlertsResponse> {
     })
 }
 
+/// Project one EPSG:31287 ring to WGS84 (lat, lon) pairs; fewer than 3
+/// points cannot form a polygon.
 fn project_ring(coords: &serde_json::Value) -> Option<Vec<(f64, f64)>> {
     let pts = coords.as_array()?;
     let mut ring = Vec::with_capacity(pts.len());
@@ -615,6 +640,8 @@ fn projected_polygons(geometry: &serde_json::Value) -> Vec<WarningPoly> {
         .collect()
 }
 
+/// National warning status is a multi-megabyte merged-municipality polygon
+/// feed; `revalidating_get` keeps it cached and revalidates conditionally.
 fn fetch_warnstatus() -> ApiResult<WarnstatusResp> {
     let body = crate::provider::http_cache::revalidating_get(
         WARNSTATUS_URL,
@@ -629,6 +656,7 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for feature in &resp.features {
         let p = &feature.properties;
+        // Warnstatus can repeat a warning id across features; draw it once.
         if p.warnid.is_empty() || !seen.insert(p.warnid.clone()) {
             continue;
         }
@@ -682,6 +710,10 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
         return Ok(None);
     }
     let off = crate::provider::local_date_offset(ProviderId::GeoSphere, lat, lon, date);
+    // Synthesise three local-time rows from the daily product: TN at 03:00,
+    // TM + sunshine at 12:00, TX + RR at 15:00. The explicit 0.0 precipitation
+    // on the first two rows marks the daily total as known without duplicating
+    // RR when the daily aggregator sums records.
     let rec = |hour: u32, temperature: Option<f64>, precip: Option<f64>, sunshine_min: Option<f64>| WeatherRecord {
         timestamp: crate::provider::local_stamp(date, hour, off),
         temperature,
@@ -699,6 +731,7 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
     Ok(Some(WeatherResponse {
         weather: vec![
             rec(3, tn, Some(0.0), None),
+            // SA (sunshine duration) is in seconds -> minutes.
             rec(12, tm, Some(0.0), at(param(&resp, "SA"), 0).map(|s| s / 60.0)),
             rec(15, tx, at(param(&resp, "RR"), 0), None),
         ],

@@ -1,3 +1,8 @@
+/**
+ * Watch-only Material 3 color scheme and weather/tone derivations. The scheme
+ * is intentionally dark to match the watch UI; tile tints mirror the phone's
+ * metric cards and hero gradients key off the core weather icon key.
+ */
 package io.github.bartkrauler.regenschirm.wear
 
 import androidx.compose.ui.graphics.Color

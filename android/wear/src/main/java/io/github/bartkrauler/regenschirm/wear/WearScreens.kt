@@ -1,3 +1,9 @@
+/**
+ * Navigation root of the watch app: a single [WearRoute] page stack plus
+ * swipe-to-dismiss overlays (warnings/report, metric detail). Uses Wear Compose
+ * ScalingLazyColumn/ScreenScaffold, asks for coarse location only in automatic
+ * mode, and renders detail pages from the shared [WearViewModel] snapshot.
+ */
 package io.github.bartkrauler.regenschirm.wear
 
 import android.Manifest

@@ -1,7 +1,10 @@
-//! SMHI (Sweden) client: SNOW1g point forecasts, METOBS station
-//! observations, impact-based warnings (IBWW), VMA civil alerts via
-//! Krisinformation/Sveriges Radio, FWIF forest-fire index and the
-//! national radar composite (SWEREF99 TM PNGs).
+//! SMHI (Sweden) open data.
+//!
+//! Supplies SNOW1g point forecasts, METOBS station observations (active
+//! stations only), impact-based warnings (IBWW GeoJSON polygons), VMA civil
+//! alerts via Sveriges Radio's CAP-JSON feed (matched by reverse-geocoded
+//! county name), the FWIF forest-fire index and the national radar composite
+//! (SWEREF99 TM PNGs reprojected to Web Mercator).
 //!
 //! shortcut: history is not served (the corrected-archive endpoint is a
 //! whole-series download, too heavy for mobile); VMA location filtering
@@ -68,9 +71,10 @@ struct SnowData {
     symbol_code: Option<i64>,
 }
 
-/// SMHI symbol_code groups -> canonical (condition, icon-without-day/night).
+/// SMHI symbol_code groups (1..27) -> canonical (condition, icon stem,
+/// is_precip). The codes carry no day/night flag; `symbol_icon` adds it from
+/// solar time.
 fn symbol_group(code: i64) -> (&'static str, &'static str, bool) {
-    // (condition, icon stem, is_precip)
     match code {
         1 | 2 => ("dry", "clear", false),
         3 | 4 => ("dry", "partly-cloudy", false),
@@ -98,6 +102,8 @@ fn symbol_icon(code: Option<i64>, timestamp: &str, lon: f64) -> (String, String)
     (condition.to_string(), icon)
 }
 
+/// SNOW1g point forecast: wind m/s -> km/h, precip mean deterministic,
+/// probability already percent; times are UTC in JSON and converted local.
 fn parse_snow1g(body: &str, lat: f64, lon: f64) -> ApiResult<Vec<WeatherRecord>> {
     let resp: Snow1g = serde_json::from_str(body).map_err(|e| format!("parse failed: {e}"))?;
     Ok(resp.time_series.iter().map(|s| {
@@ -193,6 +199,8 @@ fn parse_metobs_stations(raw: Vec<MetobsStationRaw>) -> Vec<MetobsStation> {
         .collect()
 }
 
+/// Older METOBS station rows omit numeric coordinates and put them in a
+/// Swedish summary string (`Latitud: 59.3537 Longitud: 17.9513 Höjd: 14.0`).
 fn parse_summary_coords(summary: &str) -> Option<(f64, f64, Option<f64>)> {
     let num_after = |marker: &str| -> Option<f64> {
         let i = summary.find(marker)? + marker.len();
@@ -249,6 +257,9 @@ struct MetobsValueItem {
     value: serde_json::Value,
 }
 
+/// Latest-hour value for one METOBS parameter/station; `date` is epoch
+/// milliseconds. Returns `(date, value, "")` to match the tuple layout used by
+/// `metobs_remaining`.
 fn metobs_latest(param: u32, station_key: &str) -> Option<(i64, f64, String)> {
     let resp: MetobsValue = get_json_url_limited(
         &format!("{METOBS}/parameter/{param}/station/{station_key}/period/latest-hour/data.json"),
@@ -292,7 +303,8 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
             .total_cmp(&distance_km(lat, lon, b.lat, b.lon))
     });
     // Probe with temperature only; a dead station then costs one request
-    // instead of ten. The broken parameters are fetched once, for the winner.
+    // instead of ten. The remaining parameters are fetched once, for the
+    // winning station.
     let mut probe = None;
     for station in nearest.into_iter().take(4) {
         if let Some(sample) = metobs_latest(1, &station.key) {
@@ -314,6 +326,8 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     } else {
         crate::provider::to_local_dt(Utc::now(), ProviderId::Smhi, lat, lon).to_rfc3339()
     };
+    // Parameter 16 (cloud amount) is in oktas 0..8 in older rows and percent
+    // otherwise; values <= 8 are scaled to percent.
     let cloud = val(9).map(|c| if c <= 8.0 { c * 100.0 / 8.0 } else { c });
     let (condition, icon) = crate::provider::current_icon(
         val(0),
@@ -411,6 +425,8 @@ struct IbwwGeom {
     geometry: Option<serde_json::Value>,
 }
 
+/// IBWW warning-level codes (Swedish/English): RED/RÖD is severe (SMHI's top
+/// level), ORANGE moderate, anything else minor.
 fn ibww_severity(code: &str) -> &'static str {
     match code.to_ascii_uppercase().as_str() {
         "RED" | "RÖD" => "severe",
@@ -449,6 +465,7 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<crate::api::AlertsResponse> {
             let Some(geom) = &area.area else { continue };
             let Some(gv) = &geom.geometry else { continue };
             let polys = crate::warning_map::geojson_polygons(gv);
+            // Alerts are per point: require the point inside the polygon.
             if !crate::warning_map::point_in_polys(lat, lon, &polys) {
                 continue;
             }
@@ -513,6 +530,8 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
             let Some(geom) = &area.area else { continue };
             let Some(gv) = &geom.geometry else { continue };
             let polys = crate::warning_map::geojson_polygons(gv);
+            // The map shows nearby polygons, not just the containing one, so
+            // keep any polygon whose bbox is within ~3.5° of the point.
             if polys.is_empty() || !polys.iter().any(|p| {
                 let (min_lat, max_lat, min_lon, max_lon) = p.bbox;
                 min_lat < lat + 3.5 && max_lat > lat - 3.5
@@ -643,6 +662,9 @@ fn county_of(lat: f64, lon: f64) -> ApiResult<String> {
     Ok(county)
 }
 
+/// Sveriges Radio CAP-JSON: drop Cancel messages and the identifiers they
+/// reference, then prefer English `info` text over Swedish, falling back to
+/// Swedish only when English is absent.
 fn parse_sr_feed(body: &str, lat: f64, lon: f64) -> ApiResult<Vec<crate::api::Alert>> {
     let feed: SrFeed = serde_json::from_str(body).map_err(|e| format!("parse failed: {e}"))?;
     // Cancelled identifiers: "sender,identifier,sent" in references.
@@ -751,6 +773,8 @@ struct FwifParam {
     values: Vec<f64>,
 }
 
+/// Prefer SMHI's precomputed 1..5 `fwiindex`; fall back to FWI value class
+/// thresholds when the index is missing.
 fn fwif_level(index: Option<f64>, fwi: Option<f64>) -> Option<u8> {
     if let Some(i) = index.filter(|v| *v >= 1.0) {
         return Some((i.round() as u8).clamp(1, 5));
@@ -779,6 +803,8 @@ pub fn fire_danger(lat: f64, lon: f64) -> ApiResult<Option<FireDangerReport>> {
     if days.is_empty() {
         return Ok(None);
     }
+    // FWIF is a gridded point product with no station name; label it with the
+    // nearest METOBS station for display (fallback "SMHI FWIF").
     let nearest = metobs_stations().ok()
         .and_then(|stations| stations.iter()
             .map(|s| (distance_km(lat, lon, s.lat, s.lon), s.name.clone()))
@@ -818,6 +844,8 @@ struct RadarFormat {
     link: String,
 }
 
+/// Fetch one day's SMHI radar listing (`YYYY/MM/DD.json`); `back` days before
+/// now chooses today or yesterday.
 fn fetch_radar_day(now: DateTime<Utc>, back: i64) -> Option<RadarDay> {
     let day = (now - chrono::Duration::days(back)).date_naive();
     let url = format!(
@@ -871,6 +899,7 @@ pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
         return Err("SMHI radar listing has no PNG frames".into());
     }
     let frames: Vec<(String, RadarFrameData)> = crate::provider::map_ordered(&links, 6, |(valid, link)| {
+        // `valid` is `"YYYY-MM-DD HH:MM"` in UTC; append seconds and +00:00.
         let ts = crate::provider::to_local_rfc3339(
             &format!("{}:00+00:00", valid.replace(' ', "T")),
             ProviderId::Smhi, lat, lon,

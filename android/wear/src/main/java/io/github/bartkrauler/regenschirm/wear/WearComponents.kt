@@ -1,3 +1,8 @@
+/**
+ * Reusable Wear Material 3 list rows and cards shared by the home and settings
+ * screens: toggle/cycle rows, circular leading badges, full-width preview
+ * pills and compact action rows.
+ */
 package io.github.bartkrauler.regenschirm.wear
 
 import androidx.compose.foundation.BorderStroke

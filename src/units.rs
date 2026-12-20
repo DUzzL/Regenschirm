@@ -9,6 +9,8 @@ use std::time::Duration;
 
 pub use regenschirm_core::units::*;
 
+/// Build unit formatters from GSettings, the resolved language's decimal
+/// separator and the once-cached desktop 12/24-hour clock preference.
 pub fn from_settings(s: &Settings) -> Units {
     Units::from_keys(
         &s.string("unit-temperature"),

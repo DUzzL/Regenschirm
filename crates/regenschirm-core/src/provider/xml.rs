@@ -1,14 +1,27 @@
 //! Tiny XML tag scanner shared by the providers that cannot take an XML
-//! dependency (Flatpak offline build): FMI's simple WFS + CAP Atom feeds and
-//! MeteoAlarm's `cap:`-prefixed legacy Atom feeds.
+//! dependency (Flatpak offline build): FMI's simple WFS/CAP Atom feeds,
+//! MeteoAlarm's `cap:`-prefixed legacy Atom feeds and the other national XML
+//! feeds (ARSO, Ilmateenistus, DHMZ, ...).
+//!
+//! Parsing conventions:
+//! - this is not a general XML parser: no namespace resolution, CDATA,
+//!   comments or attribute parsing beyond the first open tag;
+//! - `blocks` finds non-nested `start..end` segments including delimiters;
+//! - `open_tag` tries the known prefixes `<cap:`, `<BsWfs:`, `<gml:`,
+//!   `<om:` and then unprefixed `<tag>`, with or without attributes;
+//! - `text`/`all` take raw text up to the next `<`, trim and unescape it;
+//! - missing tags yield `None`/empty instead of failing the whole feed;
+//! - only known named entities plus numeric references are decoded, once.
 
+/// Decode the XML entities used by provider feeds plus decimal/hex numeric
+/// references. Numeric references are decoded before `&amp;` so
+/// `&amp;#244;` stays the literal text `&#244;`.
 pub(crate) fn unescape(s: &str) -> String {
     let named = s
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&apos;", "'");
-    // Numeric references first: `&amp;#244;` must stay the literal text "&#244;".
     decode_numeric(&named).replace("&amp;", "&")
 }
 
@@ -42,7 +55,8 @@ fn decode_numeric(s: &str) -> String {
     out
 }
 
-/// All `start..end` blocks in order; the delimiters are included in each slice.
+/// All non-nested `start..end` blocks in order; the delimiters are included
+/// in each slice, and an unmatched trailing `start` is ignored.
 pub(crate) fn blocks<'a>(xml: &'a str, start: &str, end: &str) -> Vec<&'a str> {
     let mut out = Vec::new();
     let mut rest = xml;
@@ -57,8 +71,9 @@ pub(crate) fn blocks<'a>(xml: &'a str, start: &str, end: &str) -> Vec<&'a str> {
 }
 
 fn open_tag(block: &str, tag: &str) -> Option<(usize, usize)> {
-    // Handles <cap:event>..</cap:event>, <BsWfs:Time>..</BsWfs:Time>,
-    // <gml:pos ..>..</gml:pos> and unprefixed tags.
+    // Fixed prefix order handles <cap:event>..</cap:event>,
+    // <BsWfs:Time>..</BsWfs:Time>, <gml:pos ..>..</gml:pos> and unprefixed
+    // tags; add a feed's prefix here when a new XML feed needs it.
     for prefix in ["<cap:", "<BsWfs:", "<gml:", "<om:", "<"] {
         let open = format!("{prefix}{tag}>");
         if let Some(i) = block.find(&open) {
@@ -73,7 +88,8 @@ fn open_tag(block: &str, tag: &str) -> Option<(usize, usize)> {
     None
 }
 
-/// First text content of `tag` in `block`, trimmed and unescaped.
+/// First text content of `tag` in `block`, taken up to the next `<`, then
+/// trimmed and unescaped.
 pub(crate) fn text(block: &str, tag: &str) -> Option<String> {
     let (_, start) = open_tag(block, tag)?;
     let rest = &block[start..];
@@ -94,7 +110,8 @@ pub(crate) fn all(block: &str, tag: &str) -> Vec<String> {
     out
 }
 
-/// CAP polygon text: space-separated `lat,lon` pairs -> ring.
+/// CAP polygon text: space-separated `lat,lon` pairs -> ring. Malformed
+/// pairs are skipped; callers enforce the minimum of three points.
 pub(crate) fn polygon_ring(raw: &str) -> Vec<(f64, f64)> {
     raw.split_whitespace()
         .filter_map(|pair| {
@@ -104,6 +121,8 @@ pub(crate) fn polygon_ring(raw: &str) -> Vec<(f64, f64)> {
         .collect()
 }
 
+/// Parse the first text of `tag` as a finite `f64`; `None` on missing,
+/// unparseable, NaN or infinite values.
 pub(crate) fn f64(block: &str, tag: &str) -> Option<f64> {
     let v: f64 = text(block, tag)?.parse().ok()?;
     v.is_finite().then_some(v)

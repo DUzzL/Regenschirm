@@ -1,6 +1,11 @@
 //! Pure notification decisions: which events to post and which
 //! "already notified" state to persist. Platform adapters (GIO on Linux,
 //! Android notifications) only render the returned events.
+//!
+//! Dedup state is keyed by rounded place id plus alert id, so switching places
+//! neither suppresses warnings elsewhere nor re-notifies when switching back.
+//! Rain, storm, pollen and aurora channels keep separate cooldown/date fields
+//! in `AppSettings`.
 
 use crate::alerts::{alert_validity_text_at, is_civil, severity_rank, visible_alerts};
 use crate::api::{Alert, AlertsResponse};
@@ -71,6 +76,9 @@ pub fn saved_places_to_watch(
         .collect()
 }
 
+/// Dedup key for one alert; severity is included so a severity upgrade notifies
+/// again. The `nina:` prefix marks keys that `updated_seen_keys` must keep
+/// when the civil endpoint failed.
 fn alert_key(a: &Alert) -> String {
     // A severity upgrade is worth a second notification for the same alert.
     match a.external_id.as_deref() {
@@ -220,6 +228,7 @@ pub fn check_saved_place_alerts(
 /// Rain at 3 a.m. helps nobody (warnings still go out at night), and an event
 /// should not re-notify on every 15-minute check.
 pub fn rain_notify_allowed(hour: u32, last_notify: i64, now: i64) -> bool {
+    // `now < last_notify` also lets a clock moved backwards reset the cooldown.
     (7..22).contains(&hour) && (now < last_notify || now - last_notify >= 2 * 60 * 60)
 }
 
@@ -228,6 +237,7 @@ pub fn storm_notify_allowed(last_notify: i64, now: i64) -> bool {
     now < last_notify || now - last_notify >= 2 * 60 * 60
 }
 
+/// Pollen alerts fire at most once per local date, not before 08:00.
 pub fn pollen_notify_allowed(today: &str, hour: u32, last_date: &str) -> bool {
     hour >= 8 && last_date != today
 }
@@ -237,6 +247,8 @@ pub fn aurora_notify_allowed(last_notify: i64, now: i64) -> bool {
     now < last_notify || now - last_notify >= 12 * 60 * 60
 }
 
+/// Highest today's pollen matching the filter. Without a personal filter only
+/// `ModerateToHigh` or above notifies; with one, `Moderate` suffices.
 pub fn pollen_notify_match(report: &PollenReport, selected: &[PollenKind]) -> Option<(PollenKind, PollenLevel)> {
     let min_level = if selected.is_empty() {
         PollenLevel::ModerateToHigh
@@ -275,6 +287,7 @@ pub fn check_notifications(
 
     if settings.notify_warnings {
         if let Some(resp) = alerts {
+            // A missing alert answer leaves persisted seen keys untouched.
             let active = filter_alerts(resp, &settings.notify_warning_min_severity, now);
             let (_, new) = alert_diff(active, &settings.notified_alerts, place);
             result.notified_alerts = updated_seen_keys(resp, &settings.notified_alerts, now, place);

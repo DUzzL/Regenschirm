@@ -5,6 +5,7 @@
 
 use crate::api::{ApiResult, get_bytes_url};
 
+/// One selectable raster overlay layer.
 pub struct MapLayer {
     pub id: &'static str,
     /// Translation key for the layer toggle.
@@ -34,6 +35,7 @@ pub fn layers(lat: f64, lon: f64) -> &'static [MapLayer] {
     }
 }
 
+/// A fetched WMS image and its WGS84 bounds in degrees.
 pub struct MapLayerImage {
     pub png: Vec<u8>,
     pub north: f64,

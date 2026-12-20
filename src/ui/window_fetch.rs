@@ -1,4 +1,15 @@
 //! Background fetches and TTL handling for the main window.
+//!
+//! Every fetch follows the same handoff: capture inputs on the GTK main thread,
+//! bump a generation in `FetchGen`, run the blocking core/api call inside
+//! `gio::spawn_blocking`, then return to the main thread via `spawn_local`,
+//! check that the generation is still current, write into `State`, and call a
+//! render helper. Coalescing (`begin_fetch`) avoids duplicate downloads;
+//! superseding (`begin_fetch_supersede`) is used when a setting or location
+//! changed and the old in-flight answer must be discarded.
+//!
+//! Provider capabilities gate which feeds are started; optional national feeds
+//! share `fetch_simple` (cache, TTL, retry backoff).
 
 use super::window::{Ctx, FetchGen, State};
 use super::window_location::widget_place;
@@ -56,6 +67,8 @@ impl Ctx {
 
     /// Shows the last good responses immediately, so a start in a tunnel or a
     /// failed refresh never replaces the dashboard with empty sections.
+    /// For most cached feeds the timestamp is the cache time, so TTL checks
+    /// still refresh entries that are older than the feed's TTL.
     pub(super) fn load_cached(&self, lat: f64, lon: f64) {
         // Cached reverse-geocoded place (automatic mode) takes precedence over
         // the DWD warning-cell fallback below.
@@ -171,9 +184,13 @@ impl Ctx {
         }
     }
 
+    /// Start every feed the active provider supports; called after a location
+    /// change and by the refresh action.
     pub(super) fn refresh_all_sources(&self) {
-        // Retry loading the vector basemap if startup happened offline.
+        // Retry loading the vector basemap if startup happened offline
+        // (`set_dark` is a no-op once a style has succeeded).
         self.map.set_dark(adw::StyleManager::default().is_dark());
+        // Only request feeds the active national provider can supply.
         let caps = self.capabilities();
         self.fetch_current();
         self.fetch_weather();
@@ -463,6 +480,9 @@ impl Ctx {
                                 s.place = location::clean_area_name(&p);
                             }
                         }
+                        // The DWD weather report is tied to the warning state or
+                        // district; if the resolved region changed, discard the
+                        // report for the old region and refetch it below.
                         let prev_region = report::region_for(s.report_state.as_deref(), lat, lon);
                         let next_region = report::region_for(new_state.as_deref(), lat, lon);
                         let loaded_region = s.report.as_ref().map(|r| r.region.as_str());
@@ -617,10 +637,11 @@ impl Ctx {
         });
     }
 
-    /// Shared fetch path for the slow DWD tiles: cache, TTL, generation guard,
-    /// retry backoff, and clearing the tile when the feed has no data here.
+    /// Shared fetch path for slow optional tiles (pressure, UV, bio, fire,
+    /// flood, ...): cache, TTL, generation guard, retry backoff, and clearing
+    /// the tile when the feed has no data here.
     /// `force` (manual refresh) bypasses the fresh check, but not the
-    /// in-flight guard.
+    /// in-flight guard. Errors keep the previous value and only schedule a retry.
     fn fetch_simple<T, F, S>(
         &self,
         pick_gen: fn(&FetchGen) -> &Cell<u64>,
@@ -696,6 +717,8 @@ impl Ctx {
         );
     }
 
+    /// Fetch radar frames and, when supported, the rain nowcast. Non-DWD
+    /// providers return their own frames/overlays; DWD uses cached radar grids.
     pub(super) fn fetch_radar(&self, supersede: bool) {
         let caps = self.capabilities();
         if !caps.radar && !caps.rain_nowcast { return; }
@@ -796,6 +819,8 @@ impl Ctx {
             });
             return;
         }
+        // DWD path: Bright Sky radar grids are cached per request bucket and
+        // decoded into per-frame grids; non-DWD providers returned above.
         let (bucket, req_lat, req_lon, distance) = radar_request_for(&coverage, lat, lon);
         let cache_name = format!("radar_{bucket}");
         // Show the spinner until a first set of frames has ever loaded, and
@@ -1156,6 +1181,8 @@ impl Ctx {
         });
     }
 
+    /// Fetch the active provider's text weather report; superseded when the
+    /// warning region changes.
     fn fetch_report(&self, supersede: bool) {
         let (lat, lon, state_name) = {
             let s = self.state.borrow();

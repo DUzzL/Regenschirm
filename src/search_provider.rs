@@ -1,10 +1,18 @@
 //! GNOME Shell search provider (`org.gnome.Shell.SearchProvider2`) and
 //! widget data endpoint (`io.github.bartkrauler.Regenschirm.WidgetData`).
 //!
-//! Runs as a lightweight D-Bus service (`regenschirm --search-provider`) and
-//! returns saved places plus the current place with temperature, condition and
-//! rain nowcast. The same process builds the GNOME Shell widget snapshot from
-//! the Rust core so the extension has no direct upstream HTTP fetches.
+//! Runs as a lightweight D-Bus-activated helper (`regenschirm --search-provider`)
+//! on its own GLib main loop. Both interfaces share one object path: the search
+//! provider matches saved/current places and returns temperature, condition and
+//! rain-nowcast metadata; `WidgetData.GetSnapshot` builds the JSON snapshot
+//! consumed by the bundled GNOME Shell extension and `GetIpLocation` backs its
+//! IP fallback. All data comes from `regenschirm-core`, so the extension has no
+//! direct upstream HTTP fetches.
+//!
+//! Threading/lifecycle: blocking requests run on worker threads
+//! (`gio::spawn_blocking`) so the GLib loop never stalls; `ActivityGuard` keeps
+//! the service alive while work is in flight, and the process exits after
+//! `IDLE_TIMEOUT` idle seconds so D-Bus can activate it again on demand.
 
 use crate::settings::Settings;
 use chrono::{DateTime, Utc};
@@ -23,11 +31,14 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+/// Well-known name GNOME Shell activates; the same path hosts both interfaces.
 pub const BUS_NAME: &str = "io.github.bartkrauler.Regenschirm.SearchProvider";
 pub const OBJECT_PATH: &str = "/io/github/bartkrauler/Regenschirm/SearchProvider";
 pub const INTERFACE: &str = "org.gnome.Shell.SearchProvider2";
 pub const WIDGET_INTERFACE: &str = "io.github.bartkrauler.Regenschirm.WidgetData";
 
+/// Introspection XML defines the exact D-Bus signatures GNOME Shell calls; keep
+/// method names and argument order in sync with the handlers below.
 const INTERFACE_XML: &str = r#"<node>
   <interface name="org.gnome.Shell.SearchProvider2">
     <method name="GetInitialResultSet">
@@ -55,6 +66,8 @@ const INTERFACE_XML: &str = r#"<node>
   </interface>
 </node>"#;
 
+/// `WidgetData` contract with the shell extension: lat/lon are validated in the
+/// handler before any fetch, and `GetSnapshot` returns `WidgetSnapshot` JSON.
 const WIDGET_INTERFACE_XML: &str = r#"<node>
   <interface name="io.github.bartkrauler.Regenschirm.WidgetData">
     <method name="GetSnapshot">
@@ -69,6 +82,8 @@ const WIDGET_INTERFACE_XML: &str = r#"<node>
   </interface>
 </node>"#;
 
+/// Trigger words in supported languages; folded with `fold` before matching so
+/// accented forms (sää, väder, prévisions) match typed ASCII or native input.
 const KEYWORDS: &[&str] = &[
     "weather", "wetter", "regenschirm", "umbrella", "paraguas", "parapluie",
     "paraply", "sateenvarjo", "parasol", "meteo", "forecast", "vorhersage",
@@ -83,6 +98,8 @@ struct Candidate {
     lon: f64,
 }
 
+/// Lowercase and strip common diacritics so search is accent-insensitive;
+/// combining marks left after lowercasing (e.g. İ) are dropped.
 fn fold(s: &str) -> String {
     let mut out = String::new();
     for ch in s.to_lowercase().chars() {
@@ -118,6 +135,8 @@ fn is_keyword(term: &str) -> bool {
     KEYWORDS.iter().any(|keyword| fold(keyword) == term)
 }
 
+/// Opaque result id sent to GNOME Shell and passed back to `GetResultMetas` /
+/// `ActivateResult`: `lat|lon|name` with 4-decimal coordinates.
 fn result_id(c: &Candidate) -> String {
     format!("{:.4}|{:.4}|{}", c.lat, c.lon, c.name)
 }
@@ -132,11 +151,15 @@ fn parse_result_id(id: &str) -> Option<(f64, f64, String)> {
     Some((lat, lon, name))
 }
 
+/// The GUI writes this cache file with location/units/language; search
+/// candidates use its lat/lon/place for the automatic-location entry.
 fn read_widget_config() -> Option<crate::widget::WidgetConfig> {
     let text = std::fs::read_to_string(crate::widget::config_path()).ok()?;
     serde_json::from_str(&text).ok()
 }
 
+/// Search entries: current place (manual city or last automatic fix from
+/// widget-config) first, then saved places deduplicated to ~1 km.
 fn candidates(settings: &Settings) -> Vec<Candidate> {
     let show_state = settings.boolean("show-state");
     let show_country = settings.boolean("show-country");
@@ -236,6 +259,8 @@ type NowcastCache = HashMap<(i32, i32), (Instant, Option<String>)>;
 static META_CACHE: OnceLock<Mutex<MetaCache>> = OnceLock::new();
 static NOWCAST_CACHE: OnceLock<Mutex<NowcastCache>> = OnceLock::new();
 
+/// In-memory caches key places on a ~1 km grid (0.01 degree) so tiny GPS jitter
+/// does not duplicate fetches.
 fn place_key(lat: f64, lon: f64) -> (i32, i32) {
     ((lat * 100.0).round() as i32, (lon * 100.0).round() as i32)
 }
@@ -245,6 +270,9 @@ fn local_tz() -> String {
     if id.is_empty() { "Etc/UTC".to_string() } else { id }
 }
 
+/// Fetch current weather (unless fresh in disk cache, avoiding overwrite of a
+/// newer entry that landed concurrently) and a 5-minute rain nowcast for search
+/// metadata.
 fn fresh_meta(lat: f64, lon: f64, units: crate::units::Units, tz: &str, coverage: &str) -> String {
     let cache = crate::cache::instance();
     let current = match cache.load::<regenschirm_core::api::CurrentResponse>(
@@ -305,6 +333,8 @@ fn fresh_meta(lat: f64, lon: f64, units: crate::units::Units, tz: &str, coverage
     meta_text(current.as_ref().map(|c| &c.weather), nowcast.as_deref(), &units)
 }
 
+/// Offline/timeout fallback for search metadata: current weather up to 24 h old
+/// plus a nowcast from the in-memory 5-minute cache.
 fn cached_meta(lat: f64, lon: f64, units: &crate::units::Units) -> String {
     let current = crate::cache::instance()
         .load::<regenschirm_core::api::CurrentResponse>("current", lat, lon, 24 * 3600)
@@ -316,6 +346,9 @@ fn cached_meta(lat: f64, lon: f64, units: &crate::units::Units) -> String {
     meta_text(current.as_ref().map(|c| &c.weather), nowcast.as_deref(), units)
 }
 
+/// Search-result description with a 2.5 s cap: if the fetch misses the cap it
+/// keeps running detached to warm the cache while the caller gets disk fallback;
+/// the inflight set prevents piling up workers for the same place.
 fn description_for(lat: f64, lon: f64, units: &crate::units::Units, coverage: &str) -> String {
     let key = place_key(lat, lon);
     let cell = META_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -520,6 +553,8 @@ fn begin_part_inflight(place: (i32, i32), source: &'static str) -> Option<PartIn
     }
 }
 
+/// Spawn one snapshot source fetch; skips if the same place/source is already in
+/// flight (the guard clears on drop), and reports back over `tx`.
 fn spawn_snapshot_part<T: Send + 'static>(
     tx: Sender<SnapshotPart>,
     place: (i32, i32),
@@ -760,6 +795,9 @@ where
     load_or_fetch_opt(cache, name, lat, lon, ttl_secs, || fetch().map(Some))
 }
 
+/// Load a fresh disk entry or fetch and save it. `Ok(None)` is an explicit empty
+/// upstream answer and must hide stale disk data; `Err` falls back to a stale
+/// entry up to `MAX_AGE_SECS` for offline use.
 fn load_or_fetch_opt<T>(
     cache: &crate::cache::Cache,
     name: &str,
@@ -787,12 +825,15 @@ where
 }
 
 const WIDGET_NOWCAST_TTL: Duration = Duration::from_secs(300);
+/// Total time to wait for parallel source fetches before falling back to stale
+/// cache values; keeps the D-Bus call well under GNOME Shell's timeout.
 const SNAPSHOT_FETCH_BUDGET: Duration = Duration::from_secs(10);
 
 type Timed<T> = (Instant, Option<T>);
 static WIDGET_RAIN_CACHE: OnceLock<Mutex<HashMap<(i32, i32), Timed<Nowcast>>>> = OnceLock::new();
 static WIDGET_STORM_CACHE: OnceLock<Mutex<HashMap<(i32, i32), Timed<StormData>>>> = OnceLock::new();
 
+/// Shift a cached `Starting` nowcast forward by its age in whole minutes.
 fn age_nowcast(nowcast: Nowcast, elapsed: Duration) -> Nowcast {
     let minutes = (elapsed.as_secs() / 60) as i64;
     if minutes <= 0 {
@@ -818,6 +859,8 @@ fn cached_rain_nowcast(lat: f64, lon: f64) -> Option<Nowcast> {
     cached.1.map(|nowcast| age_nowcast(nowcast, cached.0.elapsed()))
 }
 
+/// In-memory 5-minute nowcast cache keyed by place (no disk persistence).
+/// Cached nowcasts are aged so relative `starts_in_min` stays accurate.
 fn widget_rain_nowcast(
     lat: f64,
     lon: f64,
@@ -858,6 +901,8 @@ fn cached_storms(lat: f64, lon: f64) -> Option<StormData> {
     cached.1
 }
 
+/// Same in-memory 5-minute cache pattern as `widget_rain_nowcast` for local
+/// lightning/storm data; empty upstream data is cached as `None`.
 fn widget_storms(lat: f64, lon: f64, now: DateTime<Utc>) -> Option<StormData> {
     let key = place_key(lat, lon);
     let cell = WIDGET_STORM_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -882,6 +927,9 @@ fn widget_storms(lat: f64, lon: f64, now: DateTime<Utc>) -> Option<StormData> {
     }
 }
 
+/// Build the widget snapshot for validated coordinates: fetch all sources in
+/// parallel (sharing disk/process caches), wait up to `SNAPSHOT_FETCH_BUDGET`,
+/// then fill missing parts from stale disk/cache entries before serializing.
 fn fetch_snapshot(lat: f64, lon: f64, place: &str) -> Result<String, String> {
     regenschirm_core::location::validate(lat, lon)?;
     let now = Utc::now();
@@ -894,6 +942,9 @@ fn fetch_snapshot(lat: f64, lon: f64, place: &str) -> Result<String, String> {
     let confidence = settings.boolean("confidence-band");
     let want_pollen = caps.pollen && !pollen_filter.is_empty();
     let cache = crate::cache::instance();
+    // The app may cache weather with confidence bands or a different horizon;
+    // the extension snapshot reads all compatible keys and always fetches
+    // without confidence data, storing under the extension's own key.
     let app_weather_key = regenschirm_core::cache::weather_key(extend_horizon, confidence);
     let fetch_weather_key = regenschirm_core::cache::weather_key(extend_horizon, false);
     let legacy_weather_key = regenschirm_core::cache::weather_key(false, false);
@@ -1209,7 +1260,10 @@ fn string_array(params: &glib::Variant, index: usize) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Exit after this much inactivity so D-Bus activation can restart a fresh
+/// helper next time instead of keeping a process resident forever.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+/// In-flight request count; idle timeout only fires when it reaches zero.
 static ACTIVE_REQUESTS: AtomicUsize = AtomicUsize::new(0);
 static LAST_ACTIVITY: OnceLock<Mutex<Instant>> = OnceLock::new();
 
@@ -1248,6 +1302,8 @@ fn idle_expired() -> bool {
     idle_expired_at(ACTIVE_REQUESTS.load(Ordering::SeqCst), last, Instant::now())
 }
 
+/// Handle synchronous search-provider methods; `GetResultMetas` is the only slow
+/// one and is moved to a worker thread because it may fetch metadata.
 fn handle_search_method(
     method: &str,
     params: &glib::Variant,
@@ -1340,6 +1396,8 @@ fn handle_search_method(
     }
 }
 
+/// Handle `WidgetData` methods: validate untrusted D-Bus coordinates, then run
+/// network work under `ActivityGuard` with the reply sent from the main context.
 fn handle_widget_method(
     method: &str,
     params: &glib::Variant,
@@ -1407,6 +1465,8 @@ fn handle_widget_method(
     }
 }
 
+/// Register both interfaces on the same object path (the shell helper serves
+/// search and widget calls over one connection and bus name).
 fn register(conn: &gio::DBusConnection) -> Result<(), glib::Error> {
     let node = gio::DBusNodeInfo::for_xml(INTERFACE_XML)?;
     let interface = node

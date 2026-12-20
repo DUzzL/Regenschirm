@@ -1,5 +1,11 @@
 //! Tiny JSON file cache so a restart or a short network outage keeps the last
 //! good dashboard visible instead of replacing it with error pages.
+//!
+//! Entries are keyed either by name plus rounded coordinates (`data/`) or by
+//! name alone for shared feeds (`save_named`). Reads return `None` for
+//! missing, expired or corrupt files; callers decide whether to serve stale
+//! data or refetch. Writes go through a temp file + rename so concurrent
+//! workers never observe partial JSON.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -49,6 +55,8 @@ impl Cache {
     pub fn save_named<T: Serialize>(&self, name: &str, data: &T) {
         self.save_named_at(name, SystemTime::now(), data);
     }
+    /// Like `save_named`, but records an explicit capture time (for feeds whose
+    /// age starts at the provider's issuance timestamp, not at write time).
     pub fn save_named_at<T: Serialize>(&self, name: &str, saved_at: SystemTime, data: &T) {
         let saved_at = saved_at
             .duration_since(UNIX_EPOCH)
@@ -88,6 +96,7 @@ fn decode_entry<T: DeserializeOwned>(bytes: &[u8], max_age_secs: i64) -> Option<
     let entry: Entry<T> = serde_json::from_slice(bytes).ok()?;
     let saved_at = u64::try_from(entry.saved_at).ok()?;
     let age = now().checked_sub(entry.saved_at)?;
+    // Reject negative ages (future timestamps) and entries past max_age_secs.
     if !(0..=max_age_secs).contains(&age) {
         return None;
     }

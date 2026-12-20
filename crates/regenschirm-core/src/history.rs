@@ -1,5 +1,6 @@
 //! Historical weather: the last five occurrences of a calendar day, or one
-//! past year, fetched from Bright Sky and cached one day at a time.
+//! past year, fetched from the active provider (with Open-Meteo archive
+//! fallback on errors) and cached one day at a time.
 
 use crate::api;
 use crate::cache::Cache;
@@ -41,6 +42,8 @@ pub struct Summary {
     pub sunshine_days: usize,
 }
 
+/// Number of selectable days for a month; `LastFive` uses 29 for February so
+/// leap-day lookups can still pick leap years.
 pub fn days_in_month(month: u32, choice: YearChoice) -> u32 {
     match month {
         4 | 6 | 9 | 11 => 30,
@@ -158,6 +161,8 @@ fn should_cache_day(response: &Option<api::WeatherResponse>, date: NaiveDate) ->
 }
 
 impl Summary {
+    /// Averages over days that have data (sunshine only over days with a
+    /// sensor); returns `None` when no entry carries a day payload.
     pub fn from_entries(entries: &[HistoryEntry]) -> Option<Self> {
         let days: Vec<&Day> = entries.iter().filter_map(|e| e.day.as_ref()).collect();
         if days.is_empty() {

@@ -1,9 +1,17 @@
-//! Daily aggregates computed from hourly records (morning/afternoon/evening).
+//! Daily aggregates from hourly records, plus the provider-daily path used
+//! when a provider supplies ready-made daily rows.
+//!
+//! Days group by the local date encoded in each timestamp's UTC offset.
+//! Missing precipitation and probability values stay distinct from measured
+//! zero via the `*_known` flags so the UI can show a placeholder instead of a
+//! fake 0. Periods cover morning (6–11), afternoon (12–17) and evening (18–23).
 
 use crate::api::{self, WeatherRecord};
 use chrono::Timelike;
 use std::collections::BTreeMap;
 
+/// Precipitation type ordered from rain to hail, so `max` merges toward the
+/// most frozen kind present in a period.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PrecipKind {
     Rain,
@@ -139,6 +147,8 @@ pub fn aggregate(records: &[WeatherRecord]) -> Vec<Day> {
         if let Some(s) = r.sunshine.filter(|v| v.is_finite() && *v >= 0.0) {
             e.sunshine_min = Some(e.sunshine_min.unwrap_or(0.0) + s);
         }
+        // Pick the icon closest to local noon so a missing icon at 12:00 does
+        // not leave the day without one.
         let dist = (ts.hour() as i32 - 12).abs();
         if r.icon.is_some() && dist < e.icon_dist { e.icon_dist = dist; e.icon = r.icon.clone(); }
 
@@ -157,6 +167,7 @@ pub fn aggregate(records: &[WeatherRecord]) -> Vec<Day> {
                 e.period_precip_known[pi] = true;
             }
             e.period_precip_kind[pi] = merge_precip_kind(e.period_precip_kind[pi], r);
+            // Period icon comes from the hour closest to 9:00, 15:00 or 21:00.
             let dist = (ts.hour() as i32 - [9, 15, 21][pi]).abs();
             if r.icon.is_some() && dist < e.period_icon_dist[pi] {
                 e.period_icon_dist[pi] = dist;
@@ -201,7 +212,8 @@ pub fn aggregate(records: &[WeatherRecord]) -> Vec<Day> {
 }
 
 /// Daily rows for a forecast: provider-supplied days when present, otherwise
-/// aggregated from the hourly records.
+/// aggregated from the hourly records. Provider rows have no periods,
+/// probability or wind maxima, so those fields stay empty.
 pub fn days_for(resp: &crate::api::WeatherResponse) -> Vec<Day> {
     if resp.daily.is_empty() {
         return aggregate(&resp.weather);

@@ -1,6 +1,14 @@
 //! Weather map: OpenFreeMap vector base layer, radar precipitation overlay,
 //! location marker and a time slider across the 25 radar frames (2 h back,
 //! 2 h forecast).
+//!
+//! libshumate renders the base map; four Cairo `DrawingArea` overlays stacked
+//! above it draw the satellite layer, radar frames, warning polygons and storm
+//! cells in widget space. The two raster overlays (satellite and radar) cache
+//! their rendered surfaces per viewport/frame so playback only repaints on
+//! actual changes. Widget signals
+//! whose closures capture `MapSection` are recorded in `handler_ids` and
+//! disconnected by `dispose` on window destroy to break reference cycles.
 
 use super::map_draw::{
     draw_compass, draw_storms, draw_warnings, layer_toggle, legend, now_frame_index,
@@ -75,8 +83,11 @@ pub struct MapSection {
     /// The user moved the frame slider by hand: keep that frame across updates.
     user_frame: Rc<Cell<bool>>,
     units: Units,
+    /// Signal handlers whose closures capture `MapSection`; disposed on destroy.
     handler_ids: Rc<RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>>,
+    /// Last successful dark-style request; `None` allows a retry on the next call.
     dark: Rc<Cell<Option<bool>>>,
+    /// Generation counter that drops late async basemap style results.
     style_gen: Rc<Cell<u64>>,
     cache_dir: PathBuf,
     location: Rc<Cell<Option<(f64, f64)>>>,
@@ -761,6 +772,7 @@ impl MapSection {
         self.timestamps.borrow_mut().clear();
     }
 
+    /// Toggle the provider satellite layer; fetch lazily on first show.
     fn set_map_layer_visible(&self, on: bool) {
         self.map_layer_area.set_visible(on);
         self.map_layer_credit.set_visible(on);
@@ -774,6 +786,8 @@ impl MapSection {
         }
     }
 
+    /// Fetch the provider raster layer on a worker thread; a generation guard
+    /// drops stale answers when the location changes mid-fetch.
     fn fetch_map_layer(&self) {
         let Some((lat, lon)) = self.location.get() else { return; };
         let radius = regenschirm_core::settings::radar_radius_m(
@@ -961,6 +975,8 @@ impl MapSection {
         }
     }
 
+    /// Point the map at a place: recenter, replace the marker and invalidate the
+    /// satellite layer for the previous location.
     pub fn set_location(&self, lat: f64, lon: f64) {
         self.location.set(Some((lat, lon)));
         self.map_layer_gen.set(self.map_layer_gen.get().wrapping_add(1));
@@ -1033,6 +1049,8 @@ impl MapSection {
     }
 
     /// frames: (timestamp, frame) pairs, already decoded on a worker thread.
+    /// Preserves a user-picked frame by timestamp and starts autoplay only on
+    /// the first dataset.
     pub fn update(&self, frames: Vec<(String, RadarFrameData)>) {
         let first = self.grids.borrow().is_empty();
         // Remember the frame on screen: a hand-picked frame must survive the update

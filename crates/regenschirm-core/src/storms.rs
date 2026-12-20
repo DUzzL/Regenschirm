@@ -201,6 +201,8 @@ pub fn fetch_local(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<StormDat
     fetch_window(lat, lon, now, 0.3, 15)
 }
 
+/// Shared WFS query: `radius_deg` bounds the requested area and
+/// `cell_past_min` controls how much past cell history is downloaded.
 fn fetch_window(
     lat: f64,
     lon: f64,
@@ -223,6 +225,7 @@ fn fetch_window(
         (lat + dlat).min(85.0),
     );
     let since = (now - Duration::minutes(cell_past_min)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    // Start one bucket before "now" so the current 5-minute bucket is included.
     let area_since = (now - Duration::minutes(5)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let until = (now + Duration::minutes(130)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
 
@@ -460,6 +463,8 @@ fn areas_from_fc(fc: FeatureCollection<AreaProps>) -> BTreeMap<i64, Vec<Lightnin
     map
 }
 
+/// Parse a GeoJSON position `[lon, lat]` and return validated `(lat, lon)`;
+/// the rest of the storms/flood code stores coordinates as `(lat, lon)`.
 pub(crate) fn parse_coord(v: &Value) -> Option<(f64, f64)> {
     let arr = v.as_array()?;
     let lon = arr.first()?.as_f64()?;
@@ -471,6 +476,8 @@ pub(crate) fn parse_coord(v: &Value) -> Option<(f64, f64)> {
     }
 }
 
+/// Parse GeoJSON polygon rings (exterior first, then holes), dropping
+/// degenerate rings with fewer than three points.
 pub(crate) fn parse_rings(v: &Value) -> Option<Vec<Vec<(f64, f64)>>> {
     let rings_raw = v.as_array()?;
     let mut rings = Vec::with_capacity(rings_raw.len());

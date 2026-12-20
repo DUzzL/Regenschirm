@@ -1,6 +1,11 @@
 //! Embedded translations generated from `po/*.po` by `build.rs`.
 //! English is the source language (the msgid); each other language is a
 //! lookup table. Missing entries fall back to English.
+//!
+//! The active language is a process-wide atomic (`LANG`). UI code translates
+//! through `tr`/`tr_fmt` at render time; cached reports store msgids or
+//! semantic values, so switching language takes effect without refetching.
+//! In English the app's own name is remapped to "Umbrella".
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -65,6 +70,7 @@ impl Lang {
     }
 }
 
+/// Active language as `Lang` discriminant; 0 is English.
 static LANG: AtomicU8 = AtomicU8::new(0);
 
 pub fn set_lang(lang: Lang) {
@@ -94,6 +100,7 @@ include!(concat!(env!("OUT_DIR"), "/translations_da.rs"));
 include!(concat!(env!("OUT_DIR"), "/translations_fi.rs"));
 include!(concat!(env!("OUT_DIR"), "/translations_pl.rs"));
 
+/// Look up `msgid` for a specific language without touching global state.
 pub fn tr_lang(lang: Lang, msgid: &str) -> String {
     let hit = match lang {
         // The app name is Umbrella in English; only strings whose subject is

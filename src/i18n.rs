@@ -1,5 +1,9 @@
 //! Linux adapter: resolves the GSettings language choice to a core `Lang`.
 //! Translations live in `regenschirm_core::i18n` (embedded from `po/*.po`).
+//!
+//! The selected language is process-global state in core (`set_lang`), read by
+//! `tr`/`tr_fmt` and all core viewmodels, so `init` must run before worker
+//! threads and GTK start.
 
 use regenschirm_core::i18n::{Lang, set_lang};
 
@@ -17,6 +21,8 @@ pub fn lang_code(s: &crate::settings::Settings) -> &'static str {
     resolved_lang(s).code()
 }
 
+/// Current language choice from GSettings, falling back to the system locale for
+/// `system`/empty values. Used when settings change after startup.
 pub fn resolved_lang(s: &crate::settings::Settings) -> Lang {
     match s.string("language").as_str() {
         "system" | "" => system_lang(),
@@ -49,7 +55,7 @@ fn system_lang() -> Lang {
 }
 
 
-/// Translate a message id.
+/// Translate a message id using the process-global language set by `init`.
 pub fn tr(msgid: &str) -> String {
     regenschirm_core::i18n::tr(msgid)
 }

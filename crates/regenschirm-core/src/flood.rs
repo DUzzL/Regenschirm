@@ -137,6 +137,8 @@ fn report_pegel(lat: f64, lon: f64) -> ApiResult<Option<FloodReport>> {
     Ok(nearest_high(stations, lat, lon, Utc::now()))
 }
 
+/// Accept readings up to 6 h old and 15 min in the future (clock-skew
+/// tolerance); stale gauges must not show an old flood level as current.
 fn fresh_timestamp(ts: Option<&str>, now: DateTime<Utc>) -> Option<String> {
     let ts = ts?;
     let at = crate::api::parse_ts(ts)?.with_timezone(&Utc);
@@ -308,6 +310,8 @@ struct EaStations {
     items: Vec<EaStation>,
 }
 
+/// EA JSON-LD returns label fields as either a string or an array of strings;
+/// take the first string and default to empty.
 fn ea_string<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(match value {
@@ -320,6 +324,7 @@ fn ea_string<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String
     })
 }
 
+/// Coordinates in EA station resources can be a number or an array of numbers.
 fn ea_f64<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<f64>, D::Error> {
@@ -352,6 +357,8 @@ struct EaStationDetail {
     items: EaStationDetailItems,
 }
 
+/// A station with one measure returns `measures` as an object instead of an
+/// array; null means no measures.
 fn ea_measures<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<EaMeasure>, D::Error> {
@@ -371,6 +378,7 @@ fn ea_measures<'de, D: serde::Deserializer<'de>>(
     }
 }
 
+/// Inactive EA measures carry a URL string instead of a reading object.
 fn ea_reading<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<EaReading>, D::Error> {
@@ -407,6 +415,7 @@ struct EaReading {
     date_time: Option<String>,
 }
 
+/// Normalise EA level readings to centimetres (the API mixes m and mm).
 fn uk_level_in_cm(value: f64, unit_name: &str) -> (f64, String) {
     let lower = unit_name.to_ascii_lowercase();
     if lower.contains("mm") {
@@ -605,6 +614,7 @@ fn collect_polylines(value: &Value, out: &mut Vec<Vec<(f64, f64)>>) {
     }
 }
 
+/// Equirectangular local projection: accurate enough at the 50 km search radius.
 fn distance_to_segment_km(
     lat: f64,
     lon: f64,
@@ -678,6 +688,8 @@ struct HubeauObservation {
     longitude: Option<f64>,
 }
 
+/// Nearest fresh Hub'Eau station; `resultat_obs` is millimetres, converted to
+/// centimetres. Equal distances prefer the newest observation.
 fn nearest_fr_high(
     observations: &[HubeauObservation],
     lat: f64,

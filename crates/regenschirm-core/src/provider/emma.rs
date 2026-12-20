@@ -12,6 +12,15 @@
 //! Only the countries whose warnings come from MeteoAlarm are included;
 //! DE, AT, SE, NO, FI, IE and PL have their own national warning providers.
 //!
+//! Packed format (`emma_regions.bin`, version 4): `EMMA` magic, u16 version,
+//! u16 country count, then per country a 10-byte index entry (2-byte ISO,
+//! u32 offset, u32 length) pointing at a gzip stream. A country chunk holds
+//! a region count; per region a length-prefixed code, i32 origin lat/lon and
+//! two polygon lists (exact then simplified), each starting with a u16
+//! polygon count and using i16 point deltas from the previous point.
+//! `Region::bbox` is `(min_lat, max_lat, min_lon, max_lon)`,
+//! unlike `geo_regions::Region::bbox` (`min_lat, min_lon, max_lat, max_lon`).
+//!
 //! shortcut: region codes added by MeteoAlarm after 2026-11-13 are unknown
 //! until `emma_regions.bin` is regenerated; those warnings are skipped rather
 //! than shown country-wide.
@@ -23,6 +32,8 @@ use std::sync::{Mutex, OnceLock};
 const DATA: &[u8] = include_bytes!("emma_regions.bin");
 const VERSION: u16 = 4;
 const SCALE: f64 = 4000.0;
+/// Coastal fallback radius for points just outside coarse region outlines;
+/// sea zones (8xx codes) are never picked by this fallback.
 const COAST_FALLBACK_KM: f64 = 5.0;
 const KM_PER_DEG_LAT: f64 = 111.32;
 const EMPTY_REGIONS: &[Region] = &[];
@@ -86,6 +97,8 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// Parse the top-level index: magic, version, then 10-byte entries of
+/// 2-byte ISO, u32 offset and u32 length with bounds validation.
 fn parse_index(data: &[u8]) -> Option<Vec<CountryChunk>> {
     if data.get(0..4)? != b"EMMA" {
         return None;
@@ -109,11 +122,17 @@ fn parse_index(data: &[u8]) -> Option<Vec<CountryChunk>> {
     Some(chunks)
 }
 
+/// Lazily parsed index, cached process-wide; a corrupt index yields an
+/// empty list so lookups simply miss instead of panicking.
 fn country_chunks() -> &'static [CountryChunk] {
     static CHUNKS: OnceLock<Vec<CountryChunk>> = OnceLock::new();
     CHUNKS.get_or_init(|| parse_index(DATA).unwrap_or_default())
 }
 
+/// Read a polygon list: u16 polygon count; each polygon has a u16 ring
+/// count; each ring has a u16 point count followed by cumulative i16 lat/lon
+/// deltas relative to the previous point (starting from 0, scaled by `SCALE`
+/// and offset by the region origin).
 fn read_polys(
     cur: &mut Cursor, origin_lat: i32, origin_lon: i32,
 ) -> Option<Vec<Vec<Vec<(f64, f64)>>>> {
@@ -143,6 +162,10 @@ fn read_polys(
     Some(polys)
 }
 
+/// Decode one decompressed country chunk: u16 region count; per region a
+/// length-prefixed code, i32 origin lat/lon, then the exact polygon list and
+/// the simplified polygon list. The bbox is derived from exact polygons, and
+/// truncated/trailing data rejects the whole chunk.
 fn parse_country(data: &[u8], country: [u8; 2]) -> Option<Vec<Region>> {
     let mut cur = Cursor { data, pos: 0 };
     let count = cur.u16()?;
@@ -179,6 +202,9 @@ fn parse_country(data: &[u8], country: [u8; 2]) -> Option<Vec<Region>> {
     Some(out)
 }
 
+/// Decode and cache the gzip chunk for one ISO country on first use. The
+/// parsed regions are leaked for a `'static` slice; missing or corrupt
+/// chunks return an empty slice.
 fn load_country(iso: [u8; 2]) -> &'static [Region] {
     static LOADED: OnceLock<Mutex<HashMap<[u8; 2], &'static [Region]>>> = OnceLock::new();
     let loaded = LOADED.get_or_init(|| Mutex::new(HashMap::new()));
@@ -201,11 +227,15 @@ fn load_country(iso: [u8; 2]) -> &'static [Region] {
     regions
 }
 
+/// Look up one EMMA region by full code; the first two characters select
+/// the lazily loaded country chunk. Returns `None` for unknown codes.
 pub(crate) fn region(code: &str) -> Option<&'static Region> {
     let iso: [u8; 2] = code.as_bytes().get(..2)?.try_into().ok()?;
     load_country(iso).iter().find(|region| region.code == code)
 }
 
+/// Bbox prefilter with `pad` degrees of latitude; longitude padding expands
+/// by 1/cos(lat) so the same ground radius applies at high latitudes.
 fn in_bbox(region: &Region, lat: f64, lon: f64, pad: f64) -> bool {
     let (min_lat, max_lat, min_lon, max_lon) = region.bbox;
     let pad_lon = pad / lat.to_radians().cos().abs().max(0.1);
@@ -230,8 +260,11 @@ fn region_contains(region: &Region, lat: f64, lon: f64) -> bool {
 
 /// EMMA_ID region codes of country `iso` containing `(lat, lon)`.
 ///
-/// A point that falls just outside a coarse coastline outline takes the
-/// nearest land region within 5 km, so coastal cities keep their region.
+/// Exact matches return every region whose unmodified polygon contains the
+/// point (overlapping land/sea zones can both match if the source polygons
+/// overlap). When none match, a point just outside a coarse coastline takes
+/// the nearest non-sea land region within 5 km, so coastal cities keep their
+/// region while sea zones are never invented for land points.
 pub(crate) fn codes_for_point(iso: &str, lat: f64, lon: f64) -> Vec<&'static str> {
     let Ok(country) = <[u8; 2]>::try_from(iso.as_bytes()) else {
         return Vec::new();

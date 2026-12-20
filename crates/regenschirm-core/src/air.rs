@@ -1,11 +1,15 @@
 //! Air quality from Open-Meteo (CAMS European/global forecast). No API key.
 //! Data: CC BY 4.0, attribution to Open-Meteo and CAMS required.
+//!
+//! Also holds the canonical UV and European AQI band classifiers shared with
+//! the `tone` colours and the `viewmodel` legends.
 
 use crate::api::{get_json_url, ApiResult};
 use serde::{Deserialize, Serialize};
 
 pub const URL: &str = "https://air-quality-api.open-meteo.com/v1/air-quality";
 
+/// Fetch current air-quality values and today's hourly UV forecast.
 pub fn fetch(lat: f64, lon: f64) -> ApiResult<AirResponse> {
     get_json_url(URL, &[
         ("latitude", lat.to_string()),
@@ -57,7 +61,8 @@ pub struct AirCurrent {
     #[serde(default)] pub uv_index: Option<f64>,
 }
 
-/// WHO UV index boundaries; shared with the popup legend.
+/// WHO UV index boundaries; shared with the popup legend. `UvLevel::from_index`
+/// uses strict `<` comparisons against these bounds.
 pub const UV_BOUNDS: [f64; 4] = [3.0, 6.0, 8.0, 11.0];
 
 /// WHO UV index bands.
@@ -86,7 +91,8 @@ impl UvLevel {
     }
 }
 
-/// European AQI boundaries; shared with the popup legend.
+/// European AQI boundaries; shared with the popup legend. `AqiLevel::from_aqi`
+/// uses inclusive `<=` comparisons against these bounds.
 pub const AQI_BOUNDS: [f64; 5] = [20.0, 40.0, 60.0, 80.0, 100.0];
 
 /// European AQI band, as defined by the EEA.

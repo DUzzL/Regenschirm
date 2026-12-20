@@ -1,3 +1,10 @@
+/**
+ * Watch surface endpoints: one Material 3 tile, temperature, rain and
+ * UV/AQI/pollen complication services. Each request reads the shared Rust
+ * snapshot through `core-android`'s [awaitWidgetSnapshot] (60 s cache, soft
+ * timeout, redraw callback) so replies stay within the system budget; taps open
+ * [MainActivity]. The tile asks for a 15-minute freshness refresh.
+ */
 package io.github.bartkrauler.regenschirm.wear
 
 import android.content.ComponentName
@@ -107,8 +114,7 @@ class TemperatureComplicationService : SuspendingComplicationDataSourceService()
     }
 }
 
-// Preview data shown in the watch-face complication picker.
-
+/** Rain/thunderstorm nowcast complication (short text). */
 class RainComplicationService : SuspendingComplicationDataSourceService() {
     override suspend fun onComplicationRequest(
         request: ComplicationRequest,
@@ -198,6 +204,7 @@ private fun SuspendingComplicationDataSourceService.complicationTapIntent() =
         android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
     )
 
+/** Ask Wear to re-query this complication after a timed-out snapshot refresh completes. */
 private fun SuspendingComplicationDataSourceService.requestComplicationUpdate(
     service: Class<out SuspendingComplicationDataSourceService>,
 ) {

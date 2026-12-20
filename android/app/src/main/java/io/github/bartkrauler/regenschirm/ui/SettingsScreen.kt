@@ -1,3 +1,9 @@
+/**
+ * Settings overlay with General / Tiles / Notifications tabs, backed by the
+ * core's [FfiAppSettings] and [SettingsRepository] mutations. Notification
+ * toggles wait for the Android 13+ POST_NOTIFICATIONS prompt before switching
+ * on; tile keys match the core's storage keys (see MetricKeys.kt).
+ */
 package io.github.bartkrauler.regenschirm.ui
 
 import android.Manifest

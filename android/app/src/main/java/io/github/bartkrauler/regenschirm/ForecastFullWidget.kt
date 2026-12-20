@@ -43,7 +43,11 @@ import io.github.bartkrauler.regenschirm.widget.widgetLabelStyle
 import io.github.bartkrauler.regenschirm.widget.widgetTempStyle
 import uniffi.regenschirm_ffi.FfiWidgetSnapshot
 
-/** Widget 6 — now, next 24 h and the week in one expressive card. */
+/**
+ * Combined widget: now, next 24 h and the multi-day outlook in one card.
+ * Height drives the layout: hourly strip only below 260 dp, day columns from
+ * 260 dp and day rows from 320 dp.
+ */
 class ForecastFullWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Exact
 

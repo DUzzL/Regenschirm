@@ -2,7 +2,9 @@
 //!
 //! Bright Sky radar values are 0.01 mm per 5 minutes. The grid is a polar
 //! stereographic projection; pixel centres sit at X = 1000*col, Y = -1000*row
-//! (verified against the API's `latlon_position`).
+//! (verified against the API's `latlon_position`). Also decodes provider PNG
+//! overlays, reprojects SMHI's SWEREF99 TM grid, renders Web-Mercator overlays,
+//! and paints them into Cairo/Android pixel buffers.
 
 use base64::Engine;
 use chrono::{DateTime, Duration, FixedOffset, Utc};
@@ -131,6 +133,8 @@ pub fn nowcast(
     nowcast_from_samples(samples, now)
 }
 
+/// Default nowcast wrapper for DWD/GeoSphere: requires a complete dry horizon
+/// 105 minutes ahead with 5- or 15-minute frame steps.
 pub fn nowcast_from_samples(samples: Vec<(DateTime<FixedOffset>, i16)>, now: DateTime<Utc>) -> Option<Nowcast> {
     nowcast_from_samples_with_horizon(samples, now, 105, Some(&[5, 15]))
 }
@@ -288,6 +292,9 @@ pub struct ViewportLut {
 }
 
 impl ViewportLut {
+    /// Precompute the pixel-to-grid-cell mapping for one viewport/grid. The
+    /// unrotated Web-Mercator path runs trig once per column/row instead of per
+    /// pixel; rotated viewports fall back to the per-pixel path.
     #[allow(clippy::too_many_arguments)]
     pub fn build(
         grid: &RadarGrid,
@@ -1217,11 +1224,9 @@ pub fn mercator_m_bbox_to_latlon(min_x_m: f64, min_y_m: f64, max_x_m: f64, max_y
     (north, south, west, east)
 }
 
-/// Decode a Web-Mercator PNG frame into an overlay (bounds already known).
-/// Provider PNGs are fully opaque where it rains; cap them to the same 75 %
-/// as the DWD grid so the base map stays visible.
-/// Decode an RGBA PNG into a georeferenced overlay. `dim` scales the alpha to
-/// 75 % for radar images; opaque map layers (satellite) pass `false`.
+/// Decode an RGBA PNG into a georeferenced overlay with caller-supplied
+/// bounds. `dim` scales alpha to 75 % (matching the DWD radar palette) so the
+/// base map stays visible; opaque map layers (satellite) pass `false`.
 pub fn overlay_from_png(
     bytes: &[u8],
     north: f64,

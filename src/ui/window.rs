@@ -1,5 +1,15 @@
-//! Main window: one scrollable page with all five sections, plus the logic
-//! that resolves the location, fetches data and keeps it fresh.
+//! Main window: layout, shared state, and lifecycle wiring for the dashboard.
+//!
+//! All per-window data lives in `State` behind an `Rc<RefCell<...>>` owned by
+//! `Ctx`; only GTK main-thread code mutates it. Responsibilities are split:
+//! - this file builds the adaptive layout, wires widgets/actions and cleans up
+//!   signals on destroy;
+//! - `window_fetch.rs` performs background fetches and TTL checks, writing
+//!   results back into `State` on the main thread;
+//! - `window_location.rs` resolves the active place, manages the location
+//!   popover/saved places and capability gating;
+//! - `window_render.rs` projects `State` into section widgets, footer and
+//!   weather-tinted window background.
 
 use super::alerts::AlertsSection;
 use super::current::CurrentSection;
@@ -29,6 +39,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::SystemTime;
 
+/// Everything displayed for the current place. `t_*` fields track fetch
+/// freshness/backoff and `*_ok` fields the last successful update (used to
+/// expire stale data conservatively).
 pub(super) struct State {
     pub(super) lat: f64,
     pub(super) lon: f64,
@@ -133,6 +146,8 @@ pub(super) struct FetchGen {
 }
 
 impl FetchGen {
+    /// Supersede every in-flight fetch and forget which requests are flying.
+    /// Used when the location changes or the window is destroyed.
     pub(super) fn invalidate(&self) {
         for g in [
             &self.current, &self.weather, &self.alerts, &self.radar,
@@ -183,6 +198,10 @@ impl FetchGen {
     }
 }
 
+/// Cloneable handle shared by window callbacks and async tasks. Holds widgets,
+/// the state cell and fetch/location generations; because signal handlers keep
+/// clones alive, `connect_destroy` disconnects handlers and invalidates
+/// generations to break reference cycles when a window closes.
 #[derive(Clone)]
 pub(super) struct Ctx {
     pub(super) state: Rc<RefCell<State>>,
@@ -285,7 +304,8 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     content.set_margin_bottom(12);
     content.set_margin_start(12);
     content.set_margin_end(12);
-    // High-contrast civil banner: shown only when the red window tint is off.
+    // High-contrast civil banner: high-contrast themes suppress the red window
+    // tint, so the banner carries the civil warning instead.
     let civil_banner = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     civil_banner.add_css_class("civil-hc-banner");
     let civil_banner_icon = gtk::Image::from_icon_name("dialog-warning-symbolic");
@@ -348,6 +368,8 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     toolbar.set_content(Some(&toast));
     win.set_content(Some(&toolbar));
 
+    // Compact layout below 500sp: stack the hero columns, shrink the map and
+    // truncate the location label earlier.
     let bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 500sp").unwrap());
     bp.add_setter(map.map_widget(), "height-request", Some(&glib::Value::from(300)));
     bp.add_setter(&header, "show-title", Some(&glib::Value::from(false)));
@@ -355,6 +377,8 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     bp.add_setter(&current.hero_columns, "orientation", Some(&gtk::Orientation::Vertical.to_value()));
     win.add_breakpoint(bp);
 
+    // Wide layout from 1100sp: two equal columns with a wider clamp and up to
+    // four tiles per row; below this everything stays single-column.
     let wide = adw::Breakpoint::new(adw::BreakpointCondition::parse("min-width: 1100sp").unwrap());
     wide.add_setter(&columns, "orientation", Some(&gtk::Orientation::Horizontal.to_value()));
     wide.add_setter(&columns, "homogeneous", Some(&glib::Value::from(true)));
@@ -365,6 +389,8 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     win.add_breakpoint(wide);
 
     apply_color_scheme(&settings);
+    // Keep the basemap style in sync with the effective dark/light scheme; the
+    // map rebuilds its renderer when the flag changes.
     let style_map_id = {
         let map = map.clone();
         let mgr = adw::StyleManager::default();
@@ -526,6 +552,9 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         let c = ctx.clone();
         refresh_btn.connect_clicked(move |_| c.refresh_all());
     }
+    // Central GSettings listener: apply changes incrementally instead of
+    // reopening the window, and supersede in-flight fetches when a key changes
+    // what those requests would have returned.
     let settings_changed_id = {
         let c = ctx.clone();
         settings.raw().connect_changed(None, move |_, key| {
@@ -596,6 +625,8 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         })
     };
 
+    // Periodic TTL check; the window focus handler below also triggers one when
+    // the user returns to the app.
     let refresh_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
     *refresh_timer.borrow_mut() = Some(glib::timeout_add_seconds_local(60, {
         let c = ctx.clone();

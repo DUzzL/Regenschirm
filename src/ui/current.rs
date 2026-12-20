@@ -1,5 +1,10 @@
-//! "Now" section: current conditions. The tinted metric tiles it fills are
-//! placed at the very bottom of the window.
+//! "Now" section: current conditions hero, one-line briefing and metric tiles.
+//! The hero sits at the top of the dashboard; the tinted Bento tiles it builds
+//! are placed at the very bottom of the window (see window.rs), and pinned
+//! metrics become chips in the hero.
+//!
+//! Render-only: `window_render` feeds a snapshot of `State` into `update` on
+//! the GTK main thread and this module builds all widgets synchronously.
 
 use super::details::{self, MetricDetail, MetricKind};
 use super::{condition_text, gauges, section::Section, tint, weather_icon};
@@ -27,6 +32,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+/// Widgets and per-tile detail snapshots owned by the "Now" section.
 #[derive(Clone)]
 pub struct CurrentSection {
     pub section: Section,
@@ -187,6 +193,8 @@ impl CurrentSection {
         self.provider.set(id);
     }
 
+    /// Wire the briefing pill click to the window's navigation handler; returns
+    /// the handler id so destroy cleanup can disconnect it.
     pub fn connect_briefing_clicked(&self, f: impl Fn(BriefingTarget) + 'static) -> glib::SignalHandlerId {
         let target = self.briefing_target.clone();
         self.briefing_btn.connect_clicked(move |_| {
@@ -201,6 +209,7 @@ impl CurrentSection {
         self.briefing_btn.disconnect(id);
     }
 
+    /// Store the destination behind the briefing pill and update its text/tint.
     fn set_briefing(&self, model: Option<&BriefingModel>) {
         let Some(model) = model else {
             self.briefing_link(None);
@@ -274,6 +283,8 @@ impl CurrentSection {
     ) {
         self.clear_tiles();
         self.metric_details.borrow_mut().clear();
+        // Tiles are rebuilt wholesale on every refresh; each click handler keeps
+        // its own MetricDetail snapshot so open details stay valid afterwards.
         self.units.set(Some(*units));
         let w = &resp.weather;
         let solar_wm2 = w.solar_60.filter(|v| v.is_finite() && *v >= 0.0).map(|kwh| kwh * 1000.0);
@@ -332,6 +343,8 @@ impl CurrentSection {
             detail
         };
 
+        // Hidden metrics are skipped; pinned kinds become hero chips instead of
+        // bottom tiles, and both paths get the right-click pin menu.
         let pin_or_place = |kind: MetricKind,
                             chip_text: &str,
                             detail: MetricDetail,
@@ -703,7 +716,7 @@ impl CurrentSection {
             });
         }
 
-        // Moon last.
+        // Moon last: its card uses a generated phase gradient instead of a CSS tint.
         if sun_resp.map(|s| s.moon_phase.is_some() || s.moon_illumination.is_some()).unwrap_or(false) {
             let parts = moon_parts(sun_resp, units);
             let detail = moon_detail(&parts, settings);

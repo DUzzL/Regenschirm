@@ -27,8 +27,9 @@ static PORTAL_RT: LazyLock<Option<tokio::runtime::Handle>> = LazyLock::new(|| {
 });
 
 /// Run an async portal future on the shared runtime and block until it finishes.
-/// Returns `None` instead of panicking when the runtime or the future stops early,
-/// so main-thread callers (clock-format read) cannot abort the app.
+/// Blocks the calling thread, so UI paths prewarm it off the main thread. Returns
+/// `None` instead of panicking when the runtime or the future stops early, so a
+/// main-thread caller (clock-format read) cannot abort the app.
 pub fn run_portal<F, T>(fut: F) -> Option<T>
 where
     F: Future<Output = T> + Send + 'static,

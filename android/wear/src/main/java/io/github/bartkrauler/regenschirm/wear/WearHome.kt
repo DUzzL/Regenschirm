@@ -1,3 +1,10 @@
+/**
+ * Watch home screen: a rotary-scrollable LazyColumn with a full-screen weather
+ * hero followed by half-screen preview pills (warnings, report, hourly, days,
+ * radar, measurements, history). Pull-to-refresh is implemented as a custom
+ * nested-scroll offset because Wear's LazyColumn has no built-in one; radar
+ * previews and history are warmed lazily by [WearViewModel].
+ */
 package io.github.bartkrauler.regenschirm.wear
 
 import androidx.compose.animation.core.Spring

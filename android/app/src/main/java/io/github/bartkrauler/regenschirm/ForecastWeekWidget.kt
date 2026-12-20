@@ -38,7 +38,11 @@ import io.github.bartkrauler.regenschirm.widget.weatherWidgetTint
 import io.github.bartkrauler.regenschirm.widget.widgetLabelStyle
 import uniffi.regenschirm_ffi.FfiWidgetSnapshot
 
-/** Widget 3 — five days in columns (4x2) or six calm rows (4x3). */
+/**
+ * Multi-day forecast widget: day columns on wide/short sizes or a growing row
+ * list on taller sizes. Shows up to ten days from the core snapshot and only
+ * prints precipitation probability from 10 % upwards.
+ */
 class ForecastWeekWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Exact
 

@@ -87,6 +87,8 @@ pub fn parse_stations(bytes: &[u8]) -> Vec<WbiStation> {
     out
 }
 
+/// The station list is shared by all locations, so it caches under a fixed
+/// dummy coordinate key for `MAX_AGE_SECS` (24 h).
 fn load_stations(cache: &Cache) -> ApiResult<Vec<WbiStation>> {
     if let Some((cached, _)) = cache.load::<Vec<WbiStation>>("wbi_stations", 0.0, 0.0, MAX_AGE_SECS) {
         if !cached.is_empty() {
@@ -143,7 +145,8 @@ pub fn parse_forecast_csv(
         .map_err(|e| format!("WBI date: {e}"))?;
     let age_days = today.signed_duration_since(termin).num_days();
     if !(0..=2).contains(&age_days) {
-        // DWD stops publishing the index outside the forest fire season.
+        // Accept today or up to two days old (weekend/holiday gaps); future
+        // rows and stale off-season files mean there is no current forecast.
         return Ok(None);
     }
     // Keep column positions fixed so missing/invalid slots never shift later dates onto today.
@@ -174,6 +177,7 @@ pub fn parse_forecast_csv(
     }))
 }
 
+/// Nearest WBI station within 120 km; `None` outside Germany or off-season.
 pub fn fetch(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Option<FireDangerReport>> {
     if !(47.2..=55.1).contains(&lat) || !(5.8..=15.1).contains(&lon) {
         return Ok(None);

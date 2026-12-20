@@ -1,3 +1,10 @@
+/**
+ * WorkManager jobs for the home-screen widgets. The shared "widget-refresh"
+ * periodic job (30 min, network required) updates only widget types currently
+ * placed on a launcher; [BaseRegenschirmWidgetReceiver] reschedules it on
+ * widget enable/update and cancels it only when the last widget is removed.
+ * App refreshes also call [updatePlacedWidgets] after fetching fresh data.
+ */
 package io.github.bartkrauler.regenschirm.ui
 
 import android.appwidget.AppWidgetManager
@@ -75,7 +82,7 @@ val ALL_WIDGET_RECEIVERS: List<Class<out GlanceAppWidgetReceiver>> = listOf(
 /**
  * Shared receiver lifecycle: (re)schedule the periodic refresh on enable and
  * update, and cancel the shared "widget-refresh" job only once the last of
- * the five widgets is removed from the homescreen.
+ * the six widgets is removed from the homescreen.
  */
 abstract class BaseRegenschirmWidgetReceiver : GlanceAppWidgetReceiver() {
     override fun onEnabled(context: Context) {

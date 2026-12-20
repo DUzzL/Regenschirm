@@ -1,3 +1,8 @@
+/**
+ * Details grid of metric tiles from the core snapshot (2/3/4 columns by
+ * width), with small Compose-canvas gauges mirroring the Linux cards. Pinned
+ * metrics are excluded because [HeroCard] already shows them.
+ */
 package io.github.bartkrauler.regenschirm.ui
 
 import androidx.compose.foundation.Canvas

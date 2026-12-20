@@ -1,4 +1,9 @@
-//! Free helpers shared by the FFI client and modules.
+//! Internal helpers shared by the FFI client and its modules.
+//!
+//! None of these take the client state mutex. `load_bundle` reads the disk
+//! cache before the caller locks `ClientState`; `apply_lang` writes the
+//! process-global core language, so callers accept that a concurrent snapshot or
+//! notification check can briefly observe the new language.
 
 use crate::client::ClientState;
 use crate::types::FfiError;
@@ -29,7 +34,8 @@ pub(crate) fn epoch_of(time: SystemTime) -> i64 {
 }
 
 /// Disk-cache contents for one place, loaded outside the state mutex so slow
-/// storage never blocks other clients or the UI thread.
+/// storage never blocks other clients or the UI thread. Each response is paired
+/// with its saved-at epoch seconds so staleness reflects the original write time.
 #[derive(Default)]
 pub(crate) struct CachedBundle {
     pub(crate) current: Option<(CurrentResponse, i64)>,
@@ -44,6 +50,9 @@ pub(crate) struct CachedBundle {
     pub(crate) place: Option<location::ResolvedPlace>,
 }
 
+/// Load every cached source for one place. `extend` and `confidence` select the
+/// matching weather cache key; `automatic` only enables reverse-geocoded place
+/// names (manual cities already carry their own name).
 pub(crate) fn load_bundle(
     cache: &Cache,
     lat: f64,
@@ -82,6 +91,7 @@ pub(crate) fn load_bundle(
     }
 }
 
+/// Resolve the `system`/empty language choice against the platform locale.
 pub(crate) fn resolved_lang(s: &AppSettings, system_language: &str) -> Lang {
     if s.language == "system" || s.language.is_empty() {
         Lang::from_code(system_language)
@@ -90,6 +100,8 @@ pub(crate) fn resolved_lang(s: &AppSettings, system_language: &str) -> Lang {
     }
 }
 
+/// Combine unit keys, the resolved language's decimal separator and the clock
+/// format into core `Units`.
 pub(crate) fn effective_units(s: &AppSettings, system_language: &str, clock_12h: bool) -> Units {
     let comma = resolved_lang(s, system_language).uses_decimal_comma();
     Units::from_keys(&s.unit_temperature, &s.unit_wind, &s.unit_pressure,
@@ -105,6 +117,7 @@ pub(crate) fn apply_lang(s: &AppSettings, system_language: &str) -> Lang {
     lang
 }
 
+/// Round a local timestamp down to the 5-minute DWD radar grid.
 pub(crate) fn floor5(dt: DateTime<chrono::Local>) -> DateTime<chrono::Local> {
     let naive = dt.naive_local().with_second(0).unwrap().with_nanosecond(0).unwrap();
     let floored_min = (naive.minute() / 5) * 5;

@@ -61,6 +61,7 @@ struct KpRaw {
     kp: Option<f64>,
 }
 
+/// Nearest OVATION grid cell, wrapping longitude across the dateline.
 fn nearest_probability(coords: &[[f64; 3]], lat: f64, lon: f64) -> Option<f64> {
     let mut best: Option<(f64, f64)> = None;
     for c in coords {
@@ -87,8 +88,8 @@ fn parse_kp_time(text: &str) -> Option<DateTime<Utc>> {
         .map(|n| n.and_utc())
 }
 
-/// Parses the multi-day Kp list into the current 3-hour value and the daily
-/// maximum of the next three local days (NOAA timestamps are UTC).
+/// Parses the Kp list into the current 3-hour value and the daily maximum for
+/// today and the next two local days (NOAA timestamps are UTC).
 fn parse_kp(raw: &[KpRaw], now: DateTime<Utc>, lat: f64, lon: f64) -> (Option<f64>, Vec<KpDay>) {
     let entries: Vec<(DateTime<Utc>, f64)> = raw
         .iter()

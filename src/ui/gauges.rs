@@ -1,4 +1,7 @@
-//! Small Cairo visualisations for the Bento metric cards and the 48-hour wind strip.
+//! Small Cairo visualisations for the Bento metric cards and the 48-hour wind
+//! strip. Each helper returns a fresh `DrawingArea` that paints from the
+//! current theme foreground (`area.color()`), so widgets are rebuilt rather
+//! than mutated when data or theme changes.
 
 use crate::api;
 use crate::ui::tint;
@@ -126,7 +129,8 @@ pub fn sun_progress(
     }
 }
 
-/// Horizon curve showing today's daylight arc and current sun position.
+/// Horizon curve showing today's daylight arc and current sun position. The
+/// position is captured when the card is built, not recomputed on every draw.
 pub fn sun_arc(sunrise: Option<&str>, sunset: Option<&str>) -> gtk::DrawingArea {
     let pos = sunrise
         .and_then(api::parse_ts)

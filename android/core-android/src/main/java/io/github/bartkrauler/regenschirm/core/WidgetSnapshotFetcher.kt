@@ -1,3 +1,11 @@
+/**
+ * Shared widget snapshot pipeline for the six Glance widgets and the Wear
+ * tile/complication services. Fetches run through the Rust core and share a
+ * keyed 60 s cache with single-flight refresh; snapshots older than
+ * [MAX_SNAPSHOT_AGE_MS] are rejected so offline data never renders as live.
+ * Watch callers use [awaitWidgetSnapshot] with a soft timeout and an
+ * `onTimeout` redraw hook instead of blocking the tile/complication reply.
+ */
 package io.github.bartkrauler.regenschirm.core
 
 import android.content.Context
@@ -27,7 +35,7 @@ private data class WidgetSnapshotKey(
     val clock12h: Boolean,
 )
 
-/** Watch tiles/complications share one request: 60 s TTL, also serializes calls. */
+/** Phone widgets and watch tiles/complications share one request: 60 s TTL, also serializes calls. */
 private val snapshotMutex = Mutex()
 private const val CACHE_TTL_MS = 60_000L
 private const val MAX_SNAPSHOT_AGE_MS = 24 * 60 * 60 * 1000L
@@ -40,6 +48,7 @@ private val refreshScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private const val REFRESH_TIMEOUT_MS = 8_000L
 private val refreshCoordinator = SingleFlightRefresh()
 
+/** Coalesces concurrent refreshes and notifies listeners only when data actually changed. */
 internal class SingleFlightRefresh {
     private val lock = Any()
     private var inFlight: Deferred<Boolean>? = null
@@ -91,6 +100,7 @@ internal suspend fun <T> awaitSnapshotValue(
     return cached()
 }
 
+/** True when the snapshot's saved current conditions (`currentSavedAt`, epoch seconds) are over a day old. */
 fun snapshotExpired(snapshot: FfiWidgetSnapshot, nowMs: Long = System.currentTimeMillis()): Boolean {
     val savedMs = snapshot.currentSavedAt * 1000L
     return savedMs > 0L && nowMs - savedMs > MAX_SNAPSHOT_AGE_MS

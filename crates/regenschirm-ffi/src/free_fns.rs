@@ -1,11 +1,15 @@
-//! Free exported functions operating on settings and saved places.
+//! Free exported functions operating on settings snapshots and saved places.
+//!
+//! Settings mutations live here rather than on `RegenschirmClient` so Android UI
+//! state (`SettingsRepository`) can hold immutable `FfiAppSettings` copies and
+//! delegate tile/pollen mutations to core without keeping a client alive.
 
 use crate::settings::FfiAppSettings;
 use regenschirm_core::location::{self, SavedLocation};
 use regenschirm_core::pollen::PollenKind;
 use regenschirm_core::settings::AppSettings;
 
-/// Free functions so `SettingsRepository` tile/pollen mutations go through core.
+/// Toggle whether `key` is hidden; hiding a tile also unpins it (core rule).
 #[uniffi::export]
 pub fn toggle_tile_visibility(settings: FfiAppSettings, key: String) -> FfiAppSettings {
     let mut s: AppSettings = settings.into();
@@ -20,6 +24,7 @@ pub fn toggle_tile_pin(settings: FfiAppSettings, key: String) -> FfiAppSettings 
     (&s).into()
 }
 
+/// Unknown pollen keys are ignored; core keeps the filter in canonical order.
 #[uniffi::export]
 pub fn toggle_pollen_filter(settings: FfiAppSettings, kind_key: String) -> FfiAppSettings {
     let mut s: AppSettings = settings.into();
@@ -48,6 +53,8 @@ pub fn format_place_name(raw: String, show_state: bool, show_country: bool) -> S
     location::format_place(&raw, None, None, show_state, show_country)
 }
 
+/// Returns the updated saved-places JSON; core deduplicates and inserts the
+/// newest place first.
 #[uniffi::export]
 pub fn add_saved_place(saved_json: String, name: String, lat: f64, lon: f64) -> String {
     let mut list = location::parse_saved(&saved_json);
@@ -55,6 +62,7 @@ pub fn add_saved_place(saved_json: String, name: String, lat: f64, lon: f64) -> 
     location::serialize_saved(&list)
 }
 
+/// Removes by coordinate match (~1 km tolerance in core); the name is unused.
 #[uniffi::export]
 pub fn remove_saved_place(saved_json: String, lat: f64, lon: f64) -> String {
     let mut list = location::parse_saved(&saved_json);

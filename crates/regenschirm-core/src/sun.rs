@@ -8,8 +8,8 @@ use crate::api::{self, ApiResult};
 use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
-/// Local date at the place using the place's UTC offset. The calculation
-/// itself is offline.
+/// Offline sun and moon summary for today at the place; the local date comes
+/// from the place's UTC offset.
 pub fn fetch(lat: f64, lon: f64) -> ApiResult<SunResponse> {
     fetch_at(lat, lon, Utc::now())
 }
@@ -87,6 +87,8 @@ fn solar_parameters(jd: f64) -> (f64, f64) {
 fn solar_day(lat: f64, lon: f64, date: NaiveDate, zenith_deg: f64) -> SolarDay {
     let lat_rad = lat.to_radians();
     let zenith = zenith_deg.to_radians();
+    // Refine solar noon three times: equation of time and declination depend
+    // slightly on the time of day, so the longitude-only guess is corrected.
     let mut noon_min = 720.0 - 4.0 * lon;
     for iteration in 0..3 {
         let (eqtime, decl) = solar_parameters(julian_day_at(date, noon_min));
@@ -116,6 +118,7 @@ fn solar_day(lat: f64, lon: f64, date: NaiveDate, zenith_deg: f64) -> SolarDay {
     SolarDay::PolarNight
 }
 
+/// Format minutes UTC since `date` 00:00 as RFC 3339 in `offset`.
 fn stamp_minutes(date: NaiveDate, minutes_utc: f64, offset: FixedOffset) -> Option<String> {
     let midnight = date.and_hms_opt(0, 0, 0)?.and_utc();
     let utc = midnight + Duration::seconds((minutes_utc * 60.0).round() as i64);
@@ -136,6 +139,7 @@ const MOON_PHASES: [&str; 8] = [
     "Waning Crescent",
 ];
 
+/// Mean-phase moon lookup: phase name and illuminated percentage at `when`.
 fn moon_at(when: DateTime<Utc>) -> (String, f64) {
     let reference = DateTime::<Utc>::from_timestamp(REF_NEW_MOON_EPOCH, 0)
         .expect("valid reference new moon timestamp");
@@ -152,6 +156,8 @@ pub fn compute(lat: f64, lon: f64, date: NaiveDate, offset: FixedOffset) -> SunR
         - Duration::seconds(offset.local_minus_utc() as i64);
     let (moon_phase, moon_illumination) = moon_at(local_noon_utc);
 
+    // 90.833° includes atmospheric refraction and the sun's radius; 96° is
+    // civil twilight (sun centre 6° below the horizon).
     let main = solar_day(lat, lon, date, 90.833);
     let civil = match solar_day(lat, lon, date, 96.0) {
         SolarDay::Normal { sunrise, sunset } => (

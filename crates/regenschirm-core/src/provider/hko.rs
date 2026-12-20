@@ -1,6 +1,9 @@
-//! Hong Kong Observatory (HKO) open data: current weather report, 9-day
-//! forecast (hourly chart via Open-Meteo), local weather forecast text,
-//! warnings and official UV index.
+//! Hong Kong Observatory (HKO) open data (`data.weather.gov.hk/weatherAPI`).
+//!
+//! Supplies the current weather report (`rhrread`), a 9-day daily forecast
+//! (`fnd`, hourly chart via Open-Meteo), local weather forecast text (`flw`),
+//! official UV index (from `rhrread`) and territory-wide warnings
+//! (`warningInfo`, list only, no polygons).
 //!
 //! shortcut: history delegates to the Open-Meteo ERA5 archive; HKO station
 //! archives are separate daily files. upgrade if a compact archive appears.
@@ -18,6 +21,7 @@ use std::time::Duration as StdDuration;
 
 const API: &str = "https://data.weather.gov.hk/weatherAPI/opendata/weather.php";
 const BODY_LIMIT: u64 = 2 * 1024 * 1024;
+/// `rhrread` feeds both current weather and official UV; share a 5-minute cache.
 const RHRREAD_TTL: StdDuration = StdDuration::from_secs(300);
 
 /// Representative coordinates for HKO's 18 rainfall districts.
@@ -149,6 +153,8 @@ fn reading_value(reading: &Reading) -> Option<f64> {
     reading.value.as_ref().and_then(value_f64)
 }
 
+/// `uvindex` comes as a number, numeric string, `{value: ...}` or a
+/// `{data: [{place, value}, ...]}` station list; for the list, use the max.
 fn parse_uv_value(v: Option<&Value>) -> Option<u8> {
     let value = match v? {
         Value::Number(n) => n.as_f64(),
@@ -175,6 +181,9 @@ fn parse_uv_value(v: Option<&Value>) -> Option<u8> {
     value.map(|x| x.round().clamp(0.0, 255.0) as u8)
 }
 
+/// Map HKO weather icon codes to conditions. Codes 90..=93 are generic
+/// "weather picture" icons (cool/hot/etc.) without precipitation meaning;
+/// `daily_condition` resolves those from the forecast text instead.
 fn icon_condition(code: i64, is_day: bool) -> (&'static str, &'static str) {
     let clear = if is_day { "clear-day" } else { "clear-night" };
     let partly = if is_day { "partly-cloudy-day" } else { "partly-cloudy-night" };
@@ -214,6 +223,8 @@ fn daily_condition(icon: i64, text: &str) -> (&'static str, &'static str) {
     icon_condition(icon, true)
 }
 
+/// One endpoint serves every HKO product via `dataType`; content is always
+/// fetched in English.
 fn api_params(data_type: &str) -> Vec<(&'static str, String)> {
     vec![("dataType", data_type.to_string()), ("lang", "en".to_string())]
 }
@@ -225,6 +236,8 @@ fn fetch_rhrread() -> ApiResult<RhrRead> {
     serde_json::from_slice(&bytes).map_err(|e| format!("parse failed: {e}"))
 }
 
+/// District rainfall maximum (mm) of the nearest district; a district under
+/// maintenance reports `max: null` and is skipped rather than shown as 0.
 fn nearest_rainfall(readings: &[RainfallDistrict], lat: f64, lon: f64) -> Option<f64> {
     readings
         .iter()
@@ -267,6 +280,8 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
         _ => return Err("HKO current report had no temperature".to_string()),
     };
     let temperature = reading_value(station_reading);
+    // Humidity is territory-wide in practice; take the first station that
+    // reports it rather than trying to pair it with the temperature station.
     let humidity = raw.humidity.data.iter().find_map(reading_value);
     let precip = nearest_rainfall(&raw.rainfall.data, lat, lon);
     Ok(CurrentResponse {
@@ -428,6 +443,7 @@ fn parse_flw(flw: FlwResponse) -> Option<DwdReport> {
     if synoptic_parts.is_empty() && forecasts.is_empty() {
         return None;
     }
+    // `update_time` is already RFC3339 with +08:00; use it as issued time.
     let headline = {
         let period = flw.forecast_period.trim();
         if !period.is_empty() {
@@ -472,6 +488,7 @@ pub fn official_uv(lat: f64, lon: f64) -> ApiResult<Option<OfficialUvReport>> {
     let Some(today) = parse_uv_value(raw.uvindex.as_ref()) else {
         return Ok(None);
     };
+    // Report date follows the observation's +08 timestamp, not the device TZ.
     let forecast_day = crate::api::parse_ts(&raw.update_time)
         .map(|ts| ts.date_naive().to_string())
         .unwrap_or_else(|| crate::provider::local_date(lat, lon, Utc::now()).to_string());
@@ -506,6 +523,7 @@ struct WarningInfo {
     details: Vec<WarningDetail>,
 }
 
+/// HKO warning statement codes and subtype variants -> human-readable names.
 fn warning_name(code: &str, subtype: Option<&str>) -> String {
     match code {
         "WFIRE" => match subtype {
@@ -543,6 +561,10 @@ fn warning_name(code: &str, subtype: Option<&str>) -> String {
     }
 }
 
+/// Local severity mapping for HKO signals: black rain, TC 9-10 and tsunami
+/// are extreme; red rain, TC 8/3, WTS/WMSGNL/WFNTSA/WL are severe; other
+/// rain/TC signals, red fire danger, hot and cold warnings are moderate;
+/// cancels and unknown signals are minor.
 fn warning_severity(code: &str, subtype: Option<&str>) -> &'static str {
     match (code, subtype.unwrap_or("")) {
         ("WTCSGNL", "CANCEL") => "minor",
@@ -562,6 +584,9 @@ fn warning_severity(code: &str, subtype: Option<&str>) -> &'static str {
     }
 }
 
+/// Active warnings are a flat territory-wide list (no polygons): the stable
+/// id is `hko-{code}` or `hko-{code}-{subtype}`. Including the subtype means
+/// a level change (e.g. TC3 -> TC8NE) creates a new notification key.
 fn parse_warnings(info: WarningInfo) -> Vec<Alert> {
     let mut alerts = Vec::new();
     for detail in info.details {
@@ -570,6 +595,7 @@ fn parse_warnings(info: WarningInfo) -> Vec<Alert> {
             continue;
         }
         let subtype = detail.subtype.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        // HKO signals have no expiry; a CANCEL subtype marks cancellation.
         let is_cancel = subtype.is_some_and(|s| s.eq_ignore_ascii_case("CANCEL"));
         let name = warning_name(code, subtype);
         let body = detail
@@ -609,6 +635,7 @@ fn parse_warnings(info: WarningInfo) -> Vec<Alert> {
     alerts
 }
 
+/// Warnings apply to all of Hong Kong; coordinates are ignored.
 pub fn alerts(_lat: f64, _lon: f64) -> ApiResult<AlertsResponse> {
     let info: WarningInfo = get_json_url_limited(API, &api_params("warningInfo"), BODY_LIMIT)?;
     Ok(AlertsResponse {

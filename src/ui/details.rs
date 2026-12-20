@@ -1,4 +1,10 @@
-//! Educational detail windows for the dashboard tiles.
+//! Educational detail dialogs for the dashboard metric tiles.
+//!
+//! `CurrentSection` builds a `MetricDetail` snapshot when creating each tile;
+//! clicking a tile passes that snapshot here to render the current value, extra
+//! provider-specific sections, the color scale behind the tint and explanatory
+//! text. Thresholds come from `crate::ui::tint` so tile colors and legend bands
+//! cannot drift apart.
 
 use super::tint::{self, BLUE, GREEN, ORANGE, RED, VIOLET, YELLOW};
 use crate::air::{AQI_BOUNDS, AirCurrent, AqiLevel, UV_BOUNDS, UvLevel};
@@ -40,6 +46,9 @@ pub struct MetricDetail {
     pub settings: Option<Settings>,
 }
 
+/// One range in an explanation legend. Edges use explicit inclusivity because
+/// some scales are [low, high) and others include the upper bound; tests assert
+/// every value falls in exactly one band.
 struct Band {
     low: f64,
     low_inclusive: bool,
@@ -90,6 +99,8 @@ fn css(value: &str) -> Option<String> {
     Some(value.to_string())
 }
 
+/// Present the detail dialog for one metric. Everything shown comes from
+/// `detail`; no network access happens here.
 pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units) {
     let title = detail.kind.title();
     let win = adw::PreferencesDialog::builder().title(&title).build();
@@ -285,8 +296,6 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
     win.present(Some(parent));
 }
 
-/// Values contain comparison signs such as `<`, so ActionRow must not parse
-/// its title and subtitle as Pango markup.
 /// Pin/unpin this metric right from its detail dialog.
 fn pin_action_row(kind: MetricKind, settings: &Settings) -> adw::ActionRow {
     let settings = settings.clone();
@@ -325,6 +334,8 @@ fn pin_action_row(kind: MetricKind, settings: &Settings) -> adw::ActionRow {
     row
 }
 
+/// Values contain comparison signs such as `<`, so ActionRow must not parse
+/// its title and subtitle as Pango markup.
 fn action_row() -> adw::ActionRow {
     adw::ActionRow::builder().use_markup(false).build()
 }
@@ -632,6 +643,8 @@ fn source_text(detail: &MetricDetail) -> String {
     )
 }
 
+/// One-sentence assessment of the current value, preferring the matching scale
+/// band and special-casing metrics whose tint is not derived from a numeric band.
 fn assessment(detail: &MetricDetail, units: Units) -> String {
     if detail.kind == MetricKind::Pressure {
         return pressure_assessment(detail.pressure.as_ref(), units);
@@ -722,6 +735,8 @@ fn pressure_trend_sentence(analysis: &Analysis, units: Units) -> String {
     }
 }
 
+/// Range bands used for both the legend and the assessment text; signal-only
+/// metrics have no numeric bands.
 fn scale_for(kind: MetricKind, units: Units) -> Vec<Band> {
     match kind {
         MetricKind::Wind => wind_scale(units, false),
@@ -884,6 +899,9 @@ fn wind_limit(units: Units, value: f64) -> String {
     }
 }
 
+// NaN bounds keep these rows purely descriptive: `Band::contains` never
+// matches them. Pressure tint comes from the regional influence classification,
+// which `assessment` handles before consulting bands.
 fn pressure_scale() -> Vec<Band> {
     vec![
         band(

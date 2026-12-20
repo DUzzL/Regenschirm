@@ -1,8 +1,9 @@
-//! Estonian Environment Agency (Keskkonnaagentuur / Ilmateenistus):
-//! automatic station observations, 4-day text forecast and official UV from
-//! the observation feed. Warnings combine the MeteoAlarm Estonia polygons
-//! with the county warning list (`hoiatus.php`) without duplicates. The
-//! hourly forecast comes from Open-Meteo.
+//! Estonian Environment Agency (Keskkonnaagentuur / Ilmateenistus).
+//!
+//! Supplies XML station observations (`observations.php`), a 4-day XML text
+//! forecast (`forecast.php`), official UV from the observation feed, and
+//! county warnings (`hoiatus.php`) merged with the shared MeteoAlarm Estonia
+//! polygons without duplicates. The hourly forecast comes from Open-Meteo.
 
 use crate::api::{
     Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather,
@@ -44,6 +45,8 @@ fn parse_number(block: &str, tag: &str) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
+/// The observation feed carries one shared Unix-seconds timestamp on the root
+/// `<observations timestamp="...">` tag.
 fn observations_timestamp(xml: &str) -> Option<DateTime<Utc>> {
     let marker = "timestamp=\"";
     let start = xml.find(marker)? + marker.len();
@@ -53,6 +56,8 @@ fn observations_timestamp(xml: &str) -> Option<DateTime<Utc>> {
     DateTime::<Utc>::from_timestamp(secs, 0)
 }
 
+/// Parse `<station>` blocks; unit quirks: visibility is km (-> m), wind is
+/// m/s (-> km/h), global radiation is W/m² (negative values are sensor faults).
 fn parse_observations(xml: &str) -> (Option<DateTime<Utc>>, Vec<ObsStation>) {
     let mut stations = Vec::new();
     for block in crate::provider::xml::blocks(xml, "<station>", "</station>") {
@@ -97,6 +102,7 @@ fn fetch_observations() -> ApiResult<(Option<DateTime<Utc>>, Vec<ObsStation>)> {
     Ok(parsed)
 }
 
+/// Nearest station satisfying `keep`, capped at 150 km.
 fn nearest_where<'a>(
     stations: &'a [ObsStation],
     lat: f64,
@@ -111,6 +117,8 @@ fn nearest_where<'a>(
         .filter(|(d, _)| *d <= 150.0)
 }
 
+/// Synoptic weather stations measure temperature, pressure and wind; the
+/// feed also lists river/coastal gauges that only report temperature.
 fn complete_station(s: &ObsStation) -> bool {
     s.temperature.is_some() && s.pressure.is_some() && s.wind_speed.is_some()
 }
@@ -147,6 +155,8 @@ fn local_timestamp(utc: DateTime<Utc>, lat: f64, lon: f64) -> String {
 }
 
 fn current_condition(station: &ObsStation, is_day: bool, lon: f64) -> (Option<String>, Option<String>) {
+    // Gauges without a phenomenon text fall back to an icon derived from
+    // temperature, precipitation and visibility.
     if station.phenomenon.trim().is_empty() {
         crate::provider::current_icon_at(
             station.temperature,
@@ -204,6 +214,7 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
 }
 
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
+    // Ilmateenistus publishes no machine-readable hourly series here.
     let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
     resp.hourly_open_meteo = true;
     Ok(resp)
@@ -248,6 +259,8 @@ pub fn official_uv(lat: f64, lon: f64) -> ApiResult<Option<OfficialUvReport>> {
 
 // ---- 4-day text report ----
 
+/// Split the forecast XML into `(date, inner_xml)` pairs using the
+/// `<forecast date="...">` wrapper; the inner text contains `<day>`/`<night>`.
 fn forecast_blocks(xml: &str) -> Vec<(String, &str)> {
     let mut out = Vec::new();
     let mut rest = xml;
@@ -371,6 +384,8 @@ fn ascii_fold(s: &str) -> String {
         .collect()
 }
 
+/// Normalise `"Jõgeva maakond"` / `"Jogeva county"` to `"jogeva"` so county
+/// names in the feed match the hardcoded `COUNTIES` keys.
 fn county_key(raw: &str) -> String {
     let lower = ascii_fold(raw.trim());
     let trimmed = lower
@@ -392,6 +407,8 @@ fn nearest_county(lat: f64, lon: f64) -> &'static str {
         .unwrap_or("harju")
 }
 
+/// The warning feed lists multiple counties per row separated by `,` or `;`;
+/// check either the Estonian or English area string.
 fn area_matches(area_est: &str, area_eng: &str, county: &str) -> bool {
     [area_est, area_eng].into_iter().any(|area| {
         area.split([',', ';']).any(|part| {
@@ -411,11 +428,15 @@ fn local_wall_time(date: NaiveDate, time: NaiveTime, lat: f64, lon: f64) -> Opti
     offset.from_local_datetime(&date.and_time(time)).single()
 }
 
+/// Warning text is free-form: the phenomenon is everything before the first
+/// `YYYY-MM-DD HH:MM` pair, and the first two timestamps are onset and
+/// expiry (expiry may be absent).
 fn parse_content(
     content: &str,
     lat: f64,
     lon: f64,
 ) -> (String, Option<DateTime<FixedOffset>>, Option<DateTime<FixedOffset>>) {
+    // Scan whitespace tokens so date/time pairs split by punctuation still parse.
     let tokens: Vec<&str> = content.split_whitespace().collect();
     let mut times = Vec::new();
     let mut first_time_token = None;
@@ -446,6 +467,7 @@ fn parse_content(
     (phenomenon, times.first().copied(), times.get(1).copied())
 }
 
+/// Heuristic severity: the county feed has no numeric scale, only text.
 fn severity_for(phenomenon: &str) -> &'static str {
     let p = ascii_fold(phenomenon);
     if p.contains("thunder") || p.contains("storm") || p.contains("heavy rain") || p.contains("flood") {
@@ -455,6 +477,8 @@ fn severity_for(phenomenon: &str) -> &'static str {
     }
 }
 
+/// Map English/Estonian warning text to coarse hazard categories for
+/// deduplicating `hoiatus.php` rows against MeteoAlarm alerts.
 fn hazard_categories(text: &str) -> Vec<&'static str> {
     let lower = ascii_fold(text);
     let words: Vec<&str> = lower
@@ -512,6 +536,8 @@ fn alert_text(alert: &Alert) -> String {
     .join(" ")
 }
 
+/// Time span used for duplicate detection; alerts without expiry are treated
+/// as lasting 7 days so they still overlap matching warnings.
 fn window(alert: &Alert) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     let start = parse_ts(&alert.onset)?.with_timezone(&Utc);
     let end = alert
@@ -599,6 +625,9 @@ fn parse_hoiatus_alerts(
     alerts
 }
 
+/// Append county alerts that are not already covered by a MeteoAlarm alert
+/// (same overlapping window plus matching hazard category, or event-name
+/// containment when categories are unknown).
 fn merge_hoiatus(
     alerts: &mut Vec<Alert>,
     meteoalarm_count: usize,
@@ -628,6 +657,8 @@ fn merge_hoiatus(
     }
 }
 
+/// Combine MeteoAlarm polygons with county alerts. Either source alone is
+/// enough to answer; only when both fail is an error returned.
 pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
     let mut meteo_err = None;
     let mut resp = match super::meteoalarm::alerts(lat, lon) {

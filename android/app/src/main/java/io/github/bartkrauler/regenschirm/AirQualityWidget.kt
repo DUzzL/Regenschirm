@@ -1,3 +1,8 @@
+/**
+ * Air quality widget: 2x1 pill or 2x2 card with AQI value, band pill and a
+ * bitmap gauge rendered by [WidgetAqiBar]. Tapping deep-links into the app's
+ * air-quality metric detail sheet.
+ */
 package io.github.bartkrauler.regenschirm
 
 import android.content.Context

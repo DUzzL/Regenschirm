@@ -1,3 +1,8 @@
+/**
+ * Converts raw RGBA8888 bytes produced by the Rust core (FFI radar overlays)
+ * into an Android [Bitmap] for the phone radar map, home-screen widgets and
+ * watch preview map.
+ */
 package io.github.bartkrauler.regenschirm.core
 
 import android.graphics.Bitmap

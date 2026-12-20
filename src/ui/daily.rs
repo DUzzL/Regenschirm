@@ -1,4 +1,7 @@
 //! "Next days" section (GTK rendering); aggregation lives in `regenschirm_core::daily`.
+//!
+//! The temperature range bar and expandable day details are shared with the
+//! past-weather dialog in history.rs.
 
 use super::section::Section;
 use super::{PrecipKind, weekday_short};
@@ -20,6 +23,8 @@ impl DailySection {
         Self { section: Section::new(&tr("Next days")) }
     }
 
+    /// Rebuild the up-to-ten-day list; `extended` notes when extra days beyond
+    /// the national horizon were appended from Open-Meteo (e.g. days 4–10 or 6–10).
     pub fn update(&self, response: &WeatherResponse, extended: bool, units: &Units) {
         let days = days_for(response);
         let content = &self.section.content;
@@ -27,6 +32,8 @@ impl DailySection {
 
         let gmin = days.iter().filter_map(|d| d.tmin).fold(f64::MAX, f64::min);
         let gmax = days.iter().filter_map(|d| d.tmax).fold(f64::MIN, f64::max);
+        // Normalize every row against the same weekly min/max so bars compare
+        // fairly; a flat forecast still gets a usable span.
         let span = if gmax - gmin < 0.1 { 1.0 } else { gmax - gmin };
         let today = chrono::Local::now().date_naive();
         let card = gtk::Box::new(gtk::Orientation::Vertical, 0);

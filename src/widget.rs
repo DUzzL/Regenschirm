@@ -2,7 +2,12 @@
 //!
 //! Embeds the standalone GNOME Shell extension, keeps its files and a small
 //! `widget-config.json` in sync with Regenschirm's settings, and talks to
-//! `org.gnome.Shell.Extensions` over D-Bus to enable/disable it.
+//! `org.gnome.Shell.Extensions` over D-Bus to enable/disable it. Two Flatpak
+//! quirks shape the path handling below: the extension must be written to the
+//! host's `~/.local/share/gnome-shell/extensions` (not the app sandbox data
+//! dir), and icons must be copied next to the extension because the shell
+//! cannot read the app's icon theme. Weather data itself arrives through
+//! `WidgetData.GetSnapshot` from the D-Bus helper (see `search_provider`).
 
 use crate::settings::Settings;
 use gio::prelude::*;
@@ -20,6 +25,8 @@ const IFACE: &str = "org.gnome.Shell.Extensions";
 /// extension. Serialize the side effects so the last requested state wins.
 static EXTENSION_OP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Bundled extension sources embedded at build time so the app can install and
+/// update them without shipping loose data files inside the Flatpak.
 const EXTENSION_FILES: &[(&str, &str)] = &[
     ("metadata.json", include_str!("../data/gnome-shell-extension/metadata.json")),
     ("extension.js", include_str!("../data/gnome-shell-extension/extension.js")),
@@ -61,6 +68,9 @@ pub enum ExtensionStatus {
     Error(String),
 }
 
+/// JSON written to `widget-config.json` and read by the GNOME Shell extension
+/// and the search provider's automatic-location candidate. Serde defaults keep
+/// configs written by older app versions readable.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WidgetConfig {
     pub location_mode: String,
@@ -149,6 +159,10 @@ struct ConfigInputs {
     weather_background: bool,
 }
 
+/// Resolve location for the shell widget/extension config: city mode uses the
+/// configured city; automatic mode uses the fresh `last_auto` fix, else preserves
+/// the previous automatic entry, never leaking old city coordinates. Display
+/// names are cleaned with core's place formatter.
 fn build_config(
     input: &ConfigInputs,
     last_auto: Option<(f64, f64, &str)>,
@@ -368,7 +382,9 @@ pub fn disable_extension_blocking() -> ExtensionStatus {
 }
 
 /// Keep installed extension files up to date on startup and finish the one-time
-/// activation after the user logged back in.
+/// activation after the user logged back in. If files changed, mark
+/// `shell-widget-pending-enable` so a later login enables the extension if it is
+/// still inactive (GNOME Shell cannot hot-reload a running extension).
 pub fn sync_on_startup(settings: &Settings) {
     if !settings.boolean("shell-widget") {
         return;

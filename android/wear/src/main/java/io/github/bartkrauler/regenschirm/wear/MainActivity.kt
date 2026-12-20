@@ -1,3 +1,8 @@
+/**
+ * Entry point of the standalone Wear OS app. Hosts [RegenschirmWearApp] with
+ * a single [WearViewModel] and forwards resume events so stale sources can
+ * refresh when the watch screen comes back to the foreground.
+ */
 package io.github.bartkrauler.regenschirm.wear
 
 import android.os.Bundle

@@ -1,6 +1,10 @@
-//! NOAA National Weather Service client (api.weather.gov): point/grid
-//! forecasts, station observations, CAP alerts (incl. civil categories),
-//! Area Forecast Discussions and RIDGE2 radar WMS.
+//! NOAA National Weather Service client (api.weather.gov).
+//!
+//! Supplies point/grid forecasts, station observations, CAP alerts (incl.
+//! civil categories), Area Forecast Discussions and RIDGE2 radar WMS. The
+//! `/points` lookup (cached 24 h per 0.01° cell) yields grid ids and child
+//! resource URLs, which are validated to stay on api.weather.gov. Grid data
+//! series are expanded per hour and merged over the hourly periods.
 //!
 //! shortcut: history delegates to the Open-Meteo ERA5 archive (NCEI
 //! station inventories are too heavy for a mobile client).
@@ -99,6 +103,9 @@ fn points(lat: f64, lon: f64) -> ApiResult<PointsProps> {
 
 // ---- icon helpers ----
 
+/// NWS icon URLs look like `.../icons/land/{day|night}/{code}?size=...`,
+/// sometimes with a `/day/rain,70` probability suffix. Extract the code and
+/// day flag; default to `ovc` when the path has no icon segment.
 fn icon_code_from_url(url: &str) -> (String, bool) {
     // .../icons/land/{day|night}/{code}?size=...  (also land/{day}/{code}/{prob})
     let path = url.split('?').next().unwrap_or(url);
@@ -116,6 +123,9 @@ fn icon_code_from_url(url: &str) -> (String, bool) {
     (code, day)
 }
 
+/// Map NWS icon codes (`skc` clear, `sct` scattered, `bkn`/`ovc` cloudy,
+/// `ra` rain, `sn` snow, `tsra` thunderstorm, `fzra` freezing rain, ...) to
+/// condition+icon; substring checks handle compound codes like `rain_snow`.
 fn nws_icon(url: &str) -> (String, String) {
     let (code, day) = icon_code_from_url(url);
     let (condition, icon): (&str, String) = match code.as_str() {
@@ -165,6 +175,8 @@ fn compass_deg(s: &str) -> Option<f64> {
     })
 }
 
+/// Parse NWS period wind strings (`"5 mph"`, `"5 to 10 mph"`, `"12 km/h"`)
+/// to km/h; range strings use the upper bound.
 fn parse_wind_string(s: &str) -> Option<f64> {
     let parts: Vec<&str> = s.split_whitespace().collect();
     let unit = *parts.last()?;
@@ -243,6 +255,8 @@ struct ObsValue {
     value: Option<f64>,
 }
 
+/// Convert NWS temperature observations to °C (degF -> °C; missing or other
+/// `unitCode` is assumed to be °C).
 fn obs_temp(v: &ObsValue) -> Option<f64> {
     let x = v.value?;
     match v.unit_code.as_deref().unwrap_or("") {
@@ -251,6 +265,8 @@ fn obs_temp(v: &ObsValue) -> Option<f64> {
     }
 }
 
+/// Convert wind observations to km/h based on their `unitCode` (m/s, mph, or
+/// already km/h).
 fn obs_wind_kmh(v: &ObsValue) -> Option<f64> {
     let x = v.value?;
     match v.unit_code.as_deref().unwrap_or("") {
@@ -277,6 +293,7 @@ fn observation_to_current(p: &ObsProps, lat: f64, lon: f64) -> CurrentResponse {
             temperature: p.temperature.as_ref().and_then(obs_temp),
             dew_point: p.dewpoint.as_ref().and_then(obs_temp),
             relative_humidity: p.relative_humidity.as_ref().and_then(|v| v.value),
+            // NWS reports pressure in pascals; Regenschirm uses hPa.
             pressure_msl: p.barometric_pressure.as_ref().and_then(|v| v.value).map(|pa| pa / 100.0),
             visibility: p.visibility.as_ref().and_then(|v| v.value),
             cloud_cover: None,
@@ -459,6 +476,9 @@ fn expand_series(series: &GridSeries, split_across_hours: bool) -> BTreeMap<i64,
     out
 }
 
+/// Merge `/forecast/hourly` periods with the raw gridpoint series: grid values
+/// are keyed by UTC epoch hour and take precedence where present, while the
+/// period rows supply the icon/condition text. The grid payload is optional.
 fn parse_hourly(body: &str, grid_body: Option<&str>, lat: f64, lon: f64) -> ApiResult<Vec<WeatherRecord>> {
     let resp: HourlyResp = serde_json::from_str(body).map_err(|e| format!("parse failed: {e}"))?;
     let grid: Option<GridProps> = match grid_body {
@@ -511,6 +531,8 @@ fn parse_hourly(body: &str, grid_body: Option<&str>, lat: f64, lon: f64) -> ApiR
         if icon.is_empty() {
             icon = "cloudy".to_string();
         }
+        // A clear icon over near-total grid sky cover is an hourly-period
+        // leftover; darken it to cloudy.
         if let Some(sky) = m_sky.get(&key) {
             if *sky >= 90.0 && condition == "dry" && icon.starts_with("clear") {
                 icon = "cloudy".to_string();
@@ -584,6 +606,8 @@ fn severity_of(s: &str) -> String {
     }
 }
 
+/// Classify non-weather/civil-protection alerts so the UI can style and
+/// badge them separately (CAP categories + common event phrases).
 fn is_civil_alert(event: &str, category: &str) -> bool {
     matches!(category, "Safety" | "Security" | "Rescue" | "CBRNE" | "Env" | "Fire")
         || ["civil emergency", "evacuation", "shelter in place", "amber"]
@@ -605,6 +629,7 @@ fn alert_from_feature(f: &serde_json::Value, lat: f64, lon: f64) -> Option<crate
         onset: get_str("onset")
             .map(|ts| crate::provider::to_local_rfc3339(&ts, ProviderId::Nws, lat, lon))
             .unwrap_or_default(),
+        // Prefer the actual end time over the broader expiry if both exist.
         expires: get_str("ends").or_else(|| get_str("expires"))
             .map(|ts| crate::provider::to_local_rfc3339(&ts, ProviderId::Nws, lat, lon)),
         event_de: None,
@@ -685,6 +710,9 @@ pub fn report(lat: f64, lon: f64) -> ApiResult<Option<TextReport>> {
 /// Area Forecast Discussion JSON -> report. The product text starts with WMO
 /// and AFD header lines, so the headline comes from `productName` or the first
 /// readable sentence.
+/// Parse the AFD JSON (top-level or under `properties`). The body starts with
+/// WMO/AFD header lines (mostly uppercase codes), so the headline comes from
+/// `productName` or the first readable non-code line.
 fn parse_afd(v: &serde_json::Value, wfo: &str, lat: f64, lon: f64) -> Option<TextReport> {
     let text = v.get("productText")
         .or_else(|| v.get("properties").and_then(|p| p.get("productText")))
@@ -740,6 +768,8 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
 
 // ---- RIDGE2 radar WMS ----
 
+/// RIDGE2 WMS splits coverage into Alaska, Hawaii and CONUS layers; these
+/// bounding boxes pick the right one.
 fn wms_layer(lat: f64, lon: f64) -> &'static str {
     if lon < -129.0 && lat > 51.0 {
         "alaska/alaska_bref_qcd:alaska_bref_qcd"
@@ -754,8 +784,11 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
     let radius = crate::settings::radar_radius_m(coverage) as f64;
     let (min_x, min_y, max_x, max_y, north, south, west, east) =
         crate::provider::wms_mercator_box(lat, lon, radius);
+    // Layer strings are `workspace:layer`; GeoServer's workspace path is
+    // separate from the WMS `layers` parameter.
     let layer_full = wms_layer(lat, lon);
     let (workspace, layer) = layer_full.split_once(':').unwrap_or(("", layer_full));
+    // RIDGE2 composites update every 10 minutes; 12 frames cover the last 2 h.
     let now = Utc::now();
     let floor10 = now - Duration::minutes(now.minute() as i64 % 10) - Duration::seconds(now.second() as i64);
     let times: Vec<DateTime<Utc>> = (0..12).map(|i| floor10 - Duration::minutes(10 * i)).collect::<Vec<_>>().into_iter().rev().collect();

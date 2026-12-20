@@ -1,3 +1,9 @@
+/**
+ * App theme: Material You dynamic colors on Android 12+, neutral fallback
+ * palette below; weather or civil-alert tinted backdrop (constants mirror the
+ * Linux window tints) and edge-to-edge system bar appearance. High-contrast
+ * mode suppresses decorative tints so content stays readable.
+ */
 package io.github.bartkrauler.regenschirm.ui.theme
 
 import android.app.Activity

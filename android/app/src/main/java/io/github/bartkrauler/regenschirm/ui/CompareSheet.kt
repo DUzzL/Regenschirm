@@ -1,3 +1,7 @@
+/**
+ * Comparison sheet for saved places, backed by the core's `comparePlaces`
+ * (fetched fresh via [WeatherViewModel.loadComparisons] when opened).
+ */
 package io.github.bartkrauler.regenschirm.ui
 
 import androidx.compose.foundation.horizontalScroll

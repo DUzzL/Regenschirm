@@ -1,7 +1,10 @@
-//! MeteoLux (Luxembourg): Meteolux app forecast and vigilance levels,
-//! Findel airport 1-minute observations (HVD), national text forecast and
-//! official UV forecast. Warnings use the MeteoAlarm Luxembourg feed for
-//! polygons plus MeteoLux vigilances without duplicates.
+//! MeteoLux (Luxembourg, ANA) open API client.
+//!
+//! Supplies Meteolux app forecasts (hourly + daily, with ranges/arrays for
+//! uncertain values), Findel airport 1-minute HVD observations (falling back
+//! to `forecast.current`), national text forecasts and official UV from the
+//! app's ephemeris/daily fields. Warnings combine the shared MeteoAlarm
+//! Luxembourg polygons with MeteoLux vigilances without duplicates.
 
 use crate::api::{
     Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather,
@@ -19,7 +22,9 @@ const WEATHER_URL: &str = "https://metapi.ana.lu/api/v1/metapp/weather";
 const HVD_URL: &str = "https://metapi.ana.lu/api/v1/hvd/observations";
 const REPORT_URL: &str = "https://metapi.ana.lu/api/v1/metweb/text/forecast";
 const BODY_LIMIT: u64 = 4 * 1024 * 1024;
+/// Forecast/UV/vigilance responses change slowly; share one 10-minute cache.
 const WEATHER_TTL: StdDuration = StdDuration::from_secs(600);
+/// HVD has only the Findel airport station; source distance is relative to it.
 const FINDEL_LAT: f64 = 49.63258;
 const FINDEL_LON: f64 = 6.23301;
 
@@ -139,6 +144,8 @@ fn value_f64(v: &Value) -> Option<f64> {
     .filter(|x| x.is_finite())
 }
 
+/// Meteolux encodes uncertainty as `"4-8"` strings or arrays; use the
+/// midpoint for scalar fields (temperature, wind, precip).
 fn range_mid_text(s: &str) -> Option<f64> {
     let s = s.trim();
     if s.is_empty() {
@@ -174,6 +181,8 @@ fn parse_amount(v: &Value) -> Option<f64> {
     }
 }
 
+/// Rain and snow are separate fields; a missing one counts as 0 when the other
+/// is present (otherwise the period total is unknown).
 fn precip(period: &Period) -> Option<f64> {
     let rain = period.rain.as_ref().and_then(parse_amount);
     let snow = period.snow.as_ref().and_then(parse_amount);
@@ -187,12 +196,15 @@ fn temp_value(temp: &Temp) -> Option<f64> {
     temp.temperature.as_ref().and_then(range_mid)
 }
 
+/// Wind direction arrives either as a compass name or a numeric bearing.
 fn direction_deg(text: &str) -> Option<f64> {
     let s = text.trim().to_ascii_uppercase();
     crate::provider::nws::compass_deg_pub(&s)
         .or_else(|| s.parse::<f64>().ok().filter(|x| x.is_finite()))
 }
 
+/// Prefer the localized icon name keywords; fall back to Meteolux's numeric
+/// pictogram ids when the name is unrecognised.
 fn icon_condition(icon: &Icon, is_day: bool) -> (&'static str, &'static str) {
     let n = icon.name.to_ascii_lowercase();
     let clear = if is_day { "clear-day" } else { "clear-night" };
@@ -232,6 +244,8 @@ fn icon_condition(icon: &Icon, is_day: bool) -> (&'static str, &'static str) {
     }
 }
 
+/// App datetimes are naive Luxembourg wall-clock times (seconds optional);
+/// attach the local offset for that date so timestamps sort correctly.
 fn local_stamp(text: &str, lat: f64, lon: f64) -> String {
     let naive = NaiveDateTime::parse_from_str(text.trim(), "%Y-%m-%dT%H:%M:%S")
         .or_else(|_| NaiveDateTime::parse_from_str(text.trim(), "%Y-%m-%dT%H:%M"))
@@ -245,6 +259,7 @@ fn local_stamp(text: &str, lat: f64, lon: f64) -> String {
         .unwrap_or_else(|| text.to_string())
 }
 
+/// The app API expects `long` (not `lon`) and 3-decimal coordinates.
 fn weather_params(lat: f64, lon: f64) -> Vec<(&'static str, String)> {
     vec![
         ("lat", format!("{lat:.3}")),
@@ -317,6 +332,8 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     if records.is_empty() && daily.is_empty() {
         return Err("MeteoLux forecast had no data".to_string());
     }
+    // The daily list can start tomorrow after the afternoon update; rebuild
+    // today's row from the hourly records when it is missing.
     let daily = ensure_today_daily(daily, &records, lat, lon, Utc::now());
     Ok(WeatherResponse {
         weather: records,
@@ -391,6 +408,9 @@ fn current_from_forecast(raw: &WeatherRaw, lat: f64, lon: f64) -> Option<Current
     })
 }
 
+/// HVD is the authoritative current observation; forecast.current supplies the
+/// condition text/day-night and fills any missing HVD fields. The sensor id
+/// lists are ordered fallbacks for rows that omit some channels.
 fn current_from_hvd(raw: &WeatherRaw, hvd: &HvdRaw, lat: f64, lon: f64) -> CurrentResponse {
     let forecast = raw.forecast.current.as_ref().and_then(|c| {
         let timestamp = local_stamp(&c.date, lat, lon);
@@ -469,6 +489,8 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
 
 // ---- official UV ----
 
+/// Ephemeris carries today's UV and date; tomorrow/day-after come from the
+/// daily forecast rows keyed by date prefix.
 fn parse_uv(raw: &WeatherRaw, lat: f64, lon: f64, now: DateTime<Utc>) -> Option<OfficialUvReport> {
     let today_str = if raw.ephemeris.date.trim().is_empty() {
         crate::provider::local_date(lat, lon, now).to_string()
@@ -529,6 +551,8 @@ struct ForecastText {
     supp: Option<String>,
 }
 
+/// Text forecast supports German, French and English; other UI languages get
+/// English.
 fn report_lang() -> &'static str {
     match crate::i18n::lang() {
         crate::i18n::Lang::De => "de",
@@ -537,6 +561,8 @@ fn report_lang() -> &'static str {
     }
 }
 
+/// Each item is one forecast day: merge `main` + `supp` into the forecast row
+/// and deduplicate the repeated synopsis text across days.
 fn parse_text(items: Vec<ForecastText>) -> Option<DwdReport> {
     let mut synoptic = Vec::new();
     let mut forecasts = Vec::new();
@@ -585,6 +611,7 @@ pub fn report(_lat: f64, _lon: f64) -> ApiResult<Option<DwdReport>> {
     let lang = report_lang();
     let mut items: Vec<ForecastText> =
         get_json_url_limited(REPORT_URL, &[("lang", lang.to_string())], BODY_LIMIT)?;
+    // Not every language always has a bulletin; French is the reliable fallback.
     if items.is_empty() && lang != "fr" {
         items = get_json_url_limited(REPORT_URL, &[("lang", "fr".to_string())], BODY_LIMIT)?;
     }
@@ -593,6 +620,8 @@ pub fn report(_lat: f64, _lon: f64) -> ApiResult<Option<DwdReport>> {
 
 // ---- warnings: MeteoAlarm feed + MeteoLux vigilances ----
 
+/// MeteoLux vigilance levels: 2 = yellow (moderate), 3 = orange (severe),
+/// 4 = red (extreme); level 1 (green) is filtered out as no warning.
 fn severity_from_level(level: i64) -> &'static str {
     match level {
         4 => "extreme",
@@ -601,6 +630,8 @@ fn severity_from_level(level: i64) -> &'static str {
     }
 }
 
+/// MeteoLux splits the country into north and south at ~49.75°N; unknown
+/// regions apply nationwide.
 fn region_matches(region: &str, lat: f64) -> bool {
     match region.trim().to_ascii_lowercase().as_str() {
         "north" | "n" => lat >= 49.75,
@@ -609,6 +640,7 @@ fn region_matches(region: &str, lat: f64) -> bool {
     }
 }
 
+/// Vigilance timestamps may be full ISO with offset or naive local strings.
 fn vigilance_time(text: &str, lat: f64, lon: f64) -> Option<DateTime<FixedOffset>> {
     if let Some(parsed) = crate::api::parse_ts(text) {
         let utc = parsed.with_timezone(&Utc);
@@ -682,6 +714,8 @@ fn vigilance_alert(
     })
 }
 
+/// Coarse hazard categories (wind, rain, snow_ice, ...) from warning text,
+/// used to avoid hiding a distinct hazard in the MeteoAlarm/MeteoLux merge.
 fn hazard_categories(text: &str) -> Vec<&'static str> {
     let lower = text.to_ascii_lowercase();
     let words: Vec<&str> = lower
@@ -755,6 +789,9 @@ fn overlaps(alert: &Alert, onset: chrono::DateTime<Utc>, end: Option<chrono::Dat
     starts_before_end && other_starts_before_end
 }
 
+/// Append MeteoLux vigilances not already covered by MeteoAlarm: same
+/// severity, overlapping window, and matching/unknown hazard categories
+/// (generic wording without keywords dedupes conservatively).
 fn merge_vigilances(
     alerts: &mut Vec<Alert>,
     meteoalarm_count: usize,
@@ -782,6 +819,8 @@ fn merge_vigilances(
     }
 }
 
+/// Merge MeteoAlarm polygons and MeteoLux vigilances; either source alone can
+/// answer, and only a double failure is an error.
 pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
     let meteoalarm = super::meteoalarm::alerts(lat, lon);
     let native = fetch_weather(lat, lon);

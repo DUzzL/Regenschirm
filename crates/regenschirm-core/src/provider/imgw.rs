@@ -1,6 +1,10 @@
-//! IMGW-PIB (Poland): Synop station observations, meteorological warnings
-//! (TERYT county lists), contextual hydrological gauges and — by design — the
-//! forecast from Open-Meteo (credited separately as an optional source).
+//! IMGW-PIB (Poland) public data API.
+//!
+//! Supplies SYNOP station observations (coordinates come from the local
+//! `SYNOP_STATIONS` table because the API omits them), county-list weather
+//! warnings (TERYT prefixes, no polygons), and contextual hydrological gauge
+//! readings shown only above the warning threshold. The hourly forecast is
+//! Open-Meteo and credited separately.
 //!
 //! shortcut: IMGW warnings carry county TERYT codes, not polygons; warnings
 //! are matched to the user's voivodeship (TERYT prefix) and shown list-only.
@@ -127,6 +131,7 @@ fn parse_local_time(text: &str, lat: f64, lon: f64) -> Option<String> {
 
 // ---- forecast: Open-Meteo, transparently credited ----
 
+/// IMGW provides no hourly forecast; Open-Meteo is used by design.
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
     resp.hourly_open_meteo = true;
@@ -139,6 +144,7 @@ fn parse_synop_entry(entry: &Value, lat: f64, lon: f64, s_lat: f64, s_lon: f64) 
     let name = field(entry, "stacja")?;
     let date = NaiveDate::parse_from_str(&field(entry, "data_pomiaru")?, "%Y-%m-%d").ok()?;
     let hour: u32 = field(entry, "godzina_pomiaru")?.parse().ok()?;
+    // Clamp out-of-range measurement hours (e.g. "24") to 23:00.
     let naive = date.and_hms_opt(hour.min(23), 0, 0)?;
     let timestamp = local_stamp(naive, lat, lon);
     let temperature = field_f64(entry, "temperatura");
@@ -178,6 +184,8 @@ fn parse_synop_entry(entry: &Value, lat: f64, lon: f64, s_lat: f64, s_lon: f64) 
     })
 }
 
+/// The Synop payload has no coordinates, so join entries to `SYNOP_STATIONS`
+/// by `id_stacji` and keep the nearest known station with a parseable entry.
 fn current_from_synop(raw: &str, lat: f64, lon: f64) -> Option<CurrentResponse> {
     let list: Vec<Value> = serde_json::from_str(raw).ok()?;
     let mut best: Option<(f64, CurrentResponse)> = None;
@@ -204,8 +212,10 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
 
 // ---- warnings (county TERYT lists, matched by voivodeship) ----
 
-/// Voivodeship (2-digit TERYT prefix) containing the point; nearest centroid
-/// near a simplified border.
+/// Find the voivodeship (2-digit TERYT prefix) containing the point using the
+/// simplified `pl_divisions` polygons; when the point is outside them (or in a
+/// simplified border gap), fall back to the nearest polygon centroid within
+/// 200 km.
 pub fn voivodeship_for(lat: f64, lon: f64) -> Option<(&'static str, &'static str)> {
     let divisions = crate::provider::geo_regions::pl_divisions();
     for region in divisions {
@@ -234,6 +244,7 @@ pub fn voivodeship_for(lat: f64, lon: f64) -> Option<(&'static str, &'static str
     best.filter(|(d, _)| *d < 200.0).map(|(_, div)| div)
 }
 
+/// IMGW warning degree: 3 = extreme, 2 = severe, anything else = moderate.
 fn severity_for(stopien: &str) -> &'static str {
     match stopien.trim() {
         "3" => "extreme",
@@ -242,6 +253,8 @@ fn severity_for(stopien: &str) -> &'static str {
     }
 }
 
+/// The first two digits of a TERYT code are the voivodeship; map the codes in
+/// one warning row to unique voivodeship display names.
 fn teryt_regions(teryt: &[String]) -> Vec<&'static str> {
     let divisions = crate::provider::geo_regions::pl_divisions();
     let mut out: Vec<&'static str> = Vec::new();
@@ -256,6 +269,9 @@ fn teryt_regions(teryt: &[String]) -> Vec<&'static str> {
     out
 }
 
+/// IMGW has no geometry: a warning applies when any of its TERYT codes starts
+/// with the point's voivodeship prefix. Expired rows (`obowiazuje_do` in local
+/// time) are dropped.
 fn alerts_from_json(raw: &str, lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<AlertsResponse> {
     let Some((vcode, _)) = voivodeship_for(lat, lon) else {
         return Ok(AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false });
@@ -281,6 +297,8 @@ fn alerts_from_json(raw: &str, lat: f64, lon: f64, now: DateTime<Utc>) -> ApiRes
             let stopien = field(&w, "stopien").unwrap_or_default();
             let event = field(&w, "nazwa_zdarzenia").unwrap_or_default();
             let probability = field(&w, "prawdopodobienstwo");
+            // Headlines are built in Polish because the feed is Polish-only;
+            // the probability suffix is optional.
             let headline = if probability.is_some() {
                 format!("{event} · stopień {stopien} · {}%", probability.unwrap_or_default())
             } else {
@@ -338,6 +356,7 @@ struct HydroStation {
     lon: f64,
 }
 
+/// Process-local cache of the hydrology gauge list (id + coordinates) for 24 h.
 static HYDRO_STATIONS: OnceLock<Mutex<Option<(Instant, Vec<HydroStation>)>>> = OnceLock::new();
 
 fn hydro_stations() -> ApiResult<Vec<HydroStation>> {
@@ -347,6 +366,7 @@ fn hydro_stations() -> ApiResult<Vec<HydroStation>> {
             return Ok(list.iter().map(|s| HydroStation { id: s.id.clone(), lat: s.lat, lon: s.lon }).collect());
         }
     }
+    // The full list is roughly twice the size of the other IMGW payloads.
     let raw = crate::api::get_json_url_limited::<Value>(HYDRO_URL, &[], BODY_LIMIT * 2)?;
     let list: Vec<HydroStation> = raw
         .as_array()
@@ -354,6 +374,7 @@ fn hydro_stations() -> ApiResult<Vec<HydroStation>> {
             arr.iter()
                 .filter_map(|s| {
                     let id = field(s, "id_stacji")?;
+                    // The id is interpolated into `/hydro/id/{id}`; keep it path-safe.
                     if !valid_path_id(&id) {
                         return None;
                     }
@@ -413,6 +434,7 @@ pub fn hydro_report(lat: f64, lon: f64) -> ApiResult<Option<FloodReport>> {
         &[],
         BODY_LIMIT,
     )?;
+    // The single-gauge endpoint wraps the record in an array; accept either shape.
     let item = raw.as_array().and_then(|a| a.first()).unwrap_or(&raw);
     Ok(parse_hydro_item(item, lat, lon))
 }

@@ -1,3 +1,14 @@
+//! Core, platform-free logic shared by the Linux, Android and Wear OS apps.
+//!
+//! Modules cover data clients and parsers for weather and hazard services
+//! (`api`, `nina`, `alerts`, `air`, `aurora`, `biowetter`, `fire_danger`,
+//! `flood`, `history`, `pollen`, `pressure`, `radar`, `report`, `storms`,
+//! `sun`, `uv`, `warning_map`), provider routing (`provider`), shared
+//! persistence and state (`cache`, `ttl`, `settings`, `i18n`, `location`),
+//! and pure view/format logic (`daily`, `compare`, `confidence`, `climate`,
+//! `map_layers`, `tone`, `units`, `viewmodel`, `notifications`). Frontends
+//! pass in a `Cache`, `AppSettings` and `Units` snapshot; nothing here touches
+//! UI toolkits.
 pub mod air;
 pub mod alerts;
 pub mod api;

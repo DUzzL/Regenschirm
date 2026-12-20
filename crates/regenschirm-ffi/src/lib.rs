@@ -1,8 +1,16 @@
 //! UniFFI bridge over `regenschirm-core` for Android and Wear OS.
 //!
-//! All methods are blocking; the platform calls them on a background
-//! dispatcher. The internal mutex is only held to read/write state, never
-//! during an HTTP request, so parallel fetches do not serialise.
+//! `RegenschirmClient` owns all per-client state (settings, location, fetched
+//! responses, disk-cache handle); `free_fns` exposes stateless settings and
+//! saved-place helpers; `types` and `settings` mirror core types across the
+//! boundary. Platform callers use the generated Kotlin bindings.
+//!
+//! Threading contract: every exported method is blocking and the platform calls
+//! it on a background dispatcher (usually `Dispatchers.IO`). The state mutex is
+//! only held for short reads/writes of `ClientState`, never during HTTP requests
+//! or disk-cache I/O, so parallel fetches do not serialise. Fetch methods clone
+//! what they need, release the lock, then re-check the location/settings
+//! generation under the lock before applying results.
 
 uniffi::setup_scaffolding!();
 

@@ -1,33 +1,67 @@
-//! Which Regenschirm features each provider can honestly serve.
+//! Per-provider feature matrix: which Regenschirm features each provider
+//! can honestly serve.
+//!
+//! Gating rule: frontends gate fetches and UI on `Capabilities` (normally
+//! `capabilities_for(lat, lon)`) instead of probing by calling a facade and
+//! guessing from missing data. A flag may only be true when the matching
+//! `fetch.rs` branch and provider module actually implement it; `false`
+//! means the feature is hidden, not merely degraded.
+//!
+//! `capabilities(id)` is the static baseline per provider.
+//! `capabilities_for(lat, lon)` resolves the provider and adds
+//! place-dependent overrides:
+//! - MeteoAlarm warnings/warning_map for DMI and the Open-Meteo fallback,
+//!   only where a country feed exists (the feed is European and national
+//!   coverage varies, e.g. Denmark yes, Greenland no);
+//! - Open-Meteo flood gauges in Great Britain and France, served by the
+//!   national Environment Agency / Vigicrues services.
+//!
+//! Keep this matrix in sync with `fetch.rs` routing and `attribution.rs`;
+//! `provider/tests.rs` asserts the key provider combinations.
 
 use super::{geo, meteoalarm, resolve, ProviderId};
 
+/// Feature flags for one provider at one location.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Capabilities {
+    /// Current conditions come from a provider station network.
     pub station: bool,
+    /// National daily horizon in days (0 = no daily forecast).
     pub forecast_days: u8,
+    /// Radar animation frames are available for the map.
     pub radar: bool,
+    /// Short-term precipitation nowcast is available.
     pub rain_nowcast: bool,
+    /// Official warnings are available (national feed or MeteoAlarm).
     pub warnings: bool,
+    /// Warning areas/polygons can be drawn on the map.
     pub warning_map: bool,
+    /// Civil-protection alerts (e.g. BBK/NINA, SMHI VMA) are merged in.
     pub civil_alerts: bool,
+    /// Thunderstorm/lightning data is available via the storms facade.
     pub storms: bool,
     /// Lightning/storm data can be drawn on the map even without radar.
     pub lightning_map: bool,
+    /// Historical data for past dates is available.
     pub history: bool,
+    /// Regional or national text forecast report is available.
     pub report: bool,
+    /// Official pollen report is available.
     pub pollen: bool,
+    /// Official bioweather report is available.
     pub biowetter: bool,
+    /// Official forest-fire danger index is available.
     pub fire_danger: bool,
     /// The provider's WMS serves raster map layers as PNG (DWD satellite).
     pub map_layers: bool,
-    /// River gauge data is available (PEGELONLINE, Germany).
+    /// River-gauge flood context is available via the flood facade.
     pub flood: bool,
     /// The outlook can optionally be extended to 10 days from Open-Meteo
-    /// (short national horizons: Austria, Denmark).
+    /// (short national horizons: Austria, Denmark and Slovenia).
     pub horizon_extend: bool,
 }
 
+// All features off: safe baseline for tests and new providers.
 impl Default for Capabilities {
     fn default() -> Self {
         Self {
@@ -60,6 +94,9 @@ impl Capabilities {
     }
 }
 
+/// Capabilities at a coordinate: static provider baseline plus the
+/// place-dependent MeteoAlarm and flood overrides described in the module
+/// header.
 pub fn capabilities_for(lat: f64, lon: f64) -> Capabilities {
     let id = resolve(lat, lon);
     let mut caps = capabilities(id);
@@ -82,6 +119,10 @@ pub fn capabilities_for(lat: f64, lon: f64) -> Capabilities {
     caps
 }
 
+/// Static baseline capabilities of one provider, before the location
+/// overrides in `capabilities_for`. Every `true` must correspond to a
+/// working implementation reachable by the frontends (directly or through
+/// `fetch.rs`).
 pub fn capabilities(id: ProviderId) -> Capabilities {
     match id {
         ProviderId::Dwd => Capabilities {

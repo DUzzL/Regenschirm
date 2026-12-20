@@ -1,5 +1,10 @@
 //! Platform-free view models: the data behind every dashboard tile, chart
 //! and detail view, shared by the Linux, Android and Wear OS frontends.
+//!
+//! Everything here is pure: callers pass a `Units` snapshot and settings, and
+//! user-visible strings are translated at render time via `i18n` so cached
+//! data respects language switches. Provider-specific wording and source
+//! credits are selected with the active `ProviderId`.
 
 use crate::air::{AQI_BOUNDS, AirCurrent, AqiLevel, UV_BOUNDS};
 use crate::alerts::{self, severity_rank};
@@ -40,6 +45,7 @@ pub enum MetricKind {
 }
 
 impl MetricKind {
+    /// Canonical order for settings lists and metric pickers.
     pub const ALL: [Self; 16] = [
         Self::Wind,
         Self::Humidity,
@@ -476,6 +482,8 @@ pub struct MetricInputs<'a> {
     pub provider: Option<crate::provider::ProviderId>,
 }
 
+/// Attribution line for a metric, adjusted for the active provider (e.g. DPC
+/// has no stations, so its current values are credited to Open-Meteo).
 pub fn source_text_for(kind: MetricKind, has_official_uv: bool, provider: Option<crate::provider::ProviderId>) -> String {
     use crate::provider::ProviderId;
     if let Some(id) = provider.filter(|id| *id != ProviderId::Dwd) {
@@ -614,7 +622,8 @@ pub fn scale_bands(kind: MetricKind, units: &Units) -> Vec<ScaleBand> {
     }
 }
 
-/// Generic detail model for all 14 metric kinds.
+/// Generic detail model for every `MetricKind`; sections irrelevant to the
+/// requested kind stay empty.
 pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units, settings: &AppSettings, today: NaiveDate, hour: u32) -> MetricDetailModel {
     let mut m = MetricDetailModel {
         kind,
@@ -833,6 +842,9 @@ pub fn next_48(records: &[WeatherRecord], now: DateTime<FixedOffset>) -> Vec<Wea
         .collect()
 }
 
+/// One-line chart tooltip summary for one hourly record (time, temperature
+/// and feels-like, precipitation/probability, wind and gusts). Missing fields
+/// are omitted.
 pub fn hour_summary(record: &WeatherRecord, units: &Units) -> String {
     let mut parts = Vec::new();
     if let Some(ts) = api::parse_ts(&record.timestamp) {
@@ -1080,6 +1092,8 @@ pub fn briefing(input: &BriefingInputs) -> Option<BriefingModel> {
 }
 
 
+/// One-line summary for a run of hourly records: wind maxima in wind mode,
+/// otherwise peak precipitation and temperature range.
 pub fn hourly_overview(records: &[WeatherRecord], wind_mode: bool, units: &Units) -> String {
     if wind_mode {
         let winds: Vec<f64> = records.iter().filter_map(|r| r.wind_speed).collect();

@@ -1,9 +1,22 @@
 //! Packed offline country and division outlines.
 //!
-//! Generated once from the readable tables; `examples/check_geo_regions.rs`
-//! (format documented there); do not edit `geo_regions.bin` by hand.
+//! Generated once from the readable tables; the format is documented in
+//! `examples/check_geo_regions.rs`, which also verifies that re-encoding
+//! reproduces `geo_regions.bin` byte for byte. Do not edit the binary by hand.
+//!
+//! Four sections are compiled in and decoded lazily once per process:
+//! - `COUNTRIES`: provider routing rings used by `geo::resolve`;
+//! - `EU_COUNTRIES`: coarser European rings for MeteoAlarm/flood country
+//!   lookup;
+//! - `PL_DIVISIONS`: Polish voivodeships for IMGW warning maps;
+//! - `IE_COUNTIES`: Irish counties for Met Éireann warning maps.
+//!
+//! Country and EU rings are keyed by ISO alpha-2 and carry empty names;
+//! division/county rings carry numeric or `EIxx` codes and display names.
+//!
 //! Coordinates are i32 origins plus i16 deltas in 1/100000 degree (~1 m),
-//! so lookup is offline and needs no download.
+//! so lookup is offline and needs no download. The tests validate every
+//! coordinate against its bbox and pin a golden hash of the packed tables.
 
 use std::sync::OnceLock;
 
@@ -18,10 +31,15 @@ const PL_DIVISIONS: u8 = 2;
 const IE_COUNTIES: u8 = 3;
 
 pub struct Region {
+    /// ISO alpha-2 for countries/EU rings, division code for PL/IE.
     pub code: String,
+    /// Display name; empty for country/EU rings, populated for PL/IE divisions.
     pub name: String,
-    /// `(min_lat, min_lon, max_lat, max_lon)`.
+    /// `(min_lat, min_lon, max_lat, max_lon)`. Note the axis order differs
+    /// from `emma::Region::bbox` (`min_lat, max_lat, min_lon, max_lon`).
     pub bbox: (f64, f64, f64, f64),
+    /// Closed `(lat, lon)` rings; the closing edge back to the first vertex
+    /// is implicit and not repeated.
     pub rings: Vec<Vec<(f64, f64)>>,
 }
 
@@ -55,6 +73,9 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// Slice of section `kind`, or `None` on bad magic/version or out-of-range
+/// table offsets. Callers turn `None` into an empty table so a corrupt data
+/// file degrades to Open-Meteo routing instead of panicking.
 fn section(kind: u8) -> Option<&'static [u8]> {
     if DATA.get(..4)? != MAGIC {
         return None;
@@ -75,6 +96,11 @@ fn section(kind: u8) -> Option<&'static [u8]> {
     None
 }
 
+/// Decode one section: u16 region count; per region length-prefixed UTF-8
+/// code and name, four i32 bbox values, u16 ring count; per ring one or
+/// more chunks (u16 point count, i32 first lat/lon, then i16 deltas per
+/// additional point). Truncation, invalid UTF-8 or trailing bytes reject
+/// the whole table.
 fn parse_section(data: &[u8]) -> Option<Vec<Region>> {
     let mut cur = Cursor { data, pos: 0 };
     let count = cur.u16()?;
@@ -116,6 +142,8 @@ fn parse_section(data: &[u8]) -> Option<Vec<Region>> {
     Some(out)
 }
 
+/// Parse once and leak the table for a `'static` slice; failure yields an
+/// empty table rather than failing app startup.
 fn load(kind: u8) -> &'static [Region] {
     section(kind)
         .and_then(parse_section)
@@ -123,6 +151,8 @@ fn load(kind: u8) -> &'static [Region] {
         .unwrap_or(&[])
 }
 
+// Lazily decoded, process-wide table accessor. The OnceLock keeps the
+// leaked `'static` slice so repeated lookups never re-parse the binary.
 macro_rules! table {
     ($name:ident, $kind:expr) => {
         pub fn $name() -> &'static [Region] {

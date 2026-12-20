@@ -1,6 +1,16 @@
-/* Pure formatting helpers for the Regenschirm shell widget.
- * Consumes the WidgetSnapshot JSON built by the Rust core over D-Bus.
- * Kept free of GNOME Shell UI imports so `gjs -m` can run unit checks directly.
+/* Pure formatting/localization helpers for the Regenschirm shell widget.
+ * Consumes the WidgetSnapshot JSON built by the Rust core over D-Bus
+ * (`WidgetData.GetSnapshot`; schema in src/search_provider.rs):
+ *   {provider, place, updated_ms, current: {timestamp, temperature, icon,
+ *    condition, wind_speed, wind_direction, wind_gust}, tmin_24h, tmax_24h,
+ *    hourly_5h[], alerts[], rain_nowcast, storm_nowcast, sun: {sunrise, sunset},
+ *    uv_current, uv_peak, aqi, pollen: {kind, level}}
+ * Units stay metric (Celsius, km/h, degrees); these helpers apply the config's
+ * unit and language preferences locally.
+ *
+ * Kept free of GNOME Shell UI imports (only Gio/GLib for system language and
+ * clock format) so `gjs -m tests/weather_logic_test.js` can run unit checks
+ * directly without a Shell session.
  */
 
 import Gio from 'gi://Gio';
@@ -56,6 +66,7 @@ export function normLang(lang) {
     return COMPASS[code] ? code : 'en';
 }
 
+/** First non-C system language from GLib, normalized to a supported code. */
 export function detectSystemLanguage() {
     for (const lang of GLib.get_language_names()) {
         if (!lang)
@@ -67,6 +78,7 @@ export function detectSystemLanguage() {
     return 'en';
 }
 
+/** Config `language` ("system" or an explicit code) -> supported language code. */
 export function resolveLanguage(config) {
     const lang = config?.language;
     if (lang && lang !== 'system')
@@ -167,6 +179,7 @@ export function t(key, lang) {
     return table[key] ?? STRINGS.en[key] ?? key;
 }
 
+/** Bright Sky condition key -> SVG file name (no path/extension) under extension icons/. */
 export function weatherIcon(apiIcon) {
     switch (apiIcon ?? '') {
     case 'clear-day': return 'regenschirm-clear-day';
@@ -200,6 +213,7 @@ export function weatherBgClass(apiIcon) {
     }
 }
 
+/** Localized label for a Bright Sky condition key; empty string when unknown. */
 export function conditionText(cond, lang) {
     if (!cond)
         return '';
@@ -219,6 +233,7 @@ function convertTemp(celsius, unit) {
     return celsius;
 }
 
+/** Celsius -> hero temperature with the configured unit and decimal comma for non-English locales. */
 export function formatHeroTemp(celsius, unit, lang) {
     if (typeof celsius !== 'number' || Number.isNaN(celsius))
         return '–';
@@ -227,6 +242,7 @@ export function formatHeroTemp(celsius, unit, lang) {
     return `${fmtNum(v, 1, lang)} ${suffix}`;
 }
 
+/** Rounded whole-degree temperature; Kelvin keeps its unit, Celsius/Fahrenheit use °. */
 export function formatShortTemp(celsius, unit) {
     if (typeof celsius !== 'number' || Number.isNaN(celsius))
         return '–';
@@ -262,6 +278,7 @@ export function formatWindSpeed(kmh, unit, lang) {
     }
 }
 
+/** Shows gusts instead of average wind when they are strong (>=40 km/h and +10 over mean). */
 export function formatWindSummary(speedKmh, dirDeg, gustKmh, unit, lang) {
     if (typeof gustKmh === 'number' && !Number.isNaN(gustKmh) &&
         gustKmh >= 40 && (typeof speedKmh !== 'number' || gustKmh >= speedKmh + 10))
@@ -287,6 +304,7 @@ function systemClock12h() {
     return interfaceSettings?.get_string('clock-format') === '12h';
 }
 
+/** Epoch ms -> local HH:mm or h:mm AM/PM using GNOME's clock-format setting. */
 export function formatClock(ms, twelveHour = systemClock12h()) {
     const d = new Date(ms);
     const h = d.getHours();
@@ -296,6 +314,7 @@ export function formatClock(ms, twelveHour = systemClock12h()) {
     return `${String(h).padStart(2, '0')}:${mm}`;
 }
 
+/** "until 18:00", prefixed with the weekday when the warning expires on another day. */
 export function formatAlertExpiry(expiresIso, nowMs, lang, twelveHour = systemClock12h()) {
     if (!expiresIso)
         return '';
@@ -314,7 +333,7 @@ export function formatAlertExpiry(expiresIso, nowMs, lang, twelveHour = systemCl
     return t('until', lang).replace('{time}', timeStr);
 }
 
-/** Format the snapshot's next 5 hourly records (already in place-local time). */
+/** Sorts `hourly_5h` by timestamp and keeps at most 5 slots in [now, now+24h] for the grid. */
 export function buildHourlyView(records, nowMs) {
     if (!Array.isArray(records) || records.length === 0)
         return {slots: []};
@@ -359,6 +378,10 @@ function severityRank(sev) {
     }
 }
 
+/**
+ * Picks the most important active alert: civil-protection alerts outrank
+ * provider warnings, then severity decides; expired alerts are ignored.
+ */
 export function pickTopAlert(alertsResp, nowMs, lang) {
     const list = alertsResp?.alerts;
     if (!Array.isArray(list) || list.length === 0)
@@ -404,6 +427,7 @@ export function ageNowcast(nc, updatedMs, nowMs) {
     return {...nc, starts_in_min: Math.max(0, nc.starts_in_min - elapsedMin)};
 }
 
+/** Rain nowcast -> {active, text}, or null once ends_at_ms has passed. */
 export function formatNowcast(nc, lang, nowMs = null) {
     if (!nc)
         return null;
@@ -427,6 +451,7 @@ export function formatNowcast(nc, lang, nowMs = null) {
     return {active: true, text: head};
 }
 
+/** Thunderstorm nowcast -> text, or null once ends_at_ms has passed. */
 export function formatStormNowcast(nc, lang, nowMs = null) {
     if (!nc)
         return null;
@@ -457,6 +482,7 @@ const POLLEN_NAMES = {
     Eiche: {en: 'Oak', de: 'Eiche', es: 'Roble', fr: 'Chêne', sv: 'Ek', nb: 'Eik', da: 'Eg', fi: 'Tammi', pl: 'Dąb'},
 };
 
+/** Pollen report -> badge {text, level} for moderate+ levels, or null. */
 export function formatPollenBadge(pollen, lang) {
     if (!pollen || typeof pollen.kind !== 'string')
         return null;
@@ -483,6 +509,11 @@ export function formatPollenBadge(pollen, lang) {
     return {text: `${name} · ${t(lvlKey, lang)}`, level};
 }
 
+/**
+ * Contextual footer: next sun event (nothing after sunset), UV 3 or above
+ * (`>= 3`), AQI above 40 (strict `> 40`) and pollen badge; null when nothing
+ * qualifies.
+ */
 export function buildMetaLine(snapshot, nowMs, lang) {
     let sun = null;
     const riseMs = snapshot?.sun?.sunrise ? Date.parse(snapshot.sun.sunrise) : NaN;

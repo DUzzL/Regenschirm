@@ -1,3 +1,8 @@
+/**
+ * Location picker bottom sheet: city search (cancelled/debounced in
+ * [WeatherViewModel]), automatic-location row, saved places with warning
+ * badges and the entry to [CompareSheet].
+ */
 package io.github.bartkrauler.regenschirm.ui
 
 import androidx.compose.foundation.clickable

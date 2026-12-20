@@ -1,3 +1,8 @@
+/**
+ * Next-24-hours widget. Short sizes render a horizontal strip of 5-8 evenly
+ * spaced hours; taller sizes switch to a vertical list with wind (on wide
+ * sizes) and the core's hourly summary.
+ */
 package io.github.bartkrauler.regenschirm
 
 import android.content.Context

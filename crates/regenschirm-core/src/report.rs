@@ -69,6 +69,7 @@ pub fn region_for(state: Option<&str>, lat: f64, lon: f64) -> Option<&'static st
         if lower.contains("nordrhein") { return Some("Nordrhein-Westfalen"); }
         if lower.contains("rheinland") { return Some("Rheinland-Pfalz"); }
         if lower.contains("saarland") { return Some("Saarland"); }
+        // Check "sachsen-anhalt" before "sachsen": the shorter name is a substring.
         if lower.contains("sachsen-anhalt") { return Some("Sachsen-Anhalt"); }
         if lower.contains("sachsen") { return Some("Sachsen"); }
         if lower.contains("schleswig") { return Some("Schleswig-Holstein"); }
@@ -128,6 +129,8 @@ pub fn fetch(lat: f64, lon: f64, state: Option<&str>) -> ApiResult<Option<DwdRep
     Ok(Some(parse_raw(region, raw)))
 }
 
+/// Map DWD VHDL01 section ids (HEADER, SYNOPTIC, WARND1/3, FORECAST*) into
+/// the flat report fields; only the first area of each section is used.
 fn parse_raw(region: &str, raw: RawReport) -> DwdReport {
     let mut area_name = String::new();
     let mut headline = String::new();

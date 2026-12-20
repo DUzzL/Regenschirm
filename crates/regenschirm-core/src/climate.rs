@@ -102,6 +102,7 @@ fn cache_path(cache: &Cache, lat: f64, lon: f64) -> std::path::PathBuf {
     cache.data_dir().join(format!("climate_{}.json", cache_key(lat, lon)))
 }
 
+/// Read cached normals; any file whose table is not 365 entries counts as a miss.
 pub fn load_cached(cache: &Cache, lat: f64, lon: f64) -> Option<Normals> {
     let bytes = std::fs::read(cache_path(cache, lat, lon)).ok()?;
     let normals: Normals = serde_json::from_slice(&bytes).ok()?;
@@ -109,6 +110,7 @@ pub fn load_cached(cache: &Cache, lat: f64, lon: f64) -> Option<Normals> {
 }
 
 pub fn save_cached(cache: &Cache, lat: f64, lon: f64, normals: &Normals) {
+    // Best effort: a failed write only means the next visit refetches.
     if let Ok(json) = serde_json::to_vec(normals) {
         let _ = write_atomic(&cache_path(cache, lat, lon), &json);
     }
@@ -149,6 +151,7 @@ pub fn comparison_line(
         return None;
     }
     let delta = forecast_mean_c - normal;
+    // Differences under 0.3 °C are called close instead of showing noisy decimals.
     if delta.abs() < 0.3 {
         return Some(tr("Close to the 1991–2020 average"));
     }

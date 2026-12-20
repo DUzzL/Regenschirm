@@ -1,3 +1,9 @@
+/**
+ * Compact MapLibre radar view for the watch (OpenFreeMap fiord style, no
+ * Google Maps). Radar frames come from the Rust core via [WearViewModel] and
+ * are cached per frame; the map is zoom-only and ignores touch because the
+ * rotary crown controls zoom while the parent owns horizontal swipes.
+ */
 package io.github.bartkrauler.regenschirm.wear
 
 import android.graphics.Bitmap
@@ -49,6 +55,8 @@ internal fun nextRadarZoom(currentZoom: Double, verticalScrollPixels: Float): Do
 @Volatile
 private var wearMapLibreInitialized = false
 
+// One-time process init, like the phone's RadarCard: descriptive User-Agent
+// and a smaller 10 MB tile/style cache suitable for the watch.
 private fun initWearMapLibre(context: android.content.Context) {
     synchronized(WearScreensKtLock) {
         if (wearMapLibreInitialized) return

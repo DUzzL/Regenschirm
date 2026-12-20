@@ -46,6 +46,8 @@ struct EnsembleResponse {
 fn parse_ensemble(json: &str) -> ApiResult<Vec<ConfidencePoint>> {
     let resp: EnsembleResponse =
         serde_json::from_str(json).map_err(|e| format!("parse failed: {e}"))?;
+    // Member columns are named temperature_2m and temperature_2m_memberNN;
+    // every such column contributes one value per hour to the percentiles.
     let times: Vec<String> = resp
         .hourly
         .get("time")

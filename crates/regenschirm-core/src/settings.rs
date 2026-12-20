@@ -4,6 +4,8 @@
 
 use crate::pollen::PollenKind;
 
+/// Settings snapshot mirrored by the platform adapters; keep defaults and keys
+/// in sync with the GSettings schema and Android DataStore.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppSettings {
     pub location_mode: String,
@@ -92,6 +94,8 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    /// True when any background notification switch is on (saved-place alerts
+    /// additionally require `notify_warnings`).
     pub fn notifications_enabled(&self) -> bool {
         self.notify_warnings
             || self.notify_rain
@@ -126,8 +130,8 @@ impl AppSettings {
         }
     }
 
-    /// Toggle one pollen type in the personal filter, kept in canonical
-    /// `PollenKind` (DWD display) order.
+    /// Toggle one pollen type in the personal filter, kept in DWD display
+    /// order; provider-only species (beech, oak) sort after those eight.
     pub fn toggle_pollen_filter(&mut self, kind: PollenKind) {
         let key = kind.as_key();
         if self.pollen_filter.iter().any(|k| k == key) {

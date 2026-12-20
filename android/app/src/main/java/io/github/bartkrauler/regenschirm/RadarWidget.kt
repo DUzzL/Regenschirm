@@ -1,3 +1,9 @@
+/**
+ * Radar widget: circular scope on near-square sizes, wide orb+text card on
+ * wide sizes. Its snapshot includes radar frames so [RadarOrb] can either draw
+ * one static bitmap or hand a six-frame RemoteViews flipper to the launcher.
+ * Taps deep-link into radar playback in [MainActivity].
+ */
 package io.github.bartkrauler.regenschirm
 
 import android.app.PendingIntent
@@ -202,6 +208,7 @@ private fun RadarOrb(
 ) {
     val context = LocalContext.current
     val frames = snapshot?.radarFrames.orEmpty()
+    // A flipper with a single or fully transparent frame gains nothing over a static image.
     val animate = frames.size >= 2 && frames.any { WidgetRadarRenderer.hasVisibleRain(it.image) }
     if (animate) {
         AndroidRemoteViews(

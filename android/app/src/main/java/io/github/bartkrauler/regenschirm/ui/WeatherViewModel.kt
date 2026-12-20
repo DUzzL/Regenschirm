@@ -1,3 +1,10 @@
+/**
+ * ViewModel for the phone dashboard. Owns the Rust [RegenschirmClient] (closed
+ * in [onCleared]) and the shared [SettingsRepository]; coordinates location
+ * resolution, settings changes, two-phase fetches and widget/notification side
+ * effects. Every UniFFI call runs on [Dispatchers.IO] because the bridge is
+ * blocking and network-bound.
+ */
 package io.github.bartkrauler.regenschirm.ui
 
 import android.app.Application
@@ -112,6 +119,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         const val LOCATE_INTERVAL_MS = 3 * 60 * 1000L
     }
 
+    // Localized strings come from the Rust core; cache per msgid and clear on language change.
     fun tr(msgid: String): String = trCache.getOrPut(msgid) { client.tr(msgid) }
 
     fun trFmt(msgid: String, vararg args: Pair<String, String>): String {
@@ -836,6 +844,8 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _compareLoading.value = true
             val settings = repo.settings.first()
+            // Push settings explicitly: this sheet may open before the init
+            // collector has delivered its latest emission to the client.
             withContext(Dispatchers.IO) {
                 client.updateSettings(
                     settings,
@@ -853,6 +863,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     fun loadSavedPreviews() {
         viewModelScope.launch {
             val settings = repo.settings.first()
+            // Same explicit settings push as loadComparisons(): the client is shared with the collector.
             withContext(Dispatchers.IO) {
                 client.updateSettings(
                     settings,
