@@ -959,11 +959,28 @@ fn report_outcome(result: ApiResult<Option<report::DwdReport>>) -> Outcome {
 }
 
 fn http_get(url: &str, params: &[(&str, String)], limit: u64) -> Result<Vec<u8>, String> {
+    http_get_timeout(url, params, limit, None)
+}
+
+fn http_get_timeout(
+    url: &str,
+    params: &[(&str, String)],
+    limit: u64,
+    timeout: Option<StdDuration>,
+) -> Result<Vec<u8>, String> {
     let mut req = api::http_agent().get(url);
     for (k, v) in params {
         req = req.query(k, v);
     }
-    let mut resp = req.call().map_err(|e| format!("request failed: {e}"))?;
+    let mut resp = match timeout {
+        Some(timeout) => req
+            .config()
+            .timeout_global(Some(timeout))
+            .build()
+            .call()
+            .map_err(|e| format!("request failed: {e}"))?,
+        None => req.call().map_err(|e| format!("request failed: {e}"))?,
+    };
     resp.body_mut()
         .with_config()
         .limit(limit)
@@ -1138,7 +1155,13 @@ fn smhi_radar_probe(now: DateTime<Utc>) -> Outcome {
 }
 
 fn fr_vigicrues_probe() -> Outcome {
-    let bytes = match http_get(flood::VIGICRUES_URL, &[], 8 * 1024 * 1024) {
+    // shortcut: full-France GeoJSON exceeds the shared 25s timeout from US runners, 60s only here.
+    let bytes = match http_get_timeout(
+        flood::VIGICRUES_URL,
+        &[],
+        8 * 1024 * 1024,
+        Some(StdDuration::from_secs(60)),
+    ) {
         Ok(bytes) => bytes,
         Err(error) => return Outcome::Fail(error),
     };
