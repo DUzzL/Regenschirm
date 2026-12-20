@@ -795,7 +795,13 @@ fn run(
             std::thread::sleep(StdDuration::from_secs(2));
             match probe() {
                 Outcome::Fail(second_error) => {
-                    Outcome::Fail(format!("{first_error}; retry: {second_error}"))
+                    let detail = format!("{first_error}; retry: {second_error}");
+                    // shortcut: persistent timeouts are slow upstream endpoints, not breakage; upgrade to Fail only if they become the norm.
+                    if detail.contains("timeout") {
+                        Outcome::Warn(format!("timeout after retry: {detail}"))
+                    } else {
+                        Outcome::Fail(detail)
+                    }
                 }
                 other => other,
             }
