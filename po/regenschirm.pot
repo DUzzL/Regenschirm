@@ -1711,3 +1711,18 @@ msgstr ""
 
 msgid "The nearest river gauge, shown only while an official flood warning or high-water threshold applies in your area. The value is the water level at the gauge, not a forecast."
 msgstr ""
+
+msgid "Olive"
+msgstr ""
+
+msgid "Radar quota: {remaining} of {limit} left (shared, resets {reset} UTC)"
+msgstr ""
+
+msgid "Radar quota exhausted (shared, resets {reset} UTC)"
+msgstr ""
+
+msgid "Pollenrapporten (Naturhistoriska riksmuseet) publishes daily pollen levels for Sweden. The tile maps the reported level; it is an orientation, not a medical diagnosis."
+msgstr ""
+
+msgid "The Open-Meteo / CAMS pollen forecast shows daily concentrations of six pollen types across Europe. The tile maps the concentration to a load class; it is an orientation, not a medical diagnosis."
+msgstr ""

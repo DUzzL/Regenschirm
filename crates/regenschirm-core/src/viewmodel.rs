@@ -193,10 +193,34 @@ pub fn description(kind: MetricKind) -> String {
 }
 
 /// Provider-aware description: the pollen tile shows DWD's forecast index in
-/// Germany and measured MeteoSwiss concentrations in Switzerland.
+/// Germany, measured MeteoSwiss concentrations in Switzerland, the Swedish
+/// Pollenrapporten forecast in Sweden and Open-Meteo / CAMS elsewhere in
+/// Europe.
 pub fn description_for(kind: MetricKind, provider: Option<crate::provider::ProviderId>) -> String {
-    if kind == MetricKind::Pollen && provider == Some(crate::provider::ProviderId::MeteoSwiss) {
-        return tr("The MeteoSwiss pollen stations measure airborne pollen concentrations for seven species. The tile maps the latest daily average to a load class; it is an orientation, not a medical diagnosis.");
+    description_for_with_source(kind, provider, None)
+}
+
+/// Like [`description_for`], but uses the loaded pollen report's source tag
+/// so fallback and national pollen services are described accurately.
+pub fn description_for_with_source(
+    kind: MetricKind,
+    provider: Option<crate::provider::ProviderId>,
+    pollen_source: Option<&str>,
+) -> String {
+    if kind == MetricKind::Pollen {
+        use crate::provider::ProviderId;
+        let source = pollen_source.or(match provider {
+            Some(ProviderId::Dwd) | None => Some("dwd"),
+            Some(ProviderId::MeteoSwiss) => Some("meteoswiss"),
+            Some(ProviderId::Smhi) => Some("pollenrapporten"),
+            Some(_) => Some("open-meteo"),
+        });
+        return match source {
+            Some("dwd") => description(kind),
+            Some("meteoswiss") => tr("The MeteoSwiss pollen stations measure airborne pollen concentrations for seven species. The tile maps the latest daily average to a load class; it is an orientation, not a medical diagnosis."),
+            Some("pollenrapporten") => tr("Pollenrapporten (Naturhistoriska riksmuseet) publishes daily pollen levels for Sweden. The tile maps the reported level; it is an orientation, not a medical diagnosis."),
+            _ => tr("The Open-Meteo / CAMS pollen forecast shows daily concentrations of six pollen types across Europe. The tile maps the concentration to a load class; it is an orientation, not a medical diagnosis."),
+        };
     }
     if kind == MetricKind::Biowetter && provider == Some(crate::provider::ProviderId::Dhmz) {
         return tr("DHMZ publishes a daily biometeorological forecast for five Croatian regions. It describes how the weather may affect sensitive people; it is not medical advice.");
@@ -470,6 +494,8 @@ pub struct MetricInputs<'a> {
     pub dew_point: Option<f64>,
     pub sun: Option<&'a SunResponse>,
     pub air: Option<&'a AirCurrent>,
+    /// `AirResponse.source` when it came from a national provider (e.g. FMI/MET Norway).
+    pub air_source: Option<&'a str>,
     pub pressure: Option<&'a Analysis>,
     pub pollen: Option<&'a PollenReport>,
     pub solar_wm2: Option<f64>,
@@ -485,21 +511,53 @@ pub struct MetricInputs<'a> {
 /// Attribution line for a metric, adjusted for the active provider (e.g. DPC
 /// has no stations, so its current values are credited to Open-Meteo).
 pub fn source_text_for(kind: MetricKind, has_official_uv: bool, provider: Option<crate::provider::ProviderId>) -> String {
+    source_text_for_sources(kind, has_official_uv, provider, None, None)
+}
+
+/// Like [`source_text_for`], but takes the loaded `AirResponse.source` and
+/// `PollenReport.source` tags so national providers and Open-Meteo fallbacks
+/// are credited accurately.
+pub fn source_text_for_sources(
+    kind: MetricKind,
+    has_official_uv: bool,
+    provider: Option<crate::provider::ProviderId>,
+    air_source: Option<&str>,
+    pollen_source: Option<&str>,
+) -> String {
     use crate::provider::ProviderId;
     if let Some(id) = provider.filter(|id| *id != ProviderId::Dwd) {
+        let provider_name = match id {
+            ProviderId::Dpc => "Servizio Meteo AM",
+            _ => id.display_name(),
+        };
         return match kind {
-            MetricKind::Pressure if matches!(id, ProviderId::OpenMeteo | ProviderId::Dpc) => {
+            MetricKind::Pressure if matches!(id, ProviderId::OpenMeteo | ProviderId::HungaroMet | ProviderId::Knmi | ProviderId::Bmkg | ProviderId::Ims) => {
                 tr("Open-Meteo; regional analysis: Open-Meteo")
             }
             MetricKind::Pressure => tr_fmt(
                 "{provider}; regional analysis: Open-Meteo",
-                &[("provider", id.display_name())],
+                &[("provider", provider_name)],
             ),
             MetricKind::UvIndex if has_official_uv => tr_fmt(
                 "{provider}; hourly curve: Open-Meteo (CAMS)",
-                &[("provider", id.display_name())],
+                &[("provider", provider_name)],
             ),
-            MetricKind::UvIndex | MetricKind::AirQuality => "Open-Meteo (CAMS)".to_string(),
+            MetricKind::UvIndex => "Open-Meteo (CAMS)".to_string(),
+            MetricKind::AirQuality => match air_source {
+                Some("fmi") => "FMI (SILAM)".to_string(),
+                Some("metno") => "MET Norway".to_string(),
+                _ => "Open-Meteo (CAMS)".to_string(),
+            },
+            MetricKind::Pollen => match pollen_source {
+                Some("pollenrapporten") => "Pollenrapporten (NRM)".to_string(),
+                Some("open-meteo") => "Open-Meteo (CAMS)".to_string(),
+                Some("dwd") | Some("meteoswiss") => provider_name.to_string(),
+                _ => match id {
+                    ProviderId::Smhi => "Pollenrapporten (NRM)".to_string(),
+                    ProviderId::MeteoSwiss => "MeteoSwiss".to_string(),
+                    _ => "Open-Meteo (CAMS)".to_string(),
+                },
+            },
             MetricKind::Sun | MetricKind::Moon => tr("Local astronomical calculation"),
             MetricKind::Flood => match id {
                 ProviderId::Imgw => "IMGW-PIB".to_string(),
@@ -508,8 +566,8 @@ pub fn source_text_for(kind: MetricKind, has_official_uv: bool, provider: Option
                 _ => "PEGELONLINE (WSV)".to_string(),
             },
             MetricKind::Aurora => "NOAA SWPC".to_string(),
-            _ if id == ProviderId::Dpc => "Open-Meteo".to_string(),
-            _ => id.display_name().to_string(),
+            _ if matches!(id, ProviderId::HungaroMet | ProviderId::Knmi | ProviderId::Bmkg | ProviderId::Ims) => "Open-Meteo".to_string(),
+            _ => provider_name.to_string(),
         };
     }
     match kind {
@@ -629,9 +687,19 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
         kind,
         title: kind.title(),
         value: input.value.clone(),
-        description: description_for(kind, input.provider),
+        description: description_for_with_source(
+            kind,
+            input.provider,
+            input.pollen.and_then(|p| p.source.as_deref()),
+        ),
         good_to_know: good_to_know_for(kind, input.provider),
-        source: source_text_for(kind, input.dwd_uv.is_some(), input.provider),
+        source: source_text_for_sources(
+            kind,
+            input.dwd_uv.is_some(),
+            input.provider,
+            input.air_source,
+            input.pollen.and_then(|p| p.source.as_deref()),
+        ),
         scale_bands: scale_bands(kind, units),
         ..Default::default()
     };
@@ -1499,6 +1567,7 @@ mod tests {
             dew_point: Some(5.0),
             sun: None,
             air: Some(&air),
+            air_source: Some("open-meteo"),
             pressure: None,
             pollen: None,
             solar_wm2: None,
@@ -1591,17 +1660,60 @@ mod tests {
             source_text_for(MetricKind::Wind, false, Some(ProviderId::Smhi)),
             "SMHI"
         );
-        // DPC has no stations: current values are Open-Meteo, not Radar-DPC.
+        // DPC now pairs Radar-DPC with Servizio Meteo AM observations/forecasts.
         assert_eq!(
             source_text_for(MetricKind::Wind, false, Some(ProviderId::Dpc)),
-            "Open-Meteo"
+            "Servizio Meteo AM"
         );
         assert_eq!(
             source_text_for(MetricKind::Pressure, false, Some(ProviderId::Dpc)),
-            tr("Open-Meteo; regional analysis: Open-Meteo")
+            tr("Servizio Meteo AM; regional analysis: Open-Meteo")
+        );
+        assert_eq!(
+            source_text_for_sources(
+                MetricKind::AirQuality,
+                false,
+                Some(ProviderId::Fmi),
+                Some("fmi"),
+                None,
+            ),
+            "FMI (SILAM)"
+        );
+        assert_eq!(
+            source_text_for_sources(
+                MetricKind::AirQuality,
+                false,
+                Some(ProviderId::MetNo),
+                Some("metno"),
+                None,
+            ),
+            "MET Norway"
+        );
+        assert_eq!(
+            source_text_for_sources(
+                MetricKind::Pollen,
+                false,
+                Some(ProviderId::Smhi),
+                None,
+                Some("pollenrapporten"),
+            ),
+            "Pollenrapporten (NRM)"
+        );
+        assert_eq!(
+            source_text_for_sources(
+                MetricKind::Pollen,
+                false,
+                Some(ProviderId::GeoSphere),
+                None,
+                Some("open-meteo"),
+            ),
+            "Open-Meteo (CAMS)"
         );
         assert!(source_text_for(MetricKind::Pressure, false, Some(ProviderId::Dwd))
             .contains("DWD via Bright Sky"));
+        let jma_pressure = source_text_for(MetricKind::Pressure, false, Some(ProviderId::Jma));
+        assert!(jma_pressure.contains("Japan Meteorological Agency"), "{jma_pressure}");
+        assert!(jma_pressure.contains("regional analysis: Open-Meteo"), "{jma_pressure}");
     }
 
     #[test]

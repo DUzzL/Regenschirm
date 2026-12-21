@@ -697,6 +697,9 @@ impl ClientState {
             capabilities,
             outlook_extended: self.weather.as_ref().is_some_and(|w| w.days4_10_open_meteo),
             climate_line: climate_line.clone(),
+            radar_quota_note: self.radar_frames_state.as_ref()
+                .and_then(|f| f.quota)
+                .map(radar::format_quota_note),
             briefing,
             sources: {
                 let id = self.lat.zip(self.lon)
@@ -726,11 +729,19 @@ impl ClientState {
                     } else {
                         None
                     },
+                    alert_source: self.lat.zip(self.lon).and_then(|(la, lo)| {
+                        regenschirm_core::provider::alert_attribution_for(la, lo)
+                    }),
                     hourly_open_meteo: self.weather.as_ref().is_some_and(|w| w.hourly_open_meteo),
                     aurora: self.aurora.as_ref().is_some_and(|r| r.relevant()),
                     confidence: self.settings.confidence_band
                         && self.weather.as_ref().is_some_and(|w| w.confidence_open_meteo && !w.confidence.is_empty()),
                     climate: climate_line.is_some(),
+                    pollen: self.pollen.as_ref().and_then(|o| o.as_ref()).is_some(),
+                    pollen_open_meteo: self.pollen.as_ref()
+                        .and_then(|o| o.as_ref())
+                        .and_then(|r| r.source.as_deref())
+                        == Some("open-meteo"),
                 };
                 regenschirm_core::provider::active_attribution(id, used)
                     .into_iter()
@@ -1156,7 +1167,7 @@ impl RegenschirmClient {
                 // A slow answer for the old coverage must not overwrite a newer request.
                 if s.still_at_gen(lat, lon, generation) && s.settings.radar_coverage == coverage {
                     s.radar = None;
-                    s.radar_frames_state = (!frames.is_empty()).then_some(frames);
+                    s.radar_frames_state = (!frames.is_empty() || frames.quota.is_some()).then_some(frames);
                     s.rain_nowcast_value = rain;
                     s.mark("radar");
                 }
@@ -1227,7 +1238,8 @@ impl RegenschirmClient {
         let caps = regenschirm_core::provider::capabilities_for(lat, lon);
         // Warning polygons live on the map even where there is no radar.
         if !caps.warning_map { return Ok(()); }
-        let value = match regenschirm_core::provider::warning_map(lat, lon, Utc::now()) {
+        let cache = self.with_state(|s| s.cache.clone());
+        let value = match regenschirm_core::provider::warning_map_cached(&cache, lat, lon, Utc::now()) {
             Ok(v) => v,
             Err(e) => {
                 self.mark_failed(lat, lon, generation, "warning_map", ttl::WARNING_MAP_TTL_SECS);
@@ -1247,7 +1259,7 @@ impl RegenschirmClient {
 
     pub fn fetch_air(&self) -> Result<(), FfiError> {
         let (lat, lon, _, generation) = self.loc_gen()?;
-        let result = regenschirm_core::air::fetch(lat, lon);
+        let result = regenschirm_core::provider::air_quality(lat, lon);
         let cache = self.with_state(|s| s.cache.clone());
         self.finish_cached(
             lat, lon, generation, |_| true, "air", ttl::AIR_TTL_SECS, result,
@@ -1474,6 +1486,7 @@ impl RegenschirmClient {
                 dew_point: s.current.as_ref().and_then(|c| c.weather.dew_point),
                 sun: s.sun.as_ref(),
                 air: s.air.as_ref().map(|a| &a.current),
+                air_source: s.air.as_ref().and_then(|a| a.source.as_deref()),
                 pressure: s.pressure.as_ref(),
                 pollen: s.pollen.as_ref().and_then(|o| o.as_ref()),
                 // Bright Sky reports solar_60 in kWh/m²; the detail shows W/m².
@@ -1999,8 +2012,26 @@ impl RegenschirmClient {
                     // render the scope image; do not download 24-30 PNGs.
                     // A small crop keeps the 200 px widget scope detailed; the
                     // map setting would send a much coarser national image.
-                    let frames = if caps.radar && include_radar_image {
-                        regenschirm_core::provider::radar_frames(lat, lon, "100km").unwrap_or_default()
+                    // KNMI shares one anonymous quota: widgets skip its radar
+                    // entirely once fewer than 20 requests remain.
+                    let knmi_quota = (regenschirm_core::provider::resolve(lat, lon)
+                        == regenschirm_core::provider::ProviderId::Knmi)
+                        .then(regenschirm_core::provider::knmi::known_quota)
+                        .flatten();
+                    let knmi_skip = knmi_quota.is_some_and(|q| {
+                        q.remaining < 20 && q.reset_epoch > chrono::Utc::now().timestamp()
+                    });
+                    let frames = if caps.radar && include_radar_image && !knmi_skip {
+                        let frames = regenschirm_core::provider::radar_frames(lat, lon, "100km").unwrap_or_default();
+                        if frames.quota.is_some_and(|q| {
+                            q.remaining < 20 && q.reset_epoch > chrono::Utc::now().timestamp()
+                        }) {
+                            RadarFrames { quota: frames.quota, ..RadarFrames::default() }
+                        } else {
+                            frames
+                        }
+                    } else if knmi_skip {
+                        RadarFrames { quota: knmi_quota, ..RadarFrames::default() }
                     } else {
                         RadarFrames::default()
                     };
@@ -2018,23 +2049,38 @@ impl RegenschirmClient {
                         let indices = select_widget_radar_indices(&timestamps, Utc::now(), 6);
                         indices.iter().filter_map(|&index| {
                             let (ts, data) = frames.frames.get(index)?;
+                            // National composites are not centred on the user;
+                            // crop 50 km around the place before downscaling.
+                            let crop_or_scale = |img: &regenschirm_core::radar::RadarOverlayImage| {
+                                radar::crop_overlay_around(img, lat, lon, 50_000.0, 200)
+                                    .unwrap_or_else(|| {
+                                        let (w, h, rgba) = radar::downscale_rgba(
+                                            &img.rgba, img.width, img.height, 200,
+                                        );
+                                        regenschirm_core::radar::RadarOverlayImage {
+                                            width: w, height: h, rgba,
+                                            north: img.north, south: img.south,
+                                            west: img.west, east: img.east,
+                                        }
+                                    })
+                            };
                             let img = match data {
-                                RadarFrameData::Overlay(img) => img.clone(),
+                                RadarFrameData::Overlay(img) => crop_or_scale(img),
                                 RadarFrameData::Png { bytes, north, south, west, east } => {
-                                    radar::overlay_from_png(bytes, *north, *south, *west, *east, true)?
+                                    let owned = radar::overlay_from_png(bytes, *north, *south, *west, *east, true)?;
+                                    crop_or_scale(&owned)
                                 }
                                 _ => return None,
                             };
-                            let (w, h, rgba) = radar::downscale_rgba(&img.rgba, img.width, img.height, 200);
                             let label = api::parse_ts(ts)
                                 .map(|t| units.clock(&t))
                                 .unwrap_or_else(|| ts.clone());
                             Some(FfiRadarWidgetFrame {
                                 label,
                                 image: FfiRadarOverlayImage {
-                                    width: w, height: h,
+                                    width: img.width, height: img.height,
                                     north: img.north, south: img.south,
-                                    west: img.west, east: img.east, rgba,
+                                    west: img.west, east: img.east, rgba: img.rgba,
                                 },
                             })
                         }).collect()
@@ -2043,7 +2089,7 @@ impl RegenschirmClient {
                     };
                     *radar_frames_slot.lock().unwrap() = widget_frames;
                     self.with_state(|s| if s.still_at_gen(lat, lon, generation) {
-                        s.radar_frames_state = (!frames.is_empty()).then_some(frames);
+                        s.radar_frames_state = (!frames.is_empty() || frames.quota.is_some()).then_some(frames);
                         s.rain_nowcast_value = rain;
                         s.mark("radar");
                     });

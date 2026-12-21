@@ -1714,3 +1714,18 @@ msgstr "Lähin NOAA NWPS -vesimittari, näytetään vain, kun se raportoi aktiiv
 
 msgid "The nearest river gauge, shown only while an official flood warning or high-water threshold applies in your area. The value is the water level at the gauge, not a forecast."
 msgstr "Lähin vesimittari, näytetään vain, kun alueellasi voimassa on virallinen tulvavaroitus tai tulvaraja. Arvo on vedenkorkeus mittarilla, ei ennuste."
+
+msgid "Olive"
+msgstr "Oliivi"
+
+msgid "Radar quota: {remaining} of {limit} left (shared, resets {reset} UTC)"
+msgstr "Radarkiintiö: {remaining}/{limit} jäljellä (jaettu, nollautuu {reset} UTC)"
+
+msgid "Radar quota exhausted (shared, resets {reset} UTC)"
+msgstr "Radarkiintiö on loppu (jaettu, nollautuu {reset} UTC)"
+
+msgid "Pollenrapporten (Naturhistoriska riksmuseet) publishes daily pollen levels for Sweden. The tile maps the reported level; it is an orientation, not a medical diagnosis."
+msgstr "Pollenrapporten (Naturhistoriska riksmuseet) julkaisee päivittäiset siitepölytasot Ruotsille. Laatta yhdistää ilmoitetun tason kuormitusluokkaan; se on suuntaa antava, ei lääketieteellinen diagnoosi."
+
+msgid "The Open-Meteo / CAMS pollen forecast shows daily concentrations of six pollen types across Europe. The tile maps the concentration to a load class; it is an orientation, not a medical diagnosis."
+msgstr "Open-Meteo / CAMS -siitepölyennuste näyttää kuuden siitepölytyypin päivittäiset pitoisuudet Euroopassa. Laatta yhdistää pitoisuuden kuormitusluokkaan; se on suuntaa antava, ei lääketieteellinen diagnoosi."

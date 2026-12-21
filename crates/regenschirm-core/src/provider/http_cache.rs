@@ -146,6 +146,24 @@ fn evict_http_cache(map: &mut HashMap<String, CacheEntry>, incoming_bytes: usize
 /// leader request instead of issuing parallel requests; bodies larger than
 /// 32 MiB are returned but not cached.
 pub(crate) fn revalidating_get_with_origin(url: &str, limit: u64) -> ApiResult<FetchedBody> {
+    revalidating_get_inner(url, limit, None)
+}
+
+/// Like [`revalidating_get_with_origin`], but with an explicit timeout for
+/// slow or unreliable national warning feeds.
+pub(crate) fn revalidating_get_with_origin_timeout(
+    url: &str,
+    limit: u64,
+    timeout: StdDuration,
+) -> ApiResult<FetchedBody> {
+    revalidating_get_inner(url, limit, Some(timeout))
+}
+
+fn revalidating_get_inner(
+    url: &str,
+    limit: u64,
+    timeout: Option<StdDuration>,
+) -> ApiResult<FetchedBody> {
     let cell = state_cell();
     let (cached_body, last_modified, flight, leader) = {
         let mut state = cell.lock().unwrap_or_else(|e| e.into_inner());
@@ -192,9 +210,11 @@ pub(crate) fn revalidating_get_with_origin(url: &str, limit: u64) -> ApiResult<F
         if let Some(lm) = &last_modified {
             req = req.header("If-Modified-Since", lm.as_str());
         }
-        let mut resp = req
-            .call()
-            .map_err(|e| format!("request failed: {e}"))?;
+        let mut resp = match timeout {
+            Some(timeout) => req.config().timeout_global(Some(timeout)).build().call(),
+            None => req.call(),
+        }
+        .map_err(|e| format!("request failed: {e}"))?;
         let fetched_at = SystemTime::now();
         if resp.status().as_u16() == 304 {
             if let Some(body) = cached_body {
@@ -258,6 +278,8 @@ pub(crate) struct CachedBody {
     pub(crate) ttl: StdDuration,
     /// Raw response bytes.
     pub(crate) bytes: Vec<u8>,
+    /// True when the origin answered HTTP 404 (cached by `cached_get_bytes_optional`).
+    pub(crate) missing: bool,
 }
 
 static BODY_CACHE: OnceLock<Mutex<HashMap<String, CachedBody>>> = OnceLock::new();
@@ -287,6 +309,29 @@ pub(crate) fn prune_body_cache(map: &mut HashMap<String, CachedBody>, incoming_b
     }
 }
 
+fn body_cache_lookup(
+    cell: &Mutex<HashMap<String, CachedBody>>,
+    key: &str,
+) -> Option<(bool, Vec<u8>)> {
+    let map = cell.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = map.get(key)?;
+    (entry.at.elapsed() < entry.ttl).then(|| (entry.missing, entry.bytes.clone()))
+}
+
+fn body_cache_store(
+    cell: &Mutex<HashMap<String, CachedBody>>,
+    key: String,
+    bytes: Vec<u8>,
+    missing: bool,
+    ttl: StdDuration,
+) {
+    let mut map = cell.lock().unwrap_or_else(|e| e.into_inner());
+    prune_body_cache(&mut map, bytes.len());
+    if bytes.len() <= MAX_BODY_CACHE_BYTES {
+        map.insert(key, CachedBody { at: Instant::now(), ttl, bytes, missing });
+    }
+}
+
 /// GET `url` with `params` through the process-wide short-lived body cache.
 /// The key includes the debug-formatted params; hits within `ttl` return a
 /// clone. Unlike `revalidating_get`, concurrent misses are not
@@ -299,20 +344,34 @@ pub(crate) fn cached_get_bytes(
 ) -> ApiResult<Vec<u8>> {
     let key = format!("{url}?{params:?}");
     let cell = BODY_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(entry) = cell.lock().unwrap().get(&key) {
-        if entry.at.elapsed() < entry.ttl {
-            return Ok(entry.bytes.clone());
-        }
+    if let Some((false, bytes)) = body_cache_lookup(cell, &key) {
+        return Ok(bytes);
     }
     let bytes = crate::api::get_bytes_url(url, params, limit)?;
-    {
-        let mut map = cell.lock().unwrap();
-        prune_body_cache(&mut map, bytes.len());
-        if bytes.len() <= MAX_BODY_CACHE_BYTES {
-            map.insert(key, CachedBody { at: Instant::now(), ttl, bytes: bytes.clone() });
-        }
-    }
+    body_cache_store(cell, key, bytes.clone(), false, ttl);
     Ok(bytes)
+}
+
+/// Like [`cached_get_bytes`], but HTTP 404 is cached as `Ok(None)` so dry radar
+/// tiles (JMA) are not fetched twice per refresh.
+pub(crate) fn cached_get_bytes_optional(
+    url: &str,
+    params: &[(&str, String)],
+    limit: u64,
+    ttl: StdDuration,
+) -> ApiResult<Option<Vec<u8>>> {
+    let key = format!("{url}?{params:?}");
+    let cell = BODY_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some((missing, bytes)) = body_cache_lookup(cell, &key) {
+        return Ok((!missing).then_some(bytes));
+    }
+    let fetched = crate::api::get_bytes_url_optional(url, params, limit)?;
+    let (bytes, missing) = match &fetched {
+        Some(b) => (b.clone(), false),
+        None => (Vec::new(), true),
+    };
+    body_cache_store(cell, key, bytes, missing, ttl);
+    Ok(fetched)
 }
 
 #[cfg(test)]

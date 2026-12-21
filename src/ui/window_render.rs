@@ -169,11 +169,16 @@ impl Ctx {
             flood_source: s.flood.as_ref().and_then(|_| {
                 regenschirm_core::flood::attribution_for(s.lat, s.lon)
             }),
+            alert_source: s.have_location
+                .then(|| regenschirm_core::provider::alert_attribution_for(s.lat, s.lon))
+                .flatten(),
             hourly_open_meteo: s.weather.as_ref().is_some_and(|w| w.hourly_open_meteo),
             aurora: s.aurora.as_ref().is_some_and(|r| r.relevant()),
             confidence: self.settings.boolean("confidence-band")
                 && s.weather.as_ref().is_some_and(|w| w.confidence_open_meteo && !w.confidence.is_empty()),
             climate: climate_line_for(&s).is_some(),
+            pollen: s.pollen.is_some(),
+            pollen_open_meteo: s.pollen.as_ref().and_then(|p| p.source.as_deref()) == Some("open-meteo"),
         };
         let list = regenschirm_core::provider::active_attribution(id, used);
         drop(s);

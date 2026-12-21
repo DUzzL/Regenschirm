@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>Latest alerts from Kenya Meteorological Department</title>
+    <link>https://meteo.go.ke/api/cap/rss.xml</link>
+    <description>Latest alerts from Kenya Meteorological Department</description>
+    <language>en</language>
+    <copyright>public domain</copyright>
+    <lastBuildDate>Sat, 24 Oct 2026 15:47:00 +0000</lastBuildDate>
+    <item>
+      <title>Heavy Rainfall Advisory issued on 23rd October 2026</title>
+      <link>https://meteo.go.ke/api/cap/280f6078-8146-48bb-90ca-6985486fcfd3.xml</link>
+      <description>Moderate to heavy rainfall exceeding 20 mm within 24 hours.</description>
+      <pubDate>Sat, 24 Oct 2026 15:47:00 +0000</pubDate>
+      <guid>urn:oid:2.49.0.1.404.0.2026.10.24.15.47.0</guid>
+    </item>
+    <item>
+      <title>Large Waves Advisory</title>
+      <link>https://meteo.go.ke/api/cap/large-waves-2.xml</link>
+      <description>Large waves over the Kenyan coastal waters.</description>
+      <pubDate>Fri, 23 Oct 2026 09:10:00 +0000</pubDate>
+      <guid>urn:oid:2.49.0.1.404.0.2026.10.23.9.10.0</guid>
+    </item>
+    <item>
+      <title>Old advisory</title>
+      <link>https://meteo.go.ke/api/cap/old-advisory.xml</link>
+      <description>Historical entry.</description>
+      <pubDate>Mon, 05 Aug 2024 12:00:00 +0000</pubDate>
+      <guid>urn:oid:2.49.0.1.404.0.2024.8.5.12.0.0</guid>
+    </item>
+  </channel>
+</rss>

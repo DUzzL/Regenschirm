@@ -10,11 +10,15 @@ use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
     get_json_url_limited,
 };
-use crate::radar::Nowcast;
+use crate::provider::{ProviderId, cached_get_bytes, map_ordered, trusted_provider_url};
+use crate::radar::{
+    Nowcast, RadarFrameData, RadarFrames, RadarOverlayImage, color_rgba_for, decode_png_rgba,
+};
 use crate::uv::OfficialUvReport;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::time::Duration as StdDuration;
 
 const BASE: &str = "https://api.data.gov.sg/v1/environment";
 const V2_BASE: &str = "https://api-open.data.gov.sg/v2/real-time/api";
@@ -455,6 +459,249 @@ pub fn rain_nowcast(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<Option<
     Ok(nowcast_from_two_hour(&resp, lat, lon, now))
 }
 
+// ---- weather radar images (v2 presigned PNG manifest) ----
+
+const RADAR_S3_BASE: &str = "https://dgs-backend-app-assets-production.s3.ap-southeast-1.amazonaws.com";
+/// Manifest URLs are presigned for 1200 s (`X-Amz-Expires`); caching the
+/// manifest for at most 5 minutes keeps every image URL well inside its window.
+const MANIFEST_TTL: StdDuration = StdDuration::from_secs(240);
+const RADAR_FRAME_LIMIT: usize = 24;
+
+/// NEA's 31 rain colours mapped onto the shared mm/h palette bands:
+/// cyan (light) -> green -> yellow -> orange -> red -> magenta (heaviest).
+const RADAR_PALETTE: [((u8, u8, u8), i16); 31] = [
+    ((0, 255, 255), 1),
+    ((0, 239, 239), 4),
+    ((0, 209, 213), 8),
+    ((0, 186, 191), 12),
+    ((0, 151, 154), 16),
+    ((0, 131, 125), 20),
+    ((0, 128, 69), 18),
+    ((0, 137, 56), 20),
+    ((0, 162, 53), 22),
+    ((0, 183, 41), 24),
+    ((0, 202, 17), 26),
+    ((0, 218, 13), 28),
+    ((0, 245, 7), 30),
+    ((0, 255, 0), 32),
+    ((67, 255, 65), 34),
+    ((72, 255, 70), 36),
+    ((255, 255, 59), 45),
+    ((255, 255, 0), 55),
+    ((255, 240, 0), 65),
+    ((255, 220, 0), 72),
+    ((255, 198, 0), 79),
+    ((255, 178, 0), 86),
+    ((255, 165, 0), 95),
+    ((255, 138, 0), 115),
+    ((255, 114, 0), 135),
+    ((255, 73, 0), 155),
+    ((255, 31, 0), 175),
+    ((229, 0, 0), 210),
+    ((193, 0, 0), 260),
+    ((182, 0, 106), 320),
+    ((210, 0, 165), 380),
+];
+
+/// Map one NEA palette pixel to the shared palette value. Transparent
+/// (dry) and padding-white pixels stay transparent; unknown opaque colours
+/// fall back to a hue classification so future palette tweaks still paint.
+fn nea_value(r: u8, g: u8, b: u8, alpha: u8) -> Option<i16> {
+    if alpha == 0 || (r, g, b) == (255, 255, 255) {
+        return None;
+    }
+    if let Some((_, value)) = RADAR_PALETTE.iter().find(|(rgb, _)| *rgb == (r, g, b)) {
+        return Some(*value);
+    }
+    let (r, g, b) = (r as i32, g as i32, b as i32);
+    if r > 150 && b > 100 && g < 120 { return Some(320); } // magenta
+    if r > 180 && g < 80 && b < 80 { return Some(210); } // red
+    if r > 200 && g > 80 && b < 100 { return Some(115); } // orange
+    if r > 180 && g > 180 && b < 120 { return Some(60); } // yellow
+    if g > 150 && b > 150 && r < 80 { return Some(4); } // cyan
+    if g >= r && g >= b { return Some(if b > 150 { 4 } else { 25 }); } // cyan / green
+    if b >= r && b >= g { return Some(10); } // blue / cyan
+    Some(4)
+}
+
+fn recolor_nea_png(
+    bytes: &[u8],
+    north: f64,
+    south: f64,
+    west: f64,
+    east: f64,
+) -> Option<RadarOverlayImage> {
+    let (width, height, rgba) = decode_png_rgba(bytes).ok()?;
+    let mut out = vec![0u8; rgba.len()];
+    for (src, dst) in rgba.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+        if let Some(value) = nea_value(src[0], src[1], src[2], src[3]) {
+            dst.copy_from_slice(&color_rgba_for(value));
+        }
+    }
+    Some(RadarOverlayImage { width, height, north, south, west, east, rgba: out })
+}
+
+/// Coverage setting -> NEA range name: 100 km uses the detailed 70 km
+/// product, 150/200 km the 240 km product, 500 km the 480 km product.
+fn radar_area(coverage: &str) -> &'static str {
+    match coverage {
+        "100km" => "70km",
+        "500km" | "germany" => "480km",
+        _ => "240km",
+    }
+}
+
+/// Singapore time is fixed UTC+8 (no DST); the manifest is indexed by the
+/// SGT calendar date, so the date rolls over at 16:00 UTC.
+fn sgt_date(now: DateTime<Utc>) -> String {
+    (now + Duration::hours(8)).format("%Y-%m-%d").to_string()
+}
+
+#[derive(Default, Deserialize)]
+struct RadarManifest {
+    #[serde(default)]
+    code: i32,
+    #[serde(default)]
+    data: RadarManifestData,
+}
+
+#[derive(Default, Deserialize)]
+struct RadarManifestData {
+    #[serde(default, rename = "boundaryBox")]
+    boundary_box: RadarBoundaryBox,
+    #[serde(default)]
+    records: Vec<RadarRecord>,
+}
+
+#[derive(Default, Deserialize)]
+struct RadarBoundaryBox {
+    #[serde(default, rename = "upperLeft")]
+    upper_left: RadarLatLon,
+    #[serde(default, rename = "lowerRight")]
+    lower_right: RadarLatLon,
+}
+
+#[derive(Default, Deserialize)]
+struct RadarLatLon {
+    #[serde(default)]
+    latitude: f64,
+    #[serde(default)]
+    longitude: f64,
+}
+
+#[derive(Default, Deserialize)]
+struct RadarRecord {
+    #[serde(default)]
+    timestamp: String,
+    #[serde(default)]
+    image: RadarImage,
+}
+
+#[derive(Default, Deserialize)]
+struct RadarImage {
+    #[serde(default)]
+    url: String,
+}
+
+/// Image links must be presigned S3 objects under NEA's radar prefix on the
+/// data.gov.sg DGS host; anything else (other hosts, http, look-alike paths)
+/// is rejected before the app downloads it.
+fn valid_radar_image_url(url: &str) -> bool {
+    trusted_provider_url(RADAR_S3_BASE, url)
+        && url[RADAR_S3_BASE.len()..].split(['?', '#']).next().is_some_and(|path| {
+            path.starts_with("/nea-rain-radar-images/png/")
+        })
+}
+
+/// Parse + validate the manifest: newest `RADAR_FRAME_LIMIT` records with a
+/// trusted image URL, oldest first, plus the EPSG:4326 boundary box as
+/// `(north, south, west, east)`.
+fn parse_radar_manifest(
+    manifest: &RadarManifest,
+) -> ApiResult<((f64, f64, f64, f64), Vec<(String, String)>)> {
+    if manifest.code != 0 {
+        return Err(format!("NEA radar manifest code {}", manifest.code));
+    }
+    let bb = &manifest.data.boundary_box;
+    let bounds = (bb.upper_left.latitude, bb.lower_right.latitude, bb.upper_left.longitude, bb.lower_right.longitude);
+    if !bounds.0.is_finite() || !bounds.1.is_finite() || !bounds.2.is_finite() || !bounds.3.is_finite()
+        || !(bounds.1 < bounds.0) || !(bounds.2 < bounds.3) {
+        return Err("NEA radar manifest boundary box invalid".to_string());
+    }
+    let mut records: Vec<(String, String)> = manifest
+        .data
+        .records
+        .iter()
+        .filter(|r| valid_radar_image_url(&r.image.url) && crate::api::parse_ts(&r.timestamp).is_some())
+        .map(|r| (r.timestamp.clone(), r.image.url.clone()))
+        .collect();
+    records.sort_by(|a, b| a.0.cmp(&b.0));
+    // Records arrive within one SGT day newest-first; keep the newest day's
+    // frames and present them oldest-first for the animation.
+    let skip = records.len().saturating_sub(RADAR_FRAME_LIMIT);
+    Ok((bounds, records.into_iter().skip(skip).collect()))
+}
+
+fn fetch_radar_manifest(
+    area: &str,
+    date: &str,
+) -> ApiResult<((f64, f64, f64, f64), Vec<(String, String)>)> {
+    let url = format!("{V2_BASE}/weather-radar-images/{area}");
+    let bytes = cached_get_bytes(&url, &[("date", date.to_string())], BODY_LIMIT, MANIFEST_TTL)?;
+    let manifest: RadarManifest =
+        serde_json::from_slice(&bytes).map_err(|e| format!("NEA radar manifest parse: {e}"))?;
+    parse_radar_manifest(&manifest)
+}
+
+/// The SGT calendar day before `date` (`YYYY-MM-DD`).
+fn previous_date(date: &str) -> Option<String> {
+    let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+    Some((day - chrono::Duration::days(1)).format("%Y-%m-%d").to_string())
+}
+
+/// Merge records from two SGT days into the newest `RADAR_FRAME_LIMIT`
+/// frames, oldest first (timestamps share the +08:00 offset).
+fn join_frame_records(
+    mut records: Vec<(String, String)>,
+) -> Vec<(String, String)> {
+    records.sort_by(|a, b| a.0.cmp(&b.0));
+    let skip = records.len().saturating_sub(RADAR_FRAME_LIMIT);
+    records.into_iter().skip(skip).collect()
+}
+
+pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    let area = radar_area(coverage);
+    let date = sgt_date(Utc::now());
+    let ((north, south, west, east), mut records) = fetch_radar_manifest(area, &date)?;
+    // Shortly after SGT midnight the new day has only a few frames (or none
+    // yet); prepend the previous evening's last frames so the animation
+    // stays populated instead of failing on an empty manifest.
+    if records.len() < 6
+        && let Some(prev_date) = previous_date(&date)
+        && let Ok((_, prev_records)) = fetch_radar_manifest(area, &prev_date)
+    {
+        let mut all = prev_records;
+        all.append(&mut records);
+        records = join_frame_records(all);
+    }
+    if records.is_empty() {
+        return Err("NEA radar manifest had no usable images".to_string());
+    }
+    let frames: Vec<(String, RadarFrameData)> = map_ordered(&records, 6, |(ts, image_url)| {
+        let bytes = cached_get_bytes(image_url, &[], 4 * 1024 * 1024, MANIFEST_TTL).ok()?;
+        let img = recolor_nea_png(&bytes, north, south, west, east)?;
+        let local = crate::provider::to_local_rfc3339(ts, ProviderId::Nea, lat, lon);
+        Some((local, RadarFrameData::Overlay(img)))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    if frames.is_empty() {
+        return Err("NEA radar frames unavailable".to_string());
+    }
+    Ok(RadarFrames { frames, has_forecast: false, quota: None })
+}
+
 // ---- official UV ----
 
 #[derive(Default, Deserialize)]
@@ -588,6 +835,87 @@ mod tests {
     }
 
     #[test]
+    fn radar_manifest_parses_bounds_records_and_rejects_untrusted_images() {
+        let manifest: RadarManifest =
+            serde_json::from_str(include_str!("../../../../tests/fixtures/nea_radar_70km.json")).unwrap();
+        let ((north, south, west, east), records) = parse_radar_manifest(&manifest).unwrap();
+        assert_eq!((north, south, west, east), (1.97854, 0.719515, 103.342685, 104.602315));
+        assert_eq!(records.len(), 3);
+        // Oldest first for the animation (the manifest is newest-first).
+        assert!(records[0].0 < records[2].0, "{records:?}");
+        assert!(valid_radar_image_url(&records[0].1));
+        assert!(!valid_radar_image_url("https://evil.example/nea-rain-radar-images/png/70km/x.png"));
+        assert!(!valid_radar_image_url("http://dgs-backend-app-assets-production.s3.ap-southeast-1.amazonaws.com/nea-rain-radar-images/png/70km/x.png"));
+        assert!(!valid_radar_image_url("https://dgs-backend-app-assets-production.s3.ap-southeast-1.amazonaws.com/other/x.png"));
+        assert!(!valid_radar_image_url("https://dgs-backend-app-assets-production.s3.ap-southeast-1.amazonaws.com/nea-rain-radar-images/png/../x.png"));
+        // Presigned URLs expire after 1200 s; the manifest cache stays ≤ 5 min.
+        assert!(MANIFEST_TTL.as_secs() <= 300 && MANIFEST_TTL.as_secs() < 1200);
+        let mut bad = manifest;
+        bad.code = 429;
+        assert!(parse_radar_manifest(&bad).is_err());
+    }
+
+    #[test]
+    fn radar_area_and_sgt_date_rollover() {
+        assert_eq!(radar_area("100km"), "70km");
+        assert_eq!(radar_area("150km"), "240km");
+        assert_eq!(radar_area("200km"), "240km");
+        assert_eq!(radar_area("500km"), "480km");
+        assert_eq!(radar_area("germany"), "480km");
+        assert_eq!(radar_area("bogus"), "240km");
+        // 16:30 UTC is already the next SGT calendar day.
+        let before = crate::api::parse_ts("2026-12-21T15:59:00Z").unwrap().with_timezone(&Utc);
+        let after = crate::api::parse_ts("2026-12-21T16:01:00Z").unwrap().with_timezone(&Utc);
+        assert_eq!(sgt_date(before), "2026-12-21");
+        assert_eq!(sgt_date(after), "2026-12-22");
+        assert_eq!(previous_date("2026-12-22").as_deref(), Some("2026-12-21"));
+        assert_eq!(previous_date("2026-03-01").as_deref(), Some("2026-02-28"));
+        assert_eq!(previous_date("bogus"), None);
+        // Midnight merge: previous evening frames lead, newest 24 kept overall.
+        let prev: Vec<(String, String)> = (0..30)
+            .map(|i| (format!("2026-12-21T23:{i:02}:00+08:00"), format!("prev{i}")))
+            .collect();
+        let curr = vec![
+            ("2026-12-22T00:00:00+08:00".to_string(), "curr0".to_string()),
+            ("2026-12-22T00:05:00+08:00".to_string(), "curr1".to_string()),
+        ];
+        let joined = join_frame_records([prev, curr].concat());
+        assert_eq!(joined.len(), RADAR_FRAME_LIMIT);
+        assert_eq!(joined.first().unwrap().1, "prev8");
+        assert_eq!(joined.last().unwrap().1, "curr1");
+    }
+
+    #[test]
+    fn nea_palette_maps_families_and_skips_transparent() {
+        assert_eq!(RADAR_PALETTE.len(), 31);
+        assert_eq!(nea_value(0, 255, 255, 255), Some(1));
+        assert_eq!(nea_value(0, 255, 0, 255), Some(32));
+        assert_eq!(nea_value(255, 255, 0, 255), Some(55));
+        assert_eq!(nea_value(255, 165, 0, 255), Some(95));
+        assert_eq!(nea_value(229, 0, 0, 255), Some(210));
+        assert_eq!(nea_value(210, 0, 165, 255), Some(380));
+        assert_eq!(nea_value(255, 255, 255, 0), None, "transparent white is dry");
+        assert_eq!(nea_value(0, 255, 255, 0), None, "alpha 0 is dry");
+        assert_eq!(nea_value(255, 255, 255, 255), None, "opaque padding white");
+        // Hue fallback for colours not in the known palette.
+        assert_eq!(nea_value(0, 200, 210, 255), Some(4), "cyan");
+        assert_eq!(nea_value(220, 10, 180, 255), Some(320), "magenta");
+    }
+
+    #[test]
+    fn radar_frame_fixture_recolors_to_shared_palette() {
+        let manifest: RadarManifest =
+            serde_json::from_str(include_str!("../../../../tests/fixtures/nea_radar_70km.json")).unwrap();
+        let ((north, south, west, east), _) = parse_radar_manifest(&manifest).unwrap();
+        let bytes = include_bytes!("../../../../tests/fixtures/nea_radar_70km.png");
+        let img = recolor_nea_png(bytes, north, south, west, east).expect("frame");
+        assert_eq!((img.width, img.height), (480, 480));
+        assert_eq!((img.north, img.south, img.west, img.east), (north, south, west, east));
+        assert!(img.rgba.chunks_exact(4).any(|p| p[3] == 191), "rain recoloured");
+        assert!(img.rgba.chunks_exact(4).filter(|p| p[3] == 191).count() > 1000);
+    }
+
+    #[test]
     #[ignore = "network: live data.gov.sg endpoints"]
     fn live_forecast_current_nowcast_and_uv() {
         let weather = weather(1.3521, 103.8198).expect("live forecast");
@@ -598,6 +926,8 @@ mod tests {
         assert!(current.weather.temperature.is_some());
         let _ = rain_nowcast(1.3521, 103.8198, Utc::now()).expect("live nowcast");
         let _ = official_uv(1.3521, 103.8198).expect("live uv");
+        let frames = radar_frames(1.3521, 103.8198, "100km").expect("live radar");
+        assert!(!frames.is_empty() && !frames.has_forecast);
         let history = history_day(1.3521, 103.8198, "2026-12-16").expect("live history");
         assert!(history.is_some_and(|w| !w.weather.is_empty()));
     }

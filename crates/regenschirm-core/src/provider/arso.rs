@@ -625,6 +625,7 @@ pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
     Ok(RadarFrames {
         frames: vec![(timestamp, RadarFrameData::Overlay(overlay))],
         has_forecast: false,
+        quota: None,
     })
 }
 

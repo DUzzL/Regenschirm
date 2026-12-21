@@ -4,12 +4,13 @@
 //! feeds (ARSO, Ilmateenistus, DHMZ, ...).
 //!
 //! Parsing conventions:
-//! - this is not a general XML parser: no namespace resolution, CDATA,
-//!   comments or attribute parsing beyond the first open tag;
+//! - this is not a general XML parser: no namespace resolution, comments or
+//!   attribute parsing beyond the first open tag;
 //! - `blocks` finds non-nested `start..end` segments including delimiters;
 //! - `open_tag` tries the known prefixes `<cap:`, `<BsWfs:`, `<gml:`,
 //!   `<om:` and then unprefixed `<tag>`, with or without attributes;
-//! - `text`/`all` take raw text up to the next `<`, trim and unescape it;
+//! - `text`/`all` read plain text up to the next `<` (trimmed and unescaped)
+//!   or a `<![CDATA[...]]>` section verbatim (trimmed, not unescaped);
 //! - missing tags yield `None`/empty instead of failing the whole feed;
 //! - only known named entities plus numeric references are decoded, once.
 
@@ -88,13 +89,24 @@ fn open_tag(block: &str, tag: &str) -> Option<(usize, usize)> {
     None
 }
 
+/// Read one text value starting at `after`: either a `<![CDATA[...]]>` section
+/// (literal, no entity decoding) or plain text up to the next `<` (trimmed
+/// and unescaped). Returns the decoded text and the remaining input.
+fn read_value<'a>(after: &'a str) -> Option<(String, &'a str)> {
+    let trimmed = after.trim_start();
+    if let Some(cdata) = trimmed.strip_prefix("<![CDATA[") {
+        let end = cdata.find("]]>")?;
+        return Some((cdata[..end].trim().to_string(), &cdata[end + 3..]));
+    }
+    let end = after.find('<')?;
+    Some((unescape(after[..end].trim()), &after[end..]))
+}
+
 /// First text content of `tag` in `block`, taken up to the next `<`, then
-/// trimmed and unescaped.
+/// trimmed and unescaped (or unwrapped verbatim from `<![CDATA[...]]>`).
 pub(crate) fn text(block: &str, tag: &str) -> Option<String> {
     let (_, start) = open_tag(block, tag)?;
-    let rest = &block[start..];
-    let end = rest.find('<')?;
-    Some(unescape(rest[..end].trim()))
+    read_value(&block[start..]).map(|(value, _)| value)
 }
 
 /// Every text content of a repeated `tag` in `block`.
@@ -103,9 +115,9 @@ pub(crate) fn all(block: &str, tag: &str) -> Vec<String> {
     let mut rest = block;
     while let Some((_, start)) = open_tag(rest, tag) {
         let after = &rest[start..];
-        let Some(end) = after.find('<') else { break };
-        out.push(unescape(after[..end].trim()));
-        rest = &after[end..];
+        let Some((value, remaining)) = read_value(after) else { break };
+        out.push(value);
+        rest = remaining;
     }
     out
 }
@@ -148,5 +160,21 @@ mod tests {
         assert_eq!(unescape("C&#244;te &#x26; &#39;"), "Côte & '");
         assert_eq!(unescape("&amp;#244;"), "&#244;", "double-escaped text stays literal");
         assert_eq!(unescape("&#xD800; &#xZZ;"), "&#xD800; &#xZZ;", "invalid references stay literal");
+    }
+
+    #[test]
+    fn reads_cdata_verbatim_and_continues_with_repeated_tags() {
+        let xml = r#"<entry><title><![CDATA[Heavy <b>rain</b> & wind]]></title>
+            <cap:polygon><![CDATA[1,2 3,4 5,6]]></cap:polygon>
+            <cap:polygon>7,8 9,10</cap:polygon></entry>"#;
+        assert_eq!(text(xml, "title").as_deref(), Some("Heavy <b>rain</b> & wind"));
+        assert_eq!(
+            all(xml, "polygon"),
+            vec!["1,2 3,4 5,6".to_string(), "7,8 9,10".to_string()]
+        );
+        // Pretty-printed XML often puts a newline and spaces before CDATA.
+        let indented = "<entry>\n  <title>\n    <![CDATA[Strong &amp; <b>rain</b>]]>\n  </title>\n  <cap:polygon>  <![CDATA[1,2 3,4 5,6]]></cap:polygon></entry>";
+        assert_eq!(text(indented, "title").as_deref(), Some("Strong &amp; <b>rain</b>"));
+        assert_eq!(all(indented, "polygon"), vec!["1,2 3,4 5,6".to_string()]);
     }
 }

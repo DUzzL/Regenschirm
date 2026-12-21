@@ -114,18 +114,17 @@ pub fn sun_progress(
     if day_secs <= 0.0 {
         return None;
     }
-    let now_s = now.num_seconds_from_midnight() as f64;
     let sr_s = sunrise.num_seconds_from_midnight() as f64;
     let ss_s = sunset.num_seconds_from_midnight() as f64;
     if sr_s <= 0.0 || ss_s <= sr_s || ss_s >= 86_400.0 {
         return None;
     }
-    if now_s < sr_s {
-        Some((0.25 * (now_s / sr_s).clamp(0.0, 1.0), false))
-    } else if now_s <= ss_s {
-        Some((0.25 + 0.50 * ((now_s - sr_s) / (ss_s - sr_s)), true))
+    if now < sunrise {
+        Some((0.25 * (1.0 - (sunrise - now).num_seconds() as f64 / sr_s).clamp(0.0, 1.0), false))
+    } else if now <= sunset {
+        Some((0.25 + 0.50 * ((now - sunrise).num_seconds() as f64 / day_secs), true))
     } else {
-        Some((0.75 + 0.25 * ((now_s - ss_s) / (86_400.0 - ss_s)).clamp(0.0, 1.0), false))
+        Some((0.75 + 0.25 * ((now - sunset).num_seconds() as f64 / (86_400.0 - ss_s)).clamp(0.0, 1.0), false))
     }
 }
 
@@ -590,6 +589,17 @@ mod tests {
         let (p, day) = sun_progress(ts("21:00"), sr, ss).unwrap();
         assert!(!day);
         assert!((p - 0.875).abs() < 1e-6, "{p}");
+    }
+
+    #[test]
+    fn sun_progress_handles_dst_fall_back_morning() {
+        // 2026-10-25 00:30 CEST is 2026-10-24T23:30+01:00 in the post-switch sunrise offset.
+        let sr = DateTime::parse_from_rfc3339("2026-10-25T06:49:38+01:00").unwrap();
+        let ss = DateTime::parse_from_rfc3339("2026-10-25T16:50:24+01:00").unwrap();
+        let now = DateTime::parse_from_rfc3339("2026-10-24T23:30:00+01:00").unwrap();
+        let (p, day) = sun_progress(now, sr, ss).unwrap();
+        assert!(!day);
+        assert!(p < 0.25, "pre-sunrise position must stay left of sunrise: {p}");
     }
 
     #[test]

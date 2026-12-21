@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 const MAGIC: &[u8; 4] = b"GEO1";
 const VERSION: u16 = 1;
-const SECTION_COUNT: u16 = 4;
+const SECTION_COUNT: u16 = 5;
 const HEADER_LEN: usize = 8 + SECTION_COUNT as usize * 9;
 const SCALE: f64 = 100000.0;
 
@@ -26,6 +26,7 @@ fn main() -> Result<(), String> {
         geo_regions::eu_countries(),
         geo_regions::pl_divisions(),
         geo_regions::ie_counties(),
+        geo_regions::cap_countries(),
     ];
 
     let mut data = vec![0u8; HEADER_LEN];

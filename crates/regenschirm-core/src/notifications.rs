@@ -598,6 +598,7 @@ mod tests {
                 PollenKind::Birke,
                 pollen::PollenSeries { today: Some(today), tomorrow: None, dayafter: None },
             )],
+            source: None,
         }
     }
 

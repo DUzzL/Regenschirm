@@ -2,8 +2,8 @@
 //!
 //! Supplies automatic station observations (10-minute latest, hourly
 //! fallback), hourly station history and CAP weather warnings with polygons.
-//! Forecasts come from Open-Meteo for the full 10-day horizon and are credited
-//! separately.
+//! Forecasts come from `xmlweather.vedur.is` for the full 10-day horizon;
+//! Open-Meteo supplies only the shared fetch fallback.
 
 use crate::api::{
     Alert, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather, WeatherRecord,
@@ -214,12 +214,107 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     wind_only.ok_or_else(|| "no IMO observation data for nearby stations".to_string())
 }
 
-// ---- forecast: Open-Meteo ----
+// ---- forecast: xmlweather.vedur.is + Open-Meteo horizon ----
+
+const XML_FORECAST_URL: &str = "https://xmlweather.vedur.is/";
+
+/// Major Icelandic forecast station IDs for `xmlweather.vedur.is` (live-verified
+/// forecast stations from IMO's station list).
+const FORECAST_STATIONS: &[(&str, &str, f64, f64)] = &[
+    ("1", "Reykjavík", 64.1289, -21.9082),
+    ("3471", "Akureyri", 65.6961, -18.1113),
+    ("2644", "Ísafjörður", 66.06, -23.1847),
+    ("571", "Egilsstaðir", 65.283, -14.4025),
+    ("5544", "Höfn", 64.2691, -15.2135),
+    ("36049", "Vík", 63.4521, -19.0378),
+    ("990", "Keflavík", 63.9802, -22.5953),
+    ("6300", "Selfoss", 63.9355, -20.9707),
+];
+
+fn nearest_forecast_station(lat: f64, lon: f64) -> (&'static str, &'static str) {
+    FORECAST_STATIONS
+        .iter()
+        .map(|(id, name, la, lo)| (crate::pollen::distance_km(lat, lon, *la, *lo), *id, *name))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, id, name)| (id, name))
+        .unwrap_or(("1", "Reykjavík"))
+}
+
+fn vedur_icon(text: &str) -> (&'static str, &'static str) {
+    let l = text.to_ascii_lowercase();
+    if l.contains("thunder") {
+        ("thunderstorm", "thunderstorm")
+    } else if l.contains("snow") || l.contains("sleet") {
+        ("snow", "snow")
+    } else if l.contains("rain") || l.contains("shower") || l.contains("drizzle") {
+        ("rain", "rain")
+    } else if l.contains("fog") || l.contains("mist") {
+        ("fog", "fog")
+    } else if l.contains("clear") {
+        ("dry", "clear-day")
+    } else if l.contains("partly") || l.contains("scattered") {
+        ("dry", "partly-cloudy-day")
+    } else {
+        ("dry", "cloudy")
+    }
+}
+
+fn parse_vedur_xml(xml: &str, lat: f64, lon: f64) -> Vec<WeatherRecord> {
+    let mut out = Vec::new();
+    for block in crate::provider::xml::blocks(xml, "<forecast>", "</forecast>") {
+        let Some(ftime) = crate::provider::xml::text(block, "ftime") else { continue };
+        let iso = format!("{}Z", ftime.trim().replace(' ', "T"));
+        let ts = local_timestamp(&iso, lat, lon);
+        let temp = crate::provider::xml::f64(block, "T");
+        let wind_ms = crate::provider::xml::f64(block, "F");
+        let wx = crate::provider::xml::text(block, "W").unwrap_or_default();
+        let (cond, icon) = vedur_icon(&wx);
+        out.push(WeatherRecord {
+            timestamp: ts,
+            temperature: temp,
+            precipitation: None,
+            precipitation_probability: None,
+            relative_humidity: None,
+            condition: Some(cond.to_string()),
+            icon: Some(icon.to_string()),
+            solar: None,
+            sunshine: None,
+            wind_speed: wind_ms.map(|v| v * 3.6),
+            wind_direction: crate::provider::xml::text(block, "D")
+                .and_then(|d| crate::provider::nws::compass_deg_pub(&d)),
+            wind_gust_speed: None,
+        });
+    }
+    out
+}
 
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
-    let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
-    resp.hourly_open_meteo = true;
-    Ok(resp)
+    let (id, _name) = nearest_forecast_station(lat, lon);
+    let bytes = cached_get_bytes(
+        XML_FORECAST_URL,
+        &[
+            ("op_w", "xml".to_string()),
+            ("type", "forec".to_string()),
+            ("lang", "en".to_string()),
+            ("view", "xml".to_string()),
+            ("ids", id.to_string()),
+        ],
+        512 * 1024,
+        StdDuration::from_secs(1800),
+    )?;
+    let records = parse_vedur_xml(&String::from_utf8_lossy(&bytes), lat, lon);
+    if records.is_empty() {
+        return Err(format!("IMO xmlweather forecast for station {id} is empty"));
+    }
+    Ok(WeatherResponse {
+        weather: records,
+        daily: Vec::new(),
+        fallback: false,
+        days4_10_open_meteo: false,
+        hourly_open_meteo: false,
+        confidence: Vec::new(),
+        confidence_open_meteo: false,
+    })
 }
 
 // ---- hourly history ----
@@ -353,15 +448,6 @@ fn fetch_warnings() -> ApiResult<Vec<CapWarning>> {
     parse_active_warnings(&bytes)
 }
 
-fn severity_from_cap(raw: &str) -> &'static str {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "extreme" => "extreme",
-        "severe" => "severe",
-        "moderate" => "moderate",
-        _ => "minor",
-    }
-}
-
 fn local_cap_stamp(raw: &str, lat: f64, lon: f64) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -406,7 +492,7 @@ fn warning_alert(warning: &CapWarning, lat: f64, lon: f64) -> Alert {
     };
     Alert {
         id: crate::provider::fnv1a_id(&warning.identifier),
-        severity: Some(severity_from_cap(&warning.severity).to_string()),
+        severity: Some(super::meteoalarm::severity_from_cap(&warning.severity).to_string()),
         onset,
         expires,
         event_de: None,
@@ -496,7 +582,7 @@ fn warning_map_from_warnings(
         };
         if let Some(existing) = grouped.get_mut(&key) {
             existing.polygons.extend(polygons);
-            let severity = severity_from_cap(&warning.severity);
+            let severity = super::meteoalarm::severity_from_cap(&warning.severity);
             if crate::alerts::severity_rank(Some(severity))
                 > crate::alerts::severity_rank(Some(&existing.severity))
             {
@@ -506,7 +592,7 @@ fn warning_map_from_warnings(
             }
             continue;
         }
-        let severity = severity_from_cap(&warning.severity).to_string();
+        let severity = super::meteoalarm::severity_from_cap(&warning.severity).to_string();
         let (r, g, b) = crate::alerts::severity_color(Some(&severity));
         let event = if !warning.event_en.trim().is_empty() {
             warning.event_en.trim().to_string()
@@ -659,12 +745,22 @@ mod tests {
     }
 
     #[test]
+    fn parses_vedur_xml_forecast() {
+        let xml = r#"<forecasts><station id="1"><forecast><ftime>2026-12-21 10:00:00</ftime><F>6</F><D>NNE</D><T>2</T><W>Light rain</W></forecast></station></forecasts>"#;
+        let recs = parse_vedur_xml(xml, 64.15, -21.94);
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0].temperature, Some(2.0));
+        assert_eq!(recs[0].icon.as_deref(), Some("rain"));
+        assert_eq!(recs[0].wind_direction, Some(22.5));
+    }
+
+    #[test]
     #[ignore = "network: live IMO endpoints"]
     fn live_current_forecast_history_and_alerts() {
         let current = current_weather(64.1466, -21.9426).expect("live current");
         assert!(current.weather.temperature.is_some());
         let weather = weather(64.1466, -21.9426).expect("live forecast");
-        assert!(weather.hourly_open_meteo);
+        assert!(!weather.hourly_open_meteo && !weather.weather.is_empty());
         let history = history_day(64.1466, -21.9426, "2026-12-16").expect("live history");
         assert!(history.is_some_and(|w| !w.weather.is_empty()));
         let alerts = alerts(64.1466, -21.9426).expect("live alerts");

@@ -770,7 +770,7 @@ pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
     // Sort by parsed instant: local RFC3339 strings break lexical order across
     // the DST fall-back hour.
     frames.sort_by_key(|(ts, _)| crate::api::parse_ts(ts).map(|t| t.timestamp()));
-    Ok(RadarFrames { frames, has_forecast })
+    Ok(RadarFrames { frames, has_forecast, quota: None })
 }
 
 pub fn rain_nowcast(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<Option<Nowcast>> {

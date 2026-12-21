@@ -661,7 +661,7 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
     if frames.is_empty() {
         return Err("ECCC radar unavailable".into());
     }
-    Ok(RadarFrames { frames, has_forecast: true })
+    Ok(RadarFrames { frames, has_forecast: true, quota: None })
 }
 
 /// Rain within the next hour from the radar's extrapolated frames.

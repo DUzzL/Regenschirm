@@ -292,6 +292,8 @@ pub struct FfiDashboardSnapshot {
     pub outlook_extended: bool,
     /// One-line comparison of today's forecast with the 1991–2020 normal.
     pub climate_line: Option<String>,
+    /// Shared radar-quota note (KNMI anonymous WMS), when radar reported one.
+    pub radar_quota_note: Option<String>,
     pub briefing: Option<FfiBriefing>,
     pub hourly: Vec<FfiHourlyRecord>,
     pub daily: Vec<FfiDailyRow>,

@@ -59,6 +59,7 @@ private val pollenKinds = listOf(
     "Ambrosia" to "Ragweed",
     "Buche" to "Beech",
     "Eiche" to "Oak",
+    "Olive" to "Olive",
 )
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -1714,3 +1714,18 @@ msgstr "Den nærmeste NOAA NWPS-målestation, vises kun mens den rapporterer en 
 
 msgid "The nearest river gauge, shown only while an official flood warning or high-water threshold applies in your area. The value is the water level at the gauge, not a forecast."
 msgstr "Den nærmeste målestation, vises kun mens en officiel oversvømmelsesadvarsel eller højvandstærskel gælder i dit område. Værdien er vandstanden ved målestationen, ikke en prognose."
+
+msgid "Olive"
+msgstr "Oliven"
+
+msgid "Radar quota: {remaining} of {limit} left (shared, resets {reset} UTC)"
+msgstr "Radarkvote: {remaining} af {limit} tilbage (delt, nulstilles {reset} UTC)"
+
+msgid "Radar quota exhausted (shared, resets {reset} UTC)"
+msgstr "Radarkvoten er opbrugt (delt, nulstilles {reset} UTC)"
+
+msgid "Pollenrapporten (Naturhistoriska riksmuseet) publishes daily pollen levels for Sweden. The tile maps the reported level; it is an orientation, not a medical diagnosis."
+msgstr "Pollenrapporten (Naturhistoriska riksmuseet) offentliggør daglige pollenmængder for Sverige. Flisen mapper det rapporterede niveau; det er en orientering, ikke en medicinsk diagnose."
+
+msgid "The Open-Meteo / CAMS pollen forecast shows daily concentrations of six pollen types across Europe. The tile maps the concentration to a load class; it is an orientation, not a medical diagnosis."
+msgstr "Open-Meteo / CAMS pollenprognose viser daglige koncentrationer af seks pollentyper i Europa. Flisen mapper koncentrationen til en belastningsklasse; det er en orientering, ikke en medicinsk diagnose."

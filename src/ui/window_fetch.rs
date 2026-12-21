@@ -548,7 +548,7 @@ impl Ctx {
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || {
-                let resp = air::fetch(lat, lon)?;
+                let resp = crate::provider::air_quality(lat, lon)?;
                 Ok::<_, String>(resp)
             }).await;
             c.fetch_gen.finish(&c.fetch_gen.air_flying, generation);
@@ -759,6 +759,7 @@ impl Ctx {
                                 (ts, data)
                             }).collect(),
                             has_forecast: frames.has_forecast,
+                            quota: frames.quota,
                         }
                     } else {
                         regenschirm_core::radar::RadarFrames::default()
@@ -785,7 +786,9 @@ impl Ctx {
                         };
                         c.set_rain(nc.as_ref(), &units);
                         if caps.radar {
+                            let quota_note = frames.quota.map(radar::format_quota_note);
                             c.map.update(frames.frames);
+                            c.map.set_quota_note(quota_note);
                         }
                         c.render_current();
                     }
@@ -866,6 +869,7 @@ impl Ctx {
                     };
                     c.set_rain(nc.as_ref(), &units);
                     c.map.update(frames.into_iter().map(|(t, g)| (t, radar::RadarFrameData::Grid(g))).collect());
+                    c.map.set_quota_note(None);
                     c.render_current();
                 }
             });
@@ -907,6 +911,7 @@ impl Ctx {
                     };
                     c.set_rain(nc.as_ref(), &units);
                     c.map.update(frames.into_iter().map(|(t, g)| (t, radar::RadarFrameData::Grid(g))).collect());
+                    c.map.set_quota_note(None);
                     c.render_current();
                 }
                 // Keep the last good frames and retry on the normal TTL instead
@@ -1002,7 +1007,14 @@ impl Ctx {
         let now = chrono::Utc::now();
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
-            let res = gio::spawn_blocking(move || regenschirm_core::provider::warning_map(lat, lon, now)).await;
+            let res = gio::spawn_blocking(move || {
+                regenschirm_core::provider::warning_map_cached(
+                    crate::cache::instance(),
+                    lat,
+                    lon,
+                    now,
+                )
+            }).await;
             c.fetch_gen.finish(&c.fetch_gen.warning_map_flying, generation);
             if c.fetch_gen.warning_map.get() != generation { return; }
             match res {

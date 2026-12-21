@@ -35,6 +35,13 @@ pub enum ProviderId {
     Ilmateenistus,
     Anm,
     Dpc,
+    Jma,
+    HungaroMet,
+    Knmi,
+    Ipma,
+    Lvgmc,
+    Bmkg,
+    Ims,
     OpenMeteo,
 }
 
@@ -65,6 +72,13 @@ impl ProviderId {
             Self::Ilmateenistus => "ilmateenistus",
             Self::Anm => "anm",
             Self::Dpc => "dpc",
+            Self::Jma => "jma",
+            Self::HungaroMet => "hungaromet",
+            Self::Knmi => "knmi",
+            Self::Ipma => "ipma",
+            Self::Lvgmc => "lvgmc",
+            Self::Bmkg => "bmkg",
+            Self::Ims => "ims",
             Self::OpenMeteo => "openmeteo",
         }
     }
@@ -95,6 +109,13 @@ impl ProviderId {
             Self::Ilmateenistus => "Estonian Environment Agency (Ilmateenistus)",
             Self::Anm => "Administrația Națională de Meteorologie (ANM)",
             Self::Dpc => "Protezione Civile — Radar-DPC",
+            Self::Jma => "Japan Meteorological Agency (JMA)",
+            Self::HungaroMet => "Hungarian Meteorological Service (HungaroMet)",
+            Self::Knmi => "KNMI",
+            Self::Ipma => "IPMA (Portugal)",
+            Self::Lvgmc => "LVĢMC (Latvia)",
+            Self::Bmkg => "BMKG (Indonesia)",
+            Self::Ims => "Israel Meteorological Service (IMS)",
             Self::OpenMeteo => "Open-Meteo",
         }
     }

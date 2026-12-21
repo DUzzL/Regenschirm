@@ -43,7 +43,7 @@ pub fn attribution(id: ProviderId) -> Vec<(&'static str, &'static str)> {
         ProviderId::Lhmt => vec![("LHMT / Meteo.lt (CC BY-SA 4.0)", "https://www.meteo.lt")],
         ProviderId::MeteoLux => vec![("MeteoLux / ANA (CC0)", "https://metapi.ana.lu")],
         ProviderId::Hko => vec![("Hong Kong Observatory (DATA.GOV.HK)", "https://data.gov.hk")],
-        ProviderId::Nea => vec![("NEA / MSS (Open Data)", "https://data.gov.sg")],
+        ProviderId::Nea => vec![("NEA / MSS (Singapore Open Data Licence)", "https://data.gov.sg")],
         ProviderId::Chmi => vec![("ČHMÚ (CC BY 4.0)", "https://opendata.chmi.cz")],
         ProviderId::Dhmz => vec![("DHMZ (Open Licence Croatia)", "https://meteo.hr")],
         ProviderId::Arso => vec![("ARSO (CC BY 4.0)", "https://meteo.arso.gov.si")],
@@ -60,6 +60,25 @@ pub fn attribution(id: ProviderId) -> Vec<(&'static str, &'static str)> {
         ProviderId::Dpc => vec![(
             "Protezione Civile — Radar-DPC (CC BY-SA 4.0)",
             "https://radar.protezionecivile.it",
+        )],
+        ProviderId::Jma => vec![(
+            "Japan Meteorological Agency (JMA)",
+            "https://www.jma.go.jp",
+        )],
+        ProviderId::HungaroMet => vec![(
+            "Hungarian Meteorological Service (HungaroMet) (CC BY 4.0)",
+            "https://odp.met.hu",
+        )],
+        ProviderId::Knmi => vec![("KNMI (CC BY 4.0)", "https://www.knmi.nl")],
+        ProviderId::Ipma => vec![(
+            "IPMA (Portugal, non-commercial attribution)",
+            "https://api.ipma.pt",
+        )],
+        ProviderId::Lvgmc => vec![("LVĢMC / data.gov.lv (CC0-1.0)", "https://data.gov.lv")],
+        ProviderId::Bmkg => vec![("BMKG (Data Terbuka)", "https://data.bmkg.go.id")],
+        ProviderId::Ims => vec![(
+            "Israel Meteorological Service (IMS)",
+            "https://ims.gov.il/en/termOfuse",
         )],
     }
 }
@@ -102,6 +121,9 @@ pub struct UsedSources {
     /// Attribution pair for the flood service that produced the shown river
     /// gauge (None when no gauge is shown).
     pub flood_source: Option<(&'static str, &'static str)>,
+    /// Attribution pair for a national CAP v1.2 warning feed used instead of
+    /// MeteoAlarm at this place (None for MeteoAlarm places or no alerts).
+    pub alert_source: Option<(&'static str, &'static str)>,
     /// The forecast came from Open-Meteo (MeteoSwiss hourly chart, all IMGW
     /// forecasts).
     pub hourly_open_meteo: bool,
@@ -111,6 +133,17 @@ pub struct UsedSources {
     pub confidence: bool,
     /// The 1991–2020 climate normals came from the Open-Meteo archive.
     pub climate: bool,
+    /// A pollen report was loaded for the active place.
+    pub pollen: bool,
+    /// That pollen report came from the Open-Meteo / CAMS fallback.
+    pub pollen_open_meteo: bool,
+}
+
+/// Attribution for a national CAP v1.2 warning feed at `(lat, lon)`, or None
+/// where warnings use MeteoAlarm or no warning feed exists.
+pub fn alert_attribution_for(lat: f64, lon: f64) -> Option<(&'static str, &'static str)> {
+    let iso = crate::provider::geo::country_code(lat, lon)?;
+    super::cap_feed::attribution_for_iso(iso)
 }
 
 /// Shared Open-Meteo credit pair; `with_cams` labels air-quality data.
@@ -147,6 +180,12 @@ pub fn active_attribution(
         }
         ProviderId::Smhi => {
             out.push(("SMHI (CC BY 4.0)", "https://opendata.smhi.se"));
+            if used.pollen && !used.pollen_open_meteo {
+                out.push((
+                    "Pollenrapporten / NRM (CC BY-SA 4.0)",
+                    "https://api.pollenrapporten.se",
+                ));
+            }
             if used.alerts && !used.civil_failed {
                 out.push(("Sveriges Radio / Krisinformation (VMA)", "https://vmaapi.sr.se"));
             }
@@ -228,14 +267,58 @@ pub fn active_attribution(
                 "Protezione Civile — Radar-DPC (CC BY-SA 4.0)",
                 "https://radar.protezionecivile.it",
             ));
+            out.push(("Servizio Meteo AM", "https://www.meteoam.it/it/condizioni-utilizzo"));
+            if used.alerts {
+                out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
+            }
+        }
+        ProviderId::Lvgmc => {
+            out.push(("LVĢMC / data.gov.lv (CC0-1.0)", "https://data.gov.lv"));
+            if used.alerts {
+                out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
+            }
+        }
+        ProviderId::Ipma => {
+            out.push((
+                "IPMA (Portugal, non-commercial attribution)",
+                "https://api.ipma.pt",
+            ));
+            if used.alerts {
+                out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
+            }
+        }
+        ProviderId::Ims => {
+            out.push((
+                "Israel Meteorological Service (IMS)",
+                "https://ims.gov.il/en/termOfuse",
+            ));
+            if used.alerts {
+                out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
+            }
+        }
+        ProviderId::HungaroMet => {
+            out.push((
+                "Hungarian Meteorological Service (HungaroMet) (CC BY 4.0)",
+                "https://odp.met.hu",
+            ));
+            if used.alerts {
+                out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
+            }
+        }
+        ProviderId::Knmi => {
+            out.push(("KNMI (CC BY 4.0)", "https://www.knmi.nl"));
             if used.alerts {
                 out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
             }
         }
         ProviderId::OpenMeteo => {
-            out.push(open_meteo_attribution(used.air));
+            out.push(open_meteo_attribution(used.air || used.pollen_open_meteo));
             if used.alerts {
-                out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
+                if let Some((name, url)) = used.alert_source {
+                    out.push((name, url));
+                } else {
+                    out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
+                }
             }
         }
         other => out.extend(attribution(other)),
@@ -247,9 +330,10 @@ pub fn active_attribution(
             || used.horizon_extend
             || used.hourly_open_meteo
             || used.confidence
-            || used.climate)
+            || used.climate
+            || used.pollen_open_meteo)
     {
-        out.push(open_meteo_attribution(used.air));
+        out.push(open_meteo_attribution(used.air || used.pollen_open_meteo));
     }
     if used.aurora {
         out.push(("NOAA SWPC (public domain)", "https://www.swpc.noaa.gov"));

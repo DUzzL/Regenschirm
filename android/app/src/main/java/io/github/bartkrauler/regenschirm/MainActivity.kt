@@ -404,6 +404,7 @@ private fun RegenschirmApp(
                                     hasWarnings = snapshot.capabilities.warningMap,
                                     hasSatellite = snapshot.capabilities.mapLayers,
                                     radarVersion = state.radarVersion,
+                                    quotaNote = snapshot.radarQuotaNote,
                                     focusToken = radarFocusToken,
                                     dataVersion = state.dataVersion,
                                     tr = viewModel::tr,

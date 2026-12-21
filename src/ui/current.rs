@@ -327,6 +327,9 @@ impl CurrentSection {
                 dew_point: (kind == MetricKind::Humidity).then_some(w.dew_point).flatten(),
                 sun: (kind == MetricKind::Sun).then(|| sun_resp.cloned()).flatten(),
                 air: (kind == MetricKind::AirQuality).then(|| air.map(|a| a.current.clone())).flatten(),
+                air_source: (kind == MetricKind::AirQuality)
+                    .then(|| air.and_then(|a| a.source.clone()))
+                    .flatten(),
                 pressure: pressure.cloned(),
                 pollen: pollen_report.cloned(),
                 solar_wm2: (kind == MetricKind::Sunshine).then_some(solar_wm2).flatten(),
@@ -971,6 +974,7 @@ fn moon_detail(parts: &MoonParts, settings: &Settings) -> MetricDetail {
         dew_point: None,
         sun: None,
         air: None,
+        air_source: None,
         pressure: None,
         pollen: None,
         solar_wm2: None,

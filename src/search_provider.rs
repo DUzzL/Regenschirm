@@ -735,7 +735,7 @@ fn build_snapshot(
         })
         .unwrap_or_default();
 
-    let sun = regenschirm_core::sun::compute(lat, lon, local_date, offset);
+    let sun = regenschirm_core::sun::compute_at(lat, lon, now);
     let uv_current = inputs
         .air
         .as_ref()
@@ -1090,7 +1090,7 @@ fn fetch_snapshot(lat: f64, lon: f64, place: &str) -> Result<String, String> {
                 lat,
                 lon,
                 regenschirm_core::ttl::AIR_TTL_SECS,
-                || regenschirm_core::air::fetch(lat, lon),
+                || regenschirm_core::provider::air_quality(lat, lon),
             )
         },
         SnapshotPart::Air,
@@ -1685,6 +1685,7 @@ mod tests {
                     },
                 ),
             ],
+            source: None,
         };
         let inputs = SnapshotInputs {
             current: Some(current),

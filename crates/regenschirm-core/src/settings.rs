@@ -139,9 +139,10 @@ impl AppSettings {
         } else {
             self.pollen_filter.push(key.to_string());
         }
-        const ORDER: [PollenKind; 8] = [
+        const ORDER: [PollenKind; 11] = [
             PollenKind::Hasel, PollenKind::Erle, PollenKind::Esche, PollenKind::Birke,
             PollenKind::Graeser, PollenKind::Roggen, PollenKind::Beifuss, PollenKind::Ambrosia,
+            PollenKind::Buche, PollenKind::Eiche, PollenKind::Olive,
         ];
         self.pollen_filter.sort_by_key(|k| {
             ORDER.iter().position(|p| p.as_key() == k).unwrap_or(usize::MAX)

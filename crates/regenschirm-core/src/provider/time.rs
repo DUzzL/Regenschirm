@@ -11,7 +11,7 @@
 //! Shortcuts are marked `shortcut:` where a longitude band approximates a
 //! real timezone; upgrade to bundled tz data if exact regional zones matter.
 
-use super::{geo, meteoalarm, resolve, ProviderId};
+use super::{cap_feed, geo, meteoalarm, resolve, ProviderId};
 use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Timelike, Utc, Weekday};
 
 /// German places use German local time regardless of the device time zone:
@@ -53,6 +53,10 @@ pub fn place_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
             if let Some(iso) = geo::country_code(lat, lon) {
                 if meteoalarm::feed_slug(iso).is_some() {
                     return meteoalarm::country_offset(iso, lon, utc);
+                }
+                if let Some(minutes) = cap_feed::fixed_offset_minutes(iso, lon) {
+                    return FixedOffset::east_opt(minutes * 60)
+                        .unwrap_or_else(|| FixedOffset::east_opt(0).expect("UTC"));
                 }
             }
             // shortcut: non-European Open-Meteo places use rounded longitude
@@ -111,6 +115,25 @@ pub(crate) fn is_eu_dst(utc: DateTime<Utc>) -> bool {
     utc >= start && utc < end
 }
 
+/// Israeli summer time: Friday before the last Sunday in March 02:00 IST
+/// (00:00 UTC) to the Saturday before the last Sunday in October 02:00 IDT
+/// (23:00 UTC). Differs from the EU rule by 2 days in March and 2 hours in
+/// October.
+pub(crate) fn is_israel_dst(utc: DateTime<Utc>) -> bool {
+    let year = utc.year();
+    let start = last_weekday_of_month(year, 3, Weekday::Sun)
+        .checked_sub_signed(Duration::days(2))
+        .and_then(|day| day.and_hms_opt(0, 0, 0))
+        .expect("Israel DST start")
+        .and_utc();
+    let end = last_weekday_of_month(year, 10, Weekday::Sun)
+        .checked_sub_signed(Duration::days(1))
+        .and_then(|day| day.and_hms_opt(23, 0, 0))
+        .expect("Israel DST end")
+        .and_utc();
+    utc >= start && utc < end
+}
+
 /// North American summer time: 2nd Sunday in March to 1st Sunday in
 /// November. `std_minutes` is the standard offset (negative west of UTC);
 /// switch times are defined in local standard time, hence the subtraction.
@@ -144,9 +167,21 @@ pub(crate) fn local_offset(id: ProviderId, _lat: f64, lon: f64, utc: DateTime<Ut
         }
         ProviderId::GeoSphere | ProviderId::Smhi | ProviderId::MetNo | ProviderId::MeteoSwiss
         | ProviderId::Imgw | ProviderId::MeteoLux | ProviderId::Chmi | ProviderId::Dhmz
-        | ProviderId::Arso | ProviderId::Rmi | ProviderId::Dpc => {
+        | ProviderId::Arso | ProviderId::Rmi | ProviderId::Dpc | ProviderId::HungaroMet
+        | ProviderId::Knmi => {
             zone_minutes(60, is_eu_dst(utc))
         }
+        ProviderId::Jma => zone_minutes(540, false),
+        // shortcut: the Azores/mainland split is approximated at 25°W;
+        // both follow EU DST. upgrade if other Portuguese islands are added.
+        ProviderId::Ipma if lon < -25.0 => zone_minutes(-60, is_eu_dst(utc)),
+        ProviderId::Ipma => zone_minutes(0, is_eu_dst(utc)),
+        ProviderId::Lvgmc => zone_minutes(120, is_eu_dst(utc)),
+        ProviderId::Ims => zone_minutes(120, is_israel_dst(utc)),
+        ProviderId::Bmkg => zone_minutes(
+            cap_feed::fixed_offset_minutes("ID", lon).unwrap_or(420),
+            false,
+        ),
         ProviderId::Lhmt | ProviderId::Ilmateenistus | ProviderId::Anm => {
             zone_minutes(120, is_eu_dst(utc))
         }
@@ -155,6 +190,7 @@ pub(crate) fn local_offset(id: ProviderId, _lat: f64, lon: f64, utc: DateTime<Ut
         ProviderId::MetEireann => zone_minutes(0, is_eu_dst(utc)),
         // shortcut: Greenland (Nuuk) stays at UTC-2 all year; east/north
         // Greenland uses other zones. upgrade to tz data if needed.
+        ProviderId::Dmi if lon > -10.0 && lon < -5.0 && _lat > 60.0 => zone_minutes(0, is_eu_dst(utc)),
         ProviderId::Dmi if lon <= -10.0 => zone_minutes(-120, false),
         ProviderId::Dmi => zone_minutes(60, is_eu_dst(utc)),
         ProviderId::Fmi => zone_minutes(120, is_eu_dst(utc)),
@@ -176,12 +212,23 @@ pub(crate) fn local_offset(id: ProviderId, _lat: f64, lon: f64, utc: DateTime<Ut
         }
         // Outlying US zones first, then approximate CONUS bands by longitude.
         ProviderId::Nws => {
-            if _lat < 20.0 && lon > -70.0 {
+            // Guam / Northern Mariana Islands use UTC+10; the `_lat < 25.0`
+            // guard keeps the western Aleutians (52°N, 172°E) out of Guam time.
+            if _lat < 25.0 && lon > 140.0 {
+                zone_minutes(600, false) // Guam / Northern Mariana Islands (ChST)
+            } else if _lat < 20.0 && lon > -70.0 {
                 zone_minutes(-240, false) // Puerto Rico / USVI
             } else if _lat < 24.0 && lon < -150.0 {
                 zone_minutes(-600, false) // Hawaii
-            } else if _lat > 51.0 && lon < -130.0 {
-                zone_minutes(-540, is_na_dst(utc, -540)) // Alaska
+            } else if _lat > 51.0 && (lon < -130.0 || lon > 140.0) {
+                // Alaska incl. the Aleutians across the antimeridian: west of
+                // 169°W (or east of 140°E) uses Hawaii-Aleutian time (UTC-10
+                // standard, UTC-9 with DST).
+                if lon > 140.0 || lon < -169.0 {
+                    zone_minutes(-600, is_na_dst(utc, -600))
+                } else {
+                    zone_minutes(-540, is_na_dst(utc, -540))
+                }
             } else if lon > -85.0 {
                 zone_minutes(-300, is_na_dst(utc, -300))
             } else if lon > -102.0 {

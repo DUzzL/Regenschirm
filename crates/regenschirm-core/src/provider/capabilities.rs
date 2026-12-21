@@ -19,7 +19,7 @@
 //! Keep this matrix in sync with `fetch.rs` routing and `attribution.rs`;
 //! `provider/tests.rs` asserts the key provider combinations.
 
-use super::{geo, meteoalarm, resolve, ProviderId};
+use super::{cap_feed, geo, meteoalarm, resolve, ProviderId};
 
 /// Feature flags for one provider at one location.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,12 +100,14 @@ impl Capabilities {
 pub fn capabilities_for(lat: f64, lon: f64) -> Capabilities {
     let id = resolve(lat, lon);
     let mut caps = capabilities(id);
-    // MeteoAlarm fills the warning gap only where that country has a feed
-    // (Denmark yes, Greenland no; the Open-Meteo fallback only in Europe).
+    // MeteoAlarm / national CAP feeds fill the warning gap only where that
+    // country has a feed (Denmark yes, Greenland no; the Open-Meteo fallback
+    // uses MeteoAlarm in Europe and ClimWeb/ONM CAP feeds in 25 African countries).
     if matches!(id, ProviderId::Dmi | ProviderId::OpenMeteo) {
-        let has_feed = geo::country_code(lat, lon)
-            .and_then(meteoalarm::feed_slug)
-            .is_some();
+        let iso = geo::country_code(lat, lon);
+        let has_meteoalarm = iso.and_then(meteoalarm::feed_slug).is_some();
+        let has_cap = id == ProviderId::OpenMeteo && iso.is_some_and(cap_feed::has_feed);
+        let has_feed = has_meteoalarm || has_cap;
         caps.warnings = has_feed;
         caps.warning_map = has_feed;
     }
@@ -115,6 +117,11 @@ pub fn capabilities_for(lat: f64, lon: f64) -> Capabilities {
         && matches!(geo::country_code(lat, lon), Some("GB") | Some("FR"))
     {
         caps.flood = true;
+    }
+    // Pollen fallback: Open-Meteo / CAMS covers Europe where no national
+    // pollen service exists.
+    if !caps.pollen && crate::pollen::is_europe_pollen_point(lat, lon) {
+        caps.pollen = true;
     }
     caps
 }
@@ -154,7 +161,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             rain_nowcast: false, warnings: true,
             warning_map: true, civil_alerts: true, storms: false,
             lightning_map: false,
-            history: false, report: false, pollen: false, biowetter: false,
+            history: false, report: false, pollen: true, biowetter: false,
             fire_danger: true, map_layers: false, flood: false, horizon_extend: false,
         },
         ProviderId::Nws => Capabilities {
@@ -246,7 +253,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
         },
         ProviderId::Nea => Capabilities {
-            station: true, forecast_days: 10, radar: false,
+            station: true, forecast_days: 10, radar: true,
             rain_nowcast: true, warnings: false,
             warning_map: false, civil_alerts: false, storms: false,
             lightning_map: false,
@@ -294,8 +301,8 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
         },
         ProviderId::Ilmateenistus => Capabilities {
-            station: true, forecast_days: 10, radar: false,
-            rain_nowcast: false, warnings: true,
+            station: true, forecast_days: 10, radar: true,
+            rain_nowcast: true, warnings: true,
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: false, report: true, pollen: false, biowetter: false,
@@ -310,7 +317,63 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
         },
         ProviderId::Dpc => Capabilities {
+            station: true, forecast_days: 5, radar: true,
+            rain_nowcast: false, warnings: true,
+            warning_map: true, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: true, report: false, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+        },
+        ProviderId::Jma => Capabilities {
+            station: true, forecast_days: 8, radar: true,
+            rain_nowcast: true, warnings: true,
+            warning_map: false, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: true, report: true, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+        },
+        ProviderId::HungaroMet => Capabilities {
             station: false, forecast_days: 10, radar: true,
+            rain_nowcast: false, warnings: true,
+            warning_map: true, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: true, report: false, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+        },
+        ProviderId::Knmi => Capabilities {
+            station: false, forecast_days: 10, radar: true,
+            rain_nowcast: false, warnings: true,
+            warning_map: true, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: true, report: false, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+        },
+        ProviderId::Ipma => Capabilities {
+            station: true, forecast_days: 10, radar: false,
+            rain_nowcast: false, warnings: true,
+            warning_map: true, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: true, report: false, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+        },
+        ProviderId::Lvgmc => Capabilities {
+            station: true, forecast_days: 8, radar: false,
+            rain_nowcast: false, warnings: true,
+            warning_map: true, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: true, report: false, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+        },
+        ProviderId::Bmkg => Capabilities {
+            station: false, forecast_days: 3, radar: false,
+            rain_nowcast: false, warnings: true,
+            warning_map: true, civil_alerts: false, storms: false,
+            lightning_map: false,
+            history: true, report: false, pollen: false, biowetter: false,
+            fire_danger: false, map_layers: false, flood: false, horizon_extend: true,
+        },
+        ProviderId::Ims => Capabilities {
+            station: false, forecast_days: 7, radar: false,
             rain_nowcast: false, warnings: true,
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,

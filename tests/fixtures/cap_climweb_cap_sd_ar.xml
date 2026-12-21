@@ -1,0 +1,26 @@
+<?xml version='1.0' encoding='utf-8'?>
+<cap:alert xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <cap:identifier>urn:oid:sd-alert-1</cap:identifier>
+  <cap:sender>sudanmetauthority@gmail.com</cap:sender>
+  <cap:sent>2026-12-14T10:26:00+02:00</cap:sent>
+  <cap:status>Actual</cap:status>
+  <cap:msgType>Alert</cap:msgType>
+  <cap:scope>Public</cap:scope>
+  <cap:info>
+    <cap:language>ar</cap:language>
+    <cap:event>موجة باردة</cap:event>
+    <cap:urgency>Expected</cap:urgency>
+    <cap:severity>Severe</cap:severity>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:onset>2026-12-14T20:00:00+02:00</cap:onset>
+    <cap:expires>2026-12-19T21:00:00+02:00</cap:expires>
+    <cap:senderName>Sudan Meteorological Authority</cap:senderName>
+    <cap:headline>انذار من انخفاض ملحوظ في درجات الحرارة</cap:headline>
+    <cap:description>انخفاض ملحوظ في درجات الحرارة يصاحب جبهة هوائية باردة.</cap:description>
+    <cap:instruction>خذ الاحتياطات اللازمة وارتد الملابس الدافئة.</cap:instruction>
+    <cap:area>
+      <cap:areaDesc>الخرطوم</cap:areaDesc>
+      <cap:polygon>15.0,32.0 15.0,33.2 16.0,33.2 16.0,32.0 15.0,32.0</cap:polygon>
+    </cap:area>
+  </cap:info>
+</cap:alert>

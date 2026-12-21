@@ -1,0 +1,68 @@
+<?xml version="1.0" ?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+  <identifier>urn:oid:2.49.0.1.12.0.2026.12.21.5.6.38.174923</identifier>
+  <sender>communication@meteo.dz</sender>
+  <sent>2026-12-21T05:06:38+00:00</sent>
+  <status>Actual</status>
+  <msgType>Alert</msgType>
+  <scope>Public</scope>
+  <info>
+    <language>fr-FR</language>
+    <category>Met</category>
+    <event>PLUIE</event>
+    <urgency>Immediate</urgency>
+    <severity>Moderate</severity>
+    <certainty>Observed</certainty>
+    <effective>2026-12-21T05:06:38+00:00</effective>
+    <onset>2026-12-21T06:00:00+00:00</onset>
+    <expires>2026-12-21T09:00:00+00:00</expires>
+    <senderName>Office National de la Météorologie - Algérie</senderName>
+    <headline>Avertissement de PLUIE Modéré pour la wilaya : Alger</headline>
+    <description>Averses de pluies pouvant provoquer des accumulations d'eau localisées.</description>
+    <instruction>Faites preuve de prudence. Évitez les zones sensibles aux inondations.</instruction>
+    <web>https://www.meteo.dz/</web>
+    <area>
+      <areaDesc>Alger</areaDesc>
+      <polygon>36.6,2.8 36.6,3.3 36.9,3.3 36.9,2.8 36.6,2.8</polygon>
+    </area>
+  </info>
+  <info>
+    <language>en-US</language>
+    <category>Met</category>
+    <event>RAIN</event>
+    <urgency>Immediate</urgency>
+    <severity>Moderate</severity>
+    <certainty>Observed</certainty>
+    <effective>2026-12-21T05:06:38+00:00</effective>
+    <onset>2026-12-21T06:00:00+00:00</onset>
+    <expires>2026-12-21T09:00:00+00:00</expires>
+    <senderName>National Meteorological Office - Algeria</senderName>
+    <headline>Moderate RAIN warning for the wilaya: Algiers</headline>
+    <description>Rain showers that may cause localized water accumulation.</description>
+    <instruction>Be cautious. Avoid flood-prone areas.</instruction>
+    <web>https://www.meteo.dz/</web>
+    <area>
+      <areaDesc>Algiers</areaDesc>
+      <polygon>36.6,2.8 36.6,3.3 36.9,3.3 36.9,2.8 36.6,2.8</polygon>
+    </area>
+  </info>
+  <info>
+    <language>ar-AR</language>
+    <category>Met</category>
+    <event>أمطار</event>
+    <urgency>Immediate</urgency>
+    <severity>Moderate</severity>
+    <certainty>Observed</certainty>
+    <effective>2026-12-21T05:06:38+00:00</effective>
+    <onset>2026-12-21T06:00:00+00:00</onset>
+    <expires>2026-12-21T09:00:00+00:00</expires>
+    <senderName>الديوان الوطني للأرصاد الجوية</senderName>
+    <headline>تحذير من أمطار معتدلة لولاية الجزائر</headline>
+    <description>زخات مطرية قد تسبب تجمعات مائية محلية.</description>
+    <instruction>توخ الحذر وابتعد عن المناطق المعرضة للفيضانات.</instruction>
+    <area>
+      <areaDesc>الجزائر</areaDesc>
+      <polygon>36.6,2.8 36.6,3.3 36.9,3.3 36.9,2.8 36.6,2.8</polygon>
+    </area>
+  </info>
+</alert>

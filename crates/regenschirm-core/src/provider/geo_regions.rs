@@ -4,12 +4,13 @@
 //! `examples/check_geo_regions.rs`, which also verifies that re-encoding
 //! reproduces `geo_regions.bin` byte for byte. Do not edit the binary by hand.
 //!
-//! Four sections are compiled in and decoded lazily once per process:
+//! Five sections are compiled in and decoded lazily once per process:
 //! - `COUNTRIES`: provider routing rings used by `geo::resolve`;
 //! - `EU_COUNTRIES`: coarser European rings for MeteoAlarm/flood country
 //!   lookup;
 //! - `PL_DIVISIONS`: Polish voivodeships for IMGW warning maps;
-//! - `IE_COUNTIES`: Irish counties for Met Éireann warning maps.
+//! - `IE_COUNTIES`: Irish counties for Met Éireann warning maps;
+//! - `CAP_COUNTRIES`: 25 African country rings for national CAP v1.2 feeds.
 //!
 //! Country and EU rings are keyed by ISO alpha-2 and carry empty names;
 //! division/county rings carry numeric or `EIxx` codes and display names.
@@ -29,6 +30,7 @@ const COUNTRIES: u8 = 0;
 const EU_COUNTRIES: u8 = 1;
 const PL_DIVISIONS: u8 = 2;
 const IE_COUNTIES: u8 = 3;
+const CAP_COUNTRIES: u8 = 4;
 
 pub struct Region {
     /// ISO alpha-2 for countries/EU rings, division code for PL/IE.
@@ -166,6 +168,7 @@ table!(countries, COUNTRIES);
 table!(eu_countries, EU_COUNTRIES);
 table!(pl_divisions, PL_DIVISIONS);
 table!(ie_counties, IE_COUNTIES);
+table!(cap_countries, CAP_COUNTRIES);
 
 #[cfg(test)]
 mod tests {
@@ -192,10 +195,11 @@ mod tests {
 
     #[test]
     fn packed_tables_decode_completely() {
-        check(countries(), 25);
+        check(countries(), 36);
         check(eu_countries(), 23);
         check(pl_divisions(), 16);
         check(ie_counties(), 26);
+        check(cap_countries(), 25);
     }
 
     #[test]
@@ -218,30 +222,39 @@ mod tests {
                 *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
             }
         }
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for table in [countries(), eu_countries(), pl_divisions(), ie_counties()] {
-            mix(&mut hash, &(table.len() as u64).to_le_bytes());
-            for region in table {
-                mix(&mut hash, region.code.as_bytes());
-                mix(&mut hash, &[0]);
-                mix(&mut hash, region.name.as_bytes());
-                mix(&mut hash, &[1]);
-                for value in [region.bbox.0, region.bbox.1, region.bbox.2, region.bbox.3] {
-                    mix(&mut hash, &value.to_bits().to_le_bytes());
-                }
-                mix(&mut hash, &(region.rings.len() as u64).to_le_bytes());
-                for ring in &region.rings {
-                    mix(&mut hash, &(ring.len() as u64).to_le_bytes());
-                    for &(lat, lon) in ring {
-                        mix(&mut hash, &lat.to_bits().to_le_bytes());
-                        mix(&mut hash, &lon.to_bits().to_le_bytes());
+        fn hash_tables(tables: &[&[Region]]) -> u64 {
+            let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+            for table in tables {
+                mix(&mut hash, &(table.len() as u64).to_le_bytes());
+                for region in *table {
+                    mix(&mut hash, region.code.as_bytes());
+                    mix(&mut hash, &[0]);
+                    mix(&mut hash, region.name.as_bytes());
+                    mix(&mut hash, &[1]);
+                    for value in [region.bbox.0, region.bbox.1, region.bbox.2, region.bbox.3] {
+                        mix(&mut hash, &value.to_bits().to_le_bytes());
+                    }
+                    mix(&mut hash, &(region.rings.len() as u64).to_le_bytes());
+                    for ring in &region.rings {
+                        mix(&mut hash, &(ring.len() as u64).to_le_bytes());
+                        for &(lat, lon) in ring {
+                            mix(&mut hash, &lat.to_bits().to_le_bytes());
+                            mix(&mut hash, &lon.to_bits().to_le_bytes());
+                        }
                     }
                 }
             }
+            hash
         }
+        let hash = hash_tables(&[countries(), eu_countries(), pl_divisions(), ie_counties()]);
         assert_eq!(
-            hash, 12_368_482_063_116_459_298,
+            hash, 17_733_282_504_232_371_430,
             "update the golden hash after reviewing the data: {hash}"
+        );
+        let cap_hash = hash_tables(&[cap_countries()]);
+        assert_eq!(
+            cap_hash, 13_525_102_260_427_656_999,
+            "update the CAP golden hash after reviewing the data: {cap_hash}"
         );
     }
 }

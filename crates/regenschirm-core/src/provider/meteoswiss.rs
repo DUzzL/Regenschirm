@@ -760,6 +760,7 @@ fn parse_pollen_daily(text: &str, station: &str, today: NaiveDate) -> Option<Pol
         region: station.to_string(),
         partregion: String::new(),
         series,
+        source: Some("meteoswiss".to_string()),
     })
 }
 

@@ -65,6 +65,7 @@ pub struct MapSection {
     legend_area: gtk::Widget,
     legend_warn: gtk::Widget,
     coverage_note: gtk::Widget,
+    quota_note: gtk::Label,
     storms: Rc<RefCell<StormData>>,
     warnings: Rc<RefCell<WarningMap>>,
     warning_expiry_timer: Rc<RefCell<Option<glib::SourceId>>>,
@@ -630,6 +631,13 @@ impl MapSection {
         note.set_wrap(true);
         section.content.append(&note);
         let coverage_note: gtk::Widget = note.clone().upcast();
+        let quota_note = gtk::Label::new(None::<&str>);
+        quota_note.add_css_class("caption");
+        quota_note.add_css_class("dim-label");
+        quota_note.set_halign(gtk::Align::Start);
+        quota_note.set_wrap(true);
+        quota_note.set_visible(false);
+        section.content.append(&quota_note);
         let attribution = gtk::Label::new(Some("OpenFreeMap · © OpenMapTiles · Data from OpenStreetMap"));
         attribution.add_css_class("caption");
         attribution.add_css_class("dim-label");
@@ -665,7 +673,7 @@ impl MapSection {
                 playbar: playbar_wrap.clone().upcast(),
                 legend_intensity: legend_intensity.clone(),
                 legend_storm: legend_storm.clone(), legend_area: legend_area.clone(),
-                legend_warn: legend_warn.clone(), coverage_note: coverage_note.clone(),
+                legend_warn: legend_warn.clone(), coverage_note: coverage_note.clone(), quota_note: quota_note.clone(),
                 storms: storms.clone(), warnings: warnings.clone(),
                 warning_expiry_timer: warning_expiry_timer.clone(),
                 storm_bucket: storm_bucket.clone(),
@@ -737,7 +745,7 @@ impl MapSection {
             warnings_area, storm_area, rain_toggle, storm_toggle, warn_toggle,
             playbar: playbar_wrap.clone().upcast(),
             legend_intensity, legend_storm, legend_area,
-            legend_warn, coverage_note,
+            legend_warn, coverage_note, quota_note,
             storms, warnings, warning_expiry_timer, storm_bucket, radar_available, marker_layer,
             slider, play_btn, time_btn, time_label, playing, autoplay, timer, grids, timestamps, units,
             user_frame,
@@ -1013,6 +1021,7 @@ impl MapSection {
         self.playbar.set_visible(radar);
         self.legend_intensity.set_visible(radar);
         self.coverage_note.set_visible(radar);
+        self.quota_note.set_visible(radar && !self.quota_note.text().is_empty());
         self.warn_toggle.set_visible(warnings);
         // Do not flip the switch itself: its handler writes the
         // map-show-warnings setting. Only keep overlay and legend in sync.
@@ -1031,6 +1040,12 @@ impl MapSection {
             self.storm_toggle.set_active(true);
         }
         self.section.set_title(&tr(if radar { "Precipitation radar" } else { "Weather map" }));
+    }
+
+    /// Subtle shared-quota counter under the coverage note (KNMI radar).
+    pub fn set_quota_note(&self, note: Option<String>) {
+        self.quota_note.set_text(note.as_deref().unwrap_or(""));
+        self.quota_note.set_visible(note.is_some() && self.radar_available.get());
     }
 
     pub fn update_storms(&self, data: StormData) {

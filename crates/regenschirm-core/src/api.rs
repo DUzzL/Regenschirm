@@ -160,18 +160,42 @@ fn get_body_timeout(
     resp.body_mut().with_config().limit(limit).lossy_utf8(true).read_to_string()
 }
 
-/// GET raw bytes from any host with a body-size cap.
-pub fn get_bytes_url(url: &str, params: &[(&str, String)], limit: u64) -> ApiResult<Vec<u8>> {
+fn get_bytes_url_inner(
+    url: &str,
+    params: &[(&str, String)],
+    limit: u64,
+    timeout: Option<Duration>,
+) -> ApiResult<Vec<u8>> {
     let mut req = http_agent().get(url);
     for (k, v) in params {
         req = req.query(k, v);
     }
-    let mut resp = req.call().map_err(|e| format!("request failed: {e}"))?;
+    let mut resp = match timeout {
+        Some(timeout) => req.config().timeout_global(Some(timeout)).build().call(),
+        None => req.call(),
+    }
+    .map_err(|e| format!("request failed: {e}"))?;
     resp.body_mut()
         .with_config()
         .limit(limit)
         .read_to_vec()
         .map_err(|e| format!("request failed: {e}"))
+}
+
+/// GET raw bytes from any host with a body-size cap.
+pub fn get_bytes_url(url: &str, params: &[(&str, String)], limit: u64) -> ApiResult<Vec<u8>> {
+    get_bytes_url_inner(url, params, limit, None)
+}
+
+/// Like [`get_bytes_url`], but with an explicit per-request timeout so slow
+/// national endpoints fail fast without blocking the rest of the dashboard.
+pub fn get_bytes_url_timeout(
+    url: &str,
+    params: &[(&str, String)],
+    limit: u64,
+    timeout: Duration,
+) -> ApiResult<Vec<u8>> {
+    get_bytes_url_inner(url, params, limit, Some(timeout))
 }
 
 /// Like `get_bytes_url`, but HTTP 404 is "not available" instead of an error.

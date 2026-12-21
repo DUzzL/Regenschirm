@@ -17,7 +17,7 @@ use crate::provider::{CovResp, ProviderId, cov_at, cov_series, forecast_icon_fro
 use crate::provider::xml as xmlscan;
 use crate::storms::{StormCell, StormData};
 use crate::warning_map::{WarningArea, WarningMap, WarningPoly};
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, Timelike, Utc};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration as StdDuration, Instant};
@@ -724,6 +724,81 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
     Ok(WarningMap { areas })
 }
 
+// ---- Air quality (SILAM WFS, CC BY 4.0) ----
+
+fn parse_silam_air_quality(xml: &str) -> ApiResult<crate::air::AirResponse> {
+    let elements = parse_bswfs(xml);
+    let latest = |param: &str| -> Option<f64> {
+        elements
+            .iter()
+            .filter(|e| e.name == param)
+            .filter_map(|e| {
+                let v = e.value.filter(|v| v.is_finite() && *v >= 0.0)?;
+                Some((e.time.as_str(), v))
+            })
+            .min_by(|a, b| a.0.cmp(b.0))
+            .map(|(_, v)| v)
+    };
+    let pm2_5 = latest("PM25Concentration");
+    let pm10 = latest("PM10Concentration");
+    let ozone = latest("O3Concentration");
+    let no2 = latest("NO2Concentration");
+    let european_aqi = crate::air::european_aqi_from_pollutants(pm2_5, pm10, ozone, no2);
+    if european_aqi.is_none() && pm2_5.is_none() && pm10.is_none() {
+        return Err("FMI SILAM AQ missing pollutant readings".to_string());
+    }
+    Ok(crate::air::AirResponse {
+        current: crate::air::AirCurrent {
+            european_aqi,
+            pm2_5,
+            pm10,
+            ozone,
+            nitrogen_dioxide: no2,
+            uv_index: None,
+        },
+        hourly: None,
+        source: Some("fmi".to_string()),
+    })
+}
+
+/// Round down to the full hour so repeated fetches within the cache window
+/// reuse the same WFS URL (and therefore the same in-process cache entry).
+fn silam_start(now: DateTime<Utc>) -> DateTime<Utc> {
+    now - Duration::minutes(now.minute() as i64)
+        - Duration::seconds(now.second() as i64)
+        - Duration::nanoseconds(now.nanosecond() as i64)
+}
+
+/// Official Finnish SILAM air-quality forecast (WFS simple, CC BY 4.0).
+pub fn air_quality(lat: f64, lon: f64) -> ApiResult<crate::air::AirResponse> {
+    let now = silam_start(Utc::now());
+    let end = now + Duration::hours(2);
+    let fmt = |t: DateTime<Utc>| t.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let bytes = crate::provider::cached_get_bytes(
+        WFS,
+        &[
+            ("service", "WFS".to_string()),
+            ("version", "2.0.0".to_string()),
+            ("request", "getFeature".to_string()),
+            (
+                "storedquery_id",
+                "fmi::forecast::silam::airquality::surface::point::simple".to_string(),
+            ),
+            ("latlon", format!("{lat:.4},{lon:.4}")),
+            ("starttime", fmt(now)),
+            ("endtime", fmt(end)),
+            (
+                "parameters",
+                "PM25Concentration,PM10Concentration,O3Concentration,NO2Concentration".to_string(),
+            ),
+        ],
+        2 * 1024 * 1024,
+        std::time::Duration::from_secs(1800),
+    )?;
+    let xml = String::from_utf8(bytes).map_err(|e| format!("FMI SILAM UTF-8: {e}"))?;
+    parse_silam_air_quality(&xml)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -819,5 +894,29 @@ mod tests {
 </info>
 </entry></feed>"#;
         assert!(alerts_from_cap_lang(xml, 60.17, 24.94, "en").is_empty());
+    }
+
+    #[test]
+    fn silam_air_quality_parses_bswfs() {
+        let xml = r#"<wfs:FeatureCollection>
+            <BsWfs:BsWfsElement><BsWfs:Location><gml:Point><gml:pos>60.17 24.94</gml:pos></gml:Point></BsWfs:Location><BsWfs:Time>2026-12-21T13:00:00Z</BsWfs:Time><BsWfs:ParameterName>PM25Concentration</BsWfs:ParameterName><BsWfs:ParameterValue>10.0</BsWfs:ParameterValue></BsWfs:BsWfsElement>
+            <BsWfs:BsWfsElement><BsWfs:Location><gml:Point><gml:pos>60.17 24.94</gml:pos></gml:Point></BsWfs:Location><BsWfs:Time>2026-12-21T13:00:00Z</BsWfs:Time><BsWfs:ParameterName>PM10Concentration</BsWfs:ParameterName><BsWfs:ParameterValue>20.0</BsWfs:ParameterValue></BsWfs:BsWfsElement>
+        </wfs:FeatureCollection>"#;
+        let aq = parse_silam_air_quality(xml).expect("SILAM AQ");
+        assert_eq!(aq.source.as_deref(), Some("fmi"));
+        assert_eq!(aq.current.pm2_5, Some(10.0));
+        assert_eq!(aq.current.pm10, Some(20.0));
+        assert!((aq.current.european_aqi.unwrap() - 20.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn silam_window_truncates_to_full_hour() {
+        let now = crate::api::parse_ts("2026-12-21T13:02:25Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert_eq!(
+            silam_start(now).format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+            "2026-12-21T13:00:00Z"
+        );
     }
 }

@@ -1340,6 +1340,12 @@ msgstr "Je größer der Ausschnitt, desto langsamer die Abfrage. Klein ist am sc
 msgid "Radar coverage depends on the national weather service"
 msgstr "Die Radar-Abdeckung hängt vom nationalen Wetterdienst ab"
 
+msgid "Radar quota: {remaining} of {limit} left (shared, resets {reset} UTC)"
+msgstr "Radar-Kontingent: noch {remaining} von {limit} übrig (geteilt, setzt {reset} UTC zurück)"
+
+msgid "Radar quota exhausted (shared, resets {reset} UTC)"
+msgstr "Radar-Kontingent erschöpft (geteilt, setzt {reset} UTC zurück)"
+
 msgid "Reset north"
 msgstr "Nach Norden ausrichten"
 
@@ -1711,3 +1717,12 @@ msgstr "Der nächste NOAA-NWPS-Pegel, nur solange er eine aktive Hochwasserkateg
 
 msgid "The nearest river gauge, shown only while an official flood warning or high-water threshold applies in your area. The value is the water level at the gauge, not a forecast."
 msgstr "Der nächste Pegel, nur solange eine amtliche Hochwasserwarnung oder Hochwasserschwelle für dein Gebiet gilt. Der Wert ist der Wasserstand am Pegel, keine Vorhersage."
+
+msgid "Olive"
+msgstr "Olive"
+
+msgid "Pollenrapporten (Naturhistoriska riksmuseet) publishes daily pollen levels for Sweden. The tile maps the reported level; it is an orientation, not a medical diagnosis."
+msgstr "Pollenrapporten (Naturhistoriska riksmuseet) veröffentlicht tägliche Pollenwerte für Schweden. Die Kachel ordnet den gemeldeten Wert ein; sie ist eine Orientierung, keine medizinische Diagnose."
+
+msgid "The Open-Meteo / CAMS pollen forecast shows daily concentrations of six pollen types across Europe. The tile maps the concentration to a load class; it is an orientation, not a medical diagnosis."
+msgstr "Die Open-Meteo-/CAMS-Pollenvorhersage zeigt tägliche Konzentrationen von sechs Pollenarten in Europa. Die Kachel ordnet die Konzentration einer Belastungsstufe zu; sie ist eine Orientierung, keine medizinische Diagnose."

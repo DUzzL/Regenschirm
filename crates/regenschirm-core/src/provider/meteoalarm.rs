@@ -101,9 +101,7 @@ fn fetch(slug: &str) -> ApiResult<String> {
 }
 
 /// Local wall clock for the feed's UTC stamps. EU DST rules apply to every
-/// member except Iceland.
-/// shortcut: Israel's DST dates differ from the EU rule; upgrade to tz data
-/// if the one-hour offset there ever matters.
+/// member except Iceland and Israel (each follows its own rule).
 pub(crate) fn country_offset(iso: &str, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
     let (base, dst) = match iso {
         // The Azores (west of -25°) keep UTC-1/UTC+0 while the mainland and
@@ -118,7 +116,12 @@ pub(crate) fn country_offset(iso: &str, lon: f64, utc: DateTime<Utc>) -> FixedOf
         "IL" => (120, true),
         _ => (60, true),
     };
-    let add = if dst && crate::provider::is_eu_dst(utc) { 60 } else { 0 };
+    let is_dst = if iso == "IL" {
+        crate::provider::is_israel_dst(utc)
+    } else {
+        dst && crate::provider::is_eu_dst(utc)
+    };
+    let add = if is_dst { 60 } else { 0 };
     FixedOffset::east_opt((base + add) * 60)
         .unwrap_or_else(|| FixedOffset::east_opt(0).expect("UTC"))
 }
@@ -132,8 +135,8 @@ fn local_stamp(ts: &str, iso: &str, lon: f64) -> Option<String> {
 }
 
 /// Map CAP severity names to canonical ranks; anything unknown is `minor`.
-fn severity_from_cap(cap: &str) -> &'static str {
-    match cap.to_ascii_lowercase().as_str() {
+pub(crate) fn severity_from_cap(cap: &str) -> &'static str {
+    match cap.trim().to_ascii_lowercase().as_str() {
         "extreme" => "extreme",
         "severe" => "severe",
         "moderate" => "moderate",
@@ -705,6 +708,16 @@ mod tests {
         assert_eq!(country_offset("ES", -3.70, winter).local_minus_utc(), 3600);
         assert_eq!(country_offset("ES", -16.63, winter).local_minus_utc(), 0);
         assert_eq!(country_offset("ES", -16.63, summer).local_minus_utc(), 3600);
+        // Israel switches on the Friday before the last Sunday in March and
+        // back on the Saturday before the last Sunday in October.
+        let il_before = at("2026-03-26T23:59:59Z").with_timezone(&Utc);
+        let il_spring = at("2026-03-27T00:00:00Z").with_timezone(&Utc);
+        let il_end_before = at("2026-10-24T22:59:59Z").with_timezone(&Utc);
+        let il_end = at("2026-10-24T23:00:00Z").with_timezone(&Utc);
+        assert_eq!(country_offset("IL", 35.214, il_before).local_minus_utc(), 7200);
+        assert_eq!(country_offset("IL", 35.214, il_spring).local_minus_utc(), 10800);
+        assert_eq!(country_offset("IL", 35.214, il_end_before).local_minus_utc(), 10800);
+        assert_eq!(country_offset("IL", 35.214, il_end).local_minus_utc(), 7200);
     }
 
     #[test]

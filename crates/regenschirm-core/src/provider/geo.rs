@@ -52,7 +52,7 @@ fn provider_for(code: &str) -> ProviderId {
         "AT" => ProviderId::GeoSphere,
         "SE" => ProviderId::Smhi,
         "NO" => ProviderId::MetNo,
-        "DK" | "GL" => ProviderId::Dmi,
+        "DK" | "GL" | "FO" => ProviderId::Dmi,
         "FI" => ProviderId::Fmi,
         "CH" => ProviderId::MeteoSwiss,
         "IE" => ProviderId::MetEireann,
@@ -70,7 +70,14 @@ fn provider_for(code: &str) -> ProviderId {
         "RO" => ProviderId::Anm,
         "IT" => ProviderId::Dpc,
         "CA" => ProviderId::Eccc,
-        "US" | "PR" => ProviderId::Nws,
+        "JP" => ProviderId::Jma,
+        "HU" => ProviderId::HungaroMet,
+        "NL" => ProviderId::Knmi,
+        "PT" => ProviderId::Ipma,
+        "LV" => ProviderId::Lvgmc,
+        "ID" => ProviderId::Bmkg,
+        "IL" => ProviderId::Ims,
+        "US" | "PR" | "VI" | "GU" | "MP" => ProviderId::Nws,
         _ => ProviderId::OpenMeteo,
     }
 }
@@ -108,12 +115,17 @@ pub(crate) fn ring_distance_km(lat: f64, lon: f64, ring: &[(f64, f64)]) -> f64 {
 
 /// ISO 3166-1 alpha-2 code of the country containing `(lat, lon)`.
 ///
-/// Provider countries come first (they define routing); the European rings
-/// only exist for the MeteoAlarm/flood lookup. If no ring contains the point,
-/// the nearest ring within `FEED_FALLBACK_KM` (10 km) supplies the country,
-/// so harbour cities and small islands do not lose their feed.
+/// Provider countries come first (they define routing); the African CAP and
+/// European rings only exist for warning/feed lookup. If no ring contains the
+/// point, the nearest ring within `FEED_FALLBACK_KM` (10 km) supplies the
+/// country, so harbour cities and small islands do not lose their feed.
 pub fn country_code(lat: f64, lon: f64) -> Option<&'static str> {
-    let all = || geo_regions::countries().iter().chain(geo_regions::eu_countries());
+    let all = || {
+        geo_regions::countries()
+            .iter()
+            .chain(geo_regions::cap_countries())
+            .chain(geo_regions::eu_countries())
+    };
     for region in all() {
         if !in_bbox(lat, lon, region.bbox, 0.0) {
             continue;
@@ -225,14 +237,37 @@ mod tests {
             ((51.155, 14.988), ProviderId::Dwd),  // Görlitz, Germany
             ((47.141, 9.521), ProviderId::OpenMeteo), // Vaduz
             ((64.146, -21.942), ProviderId::Imo), // Reykjavik
-            ((35.68, 139.69), ProviderId::OpenMeteo),
+            ((35.68, 139.69), ProviderId::Jma), // Tokyo
+            ((34.6937, 135.5023), ProviderId::Jma), // Osaka
+            ((43.0642, 141.3469), ProviderId::Jma), // Sapporo
+            ((26.2124, 127.6809), ProviderId::Jma), // Naha, Okinawa island
+            ((52.370, 4.900), ProviderId::Knmi), // Amsterdam
+            ((52.0907, 5.1214), ProviderId::Knmi), // Utrecht
+            ((51.9225, 4.4792), ProviderId::Knmi), // Rotterdam
+            ((53.2194, 6.5665), ProviderId::Knmi), // Groningen
+            ((50.8514, 5.6910), ProviderId::Knmi), // Maastricht
+            ((47.4979, 19.0402), ProviderId::HungaroMet), // Budapest
+            ((47.5317, 21.6273), ProviderId::HungaroMet), // Debrecen
+            ((46.2530, 20.1414), ProviderId::HungaroMet), // Szeged
+            ((47.6543, 17.2499), ProviderId::HungaroMet), // Győr, border region
+            // African CAP warning countries stay on the Open-Meteo forecast fallback.
+            ((-1.286, 36.817), ProviderId::OpenMeteo), // Nairobi
+            ((36.753, 3.058), ProviderId::OpenMeteo),  // Algiers
             // Lithuania and its neighbours.
             ((54.687, 25.283), ProviderId::Lhmt), // Vilnius
             ((54.897, 23.886), ProviderId::Lhmt), // Kaunas
             ((55.703, 21.144), ProviderId::Lhmt), // Klaipėda
             ((55.303, 21.005), ProviderId::Lhmt), // Nida
             ((54.020, 23.970), ProviderId::Lhmt), // Druskininkai, border
-            ((56.950, 24.110), ProviderId::OpenMeteo), // Riga
+            ((56.950, 24.110), ProviderId::Lvgmc), // Riga
+            ((38.722, -9.139), ProviderId::Ipma),  // Lisbon
+            ((-6.209, 106.846), ProviderId::Bmkg), // Jakarta
+            ((31.768, 35.214), ProviderId::Ims),   // Jerusalem
+            ((62.010, -6.774), ProviderId::Dmi),   // Tórshavn, Faroe Islands
+            ((13.444, 144.794), ProviderId::Nws),  // Guam
+            ((15.185, 145.747), ProviderId::Nws),  // Saipan, N. Mariana Islands
+            ((18.338, -64.894), ProviderId::Nws),  // St. Thomas, USVI
+            ((43.942, 12.458), ProviderId::Dpc),   // San Marino
             ((54.100, 22.930), ProviderId::Imgw), // Suwałki
             ((54.710, 20.510), ProviderId::OpenMeteo), // Kaliningrad
             // Luxembourg and its neighbours.
@@ -277,7 +312,6 @@ mod tests {
             ((51.2093, 3.2247), ProviderId::Rmi), // Bruges
             ((51.2154, 2.9286), ProviderId::Rmi), // Ostend
             ((49.6833, 5.8167), ProviderId::Rmi), // Arlon, border
-            ((50.8514, 5.6910), ProviderId::OpenMeteo), // Maastricht
             ((50.7753, 6.0839), ProviderId::Dwd), // Aachen
             ((50.6292, 3.0573), ProviderId::OpenMeteo), // Lille
             ((49.6116, 6.1319), ProviderId::MeteoLux), // Luxembourg
@@ -288,9 +322,9 @@ mod tests {
             ((58.2481, 22.5039), ProviderId::Ilmateenistus), // Kuressaare, Saaremaa
             ((58.9989, 22.7469), ProviderId::Ilmateenistus), // Kärdla, Hiiumaa
             ((57.7778, 26.0473), ProviderId::Ilmateenistus), // Valga, border
-            ((56.9496, 24.1052), ProviderId::OpenMeteo), // Riga
+            ((56.9496, 24.1052), ProviderId::Lvgmc), // Riga
             ((57.8194, 28.3318), ProviderId::OpenMeteo), // Pskov
-            ((57.8636, 24.3586), ProviderId::OpenMeteo), // Ainaži, Latvia
+            ((57.8636, 24.3586), ProviderId::Lvgmc), // Ainaži, Latvia
             ((44.4268, 26.1025), ProviderId::Anm), // Bucharest
             ((46.7712, 23.6236), ProviderId::Anm), // Cluj-Napoca
             ((45.7489, 21.2087), ProviderId::Anm), // Timișoara
@@ -300,7 +334,7 @@ mod tests {
             ((47.0465, 21.9189), ProviderId::Anm), // Oradea
             ((43.9037, 25.9699), ProviderId::Anm), // Giurgiu, border
             ((47.0105, 28.8638), ProviderId::OpenMeteo), // Chișinău
-            ((47.4979, 19.0402), ProviderId::OpenMeteo), // Budapest
+            ((47.4979, 19.0402), ProviderId::HungaroMet), // Budapest
             ((44.7866, 20.4489), ProviderId::OpenMeteo), // Belgrade
             ((42.6977, 23.3219), ProviderId::OpenMeteo), // Sofia
             ((48.2921, 25.9358), ProviderId::OpenMeteo), // Chernivtsi
@@ -341,7 +375,7 @@ mod tests {
             ((1.294, 103.618), ProviderId::Nea), // Tuas
             ((1.401, 103.904), ProviderId::Nea), // Punggol
             ((1.493, 103.741), ProviderId::OpenMeteo), // Johor Bahru
-            ((1.120, 104.030), ProviderId::OpenMeteo), // Batam
+            ((1.120, 104.030), ProviderId::Bmkg), // Batam
         ];
         for ((lat, lon), want) in cases {
             assert_eq!(resolve(lat, lon), want, "{lat},{lon}");
@@ -381,7 +415,34 @@ mod tests {
             ((41.903, 12.496), Some("IT")),  // Rome
             ((22.282, 114.158), Some("HK")), // Hong Kong
             ((1.352, 103.820), Some("SG")),  // Singapore
-            ((35.680, 139.690), None),       // Tokyo, no ring near
+            ((35.680, 139.690), Some("JP")), // Tokyo, provider ring
+            ((47.498, 19.040), Some("HU")),  // Budapest, provider ring
+            // African CAP v1.2 warning countries (Open-Meteo providers).
+            ((12.371, -1.519), Some("BF")),  // Ouagadougou
+            ((-3.382, 29.362), Some("BI")),  // Bujumbura
+            ((6.365, 2.418), Some("BJ")),    // Cotonou
+            ((-4.325, 15.322), Some("CD")),  // Kinshasa
+            ((11.589, 43.145), Some("DJ")),  // Djibouti
+            ((9.030, 38.740), Some("ET")),   // Addis Ababa
+            ((5.603, -0.187), Some("GH")),   // Accra
+            ((13.454, -16.579), Some("GM")), // Banjul
+            ((9.641, -13.578), Some("GN")),  // Conakry
+            ((11.863, -15.598), Some("GW")), // Bissau
+            ((-1.286, 36.817), Some("KE")),  // Nairobi
+            ((-11.702, 43.255), Some("KM")), // Moroni
+            ((6.300, -10.797), Some("LR")),  // Monrovia
+            ((12.639, -8.003), Some("ML")),  // Bamako
+            ((18.086, -15.978), Some("MR")), // Nouakchott
+            ((-4.619, 55.451), Some("SC")),  // Victoria, Mahé
+            ((15.500, 32.560), Some("SD")),  // Khartoum
+            ((8.484, -13.234), Some("SL")),  // Freetown
+            ((2.047, 45.318), Some("SO")),   // Mogadishu
+            ((4.859, 31.582), Some("SS")),   // Juba
+            ((12.134, 15.055), Some("TD")),  // N'Djamena
+            ((6.172, 1.231), Some("TG")),    // Lomé
+            ((-15.387, 28.323), Some("ZM")), // Lusaka
+            ((-17.825, 31.052), Some("ZW")), // Harare
+            ((36.753, 3.058), Some("DZ")),   // Algiers
             ((0.0, -30.0), None),            // mid-Atlantic
         ];
         for ((lat, lon), want) in cases {
@@ -410,8 +471,11 @@ mod tests {
                 }
             }
         }
+        // Updated after adding Hungary and the Netherlands as provider rings,
+        // adding the new national providers and folding San Marino/Vatican
+        // into the Italy ring.
         assert_eq!(
-            hash, 15_530_226_137_941_442_029,
+            hash, 10_029_408_193_999_785_303,
             "resolution changed; review the new geo_regions.bin and update the hash"
         );
     }

@@ -604,6 +604,7 @@ impl Ctx {
         let warn_only = caps.warning_map && !caps.radar && !caps.lightning_map;
         self.map.section.root.set_visible(caps.has_map() && !warn_only);
         self.map.set_layers_available(caps.radar, caps.warning_map, caps.storms, caps.map_layers);
+        self.map.set_quota_note(None);
         self.history_btn.set_sensitive(caps.history);
         self.map.set_location(lat, lon);
         self.load_cached(lat, lon);

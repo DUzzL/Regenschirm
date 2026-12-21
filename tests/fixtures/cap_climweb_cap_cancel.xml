@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='utf-8'?>
+<cap:alert xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <cap:identifier>urn:oid:bi-cancel-1</cap:identifier>
+  <cap:sender>meteo.burundi@gmail.com</cap:sender>
+  <cap:sent>2099-12-21T10:00:00+02:00</cap:sent>
+  <cap:status>Actual</cap:status>
+  <cap:msgType>Cancel</cap:msgType>
+  <cap:scope>Public</cap:scope>
+  <cap:references>meteo.burundi@gmail.com,urn:oid:bi-alert-1,2099-12-14T11:28:00+02:00</cap:references>
+  <cap:info>
+    <cap:language>fr</cap:language>
+    <cap:event>Annulation</cap:event>
+    <cap:severity>Minor</cap:severity>
+    <cap:area>
+      <cap:areaDesc>Bujumbura et environs</cap:areaDesc>
+    </cap:area>
+  </cap:info>
+</cap:alert>

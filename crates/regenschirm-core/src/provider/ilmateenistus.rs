@@ -9,10 +9,13 @@ use crate::api::{
     Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather,
     WeatherResponse, WeatherSource, parse_ts,
 };
-use crate::provider::{ProviderId, cached_get_bytes};
+use crate::provider::{ProviderId, cached_get_bytes, map_ordered};
+use crate::radar::{
+    Nowcast, RadarFrameData, RadarFrames, RadarOverlayImage, color_rgba_for, decode_png_rgba,
+};
 use crate::report::{DwdReport, ReportForecast};
 use crate::uv::OfficialUvReport;
-use chrono::{DateTime, Duration, FixedOffset, NaiveDate, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, FixedOffset, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
 use std::time::Duration as StdDuration;
 
 const OBS_URL: &str = "https://www.ilmateenistus.ee/ilma_andmed/xml/observations.php";
@@ -213,10 +216,73 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     })
 }
 
+fn parse_forecast_daily(xml: &str) -> Vec<crate::api::DailyForecast> {
+    forecast_blocks(xml)
+        .into_iter()
+        .filter_map(|(date, body)| {
+            let day = crate::provider::xml::blocks(body, "<day>", "</day>").into_iter().next();
+            let night = crate::provider::xml::blocks(body, "<night>", "</night>").into_iter().next();
+            let t_max = day.and_then(|d| crate::provider::xml::f64(d, "tempmax"));
+            let t_min = night
+                .and_then(|n| crate::provider::xml::f64(n, "tempmin"))
+                .or_else(|| day.and_then(|d| crate::provider::xml::f64(d, "tempmin")));
+            let phen = day.and_then(|d| crate::provider::xml::text(d, "phenomenon")).unwrap_or_default();
+            let (cond, icon) = {
+                let l = phen.to_ascii_lowercase();
+                if l.contains("thunder") {
+                    ("thunderstorm", "thunderstorm")
+                } else if l.contains("snow") || l.contains("sleet") {
+                    ("snow", "snow")
+                } else if l.contains("rain") || l.contains("shower") {
+                    ("rain", "rain")
+                } else if l.contains("fog") {
+                    ("fog", "fog")
+                } else if l.contains("clear") {
+                    ("dry", "clear-day")
+                } else if l.contains("few") || l.contains("variable") {
+                    ("dry", "partly-cloudy-day")
+                } else {
+                    ("dry", "cloudy")
+                }
+            };
+            if t_min.is_none() && t_max.is_none() {
+                return None;
+            }
+            Some(crate::api::DailyForecast {
+                date: date.to_string(),
+                tmin: t_min,
+                tmax: t_max,
+                precipitation: None,
+                precipitation_q10: None,
+                precipitation_q90: None,
+                sunshine_min: None,
+                condition: Some(cond.to_string()),
+                icon: Some(icon.to_string()),
+            })
+        })
+        .collect()
+}
+
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
-    // Ilmateenistus publishes no machine-readable hourly series here.
+    // Hourly curves come from Open-Meteo; populate the 4-day official daily
+    // summary from Ilmateenistus's cached `forecast.php` XML and fill days
+    // 5–10 from the Open-Meteo hourly records.
     let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
     resp.hourly_open_meteo = true;
+    if let Ok(bytes) = cached_get_bytes(
+        FORECAST_URL,
+        &[("lang", "eng".to_string())],
+        BODY_LIMIT,
+        StdDuration::from_secs(900),
+    ) {
+        let daily = parse_forecast_daily(&String::from_utf8_lossy(&bytes));
+        if !daily.is_empty() {
+            let daily = crate::provider::ensure_today_daily(daily, &resp.weather, lat, lon, Utc::now());
+            let (daily, _) =
+                crate::provider::append_aggregated_daily_tail(daily, &resp.weather, 10);
+            resp.daily = daily;
+        }
+    }
     Ok(resp)
 }
 
@@ -693,6 +759,193 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
     Ok(resp)
 }
 
+// ---- radar: GeoServer WMS composites + nowcasting ----
+
+const WMS_URL: &str = "https://ilmgs.envir.ee/geoserver/ilm/wms";
+const PAST_LAYER: &str = "ilm:cmp_cap";
+const FORECAST_LAYER: &str = "ilm:nowcasting";
+const RADAR_TILE_LIMIT: u64 = 2 * 1024 * 1024;
+const RADAR_TTL: StdDuration = StdDuration::from_secs(120);
+const PAST_FRAMES: i64 = 24;
+const FORECAST_FRAMES: i64 = 18;
+
+/// Estonia's `opera_radar` style stops (mm/h): `(r, g, b, value)` where the
+/// value lands in the matching `color_rgba_for` band. `#C0C0C0` is nodata.
+const RADAR_STOPS: [((u8, u8, u8), i16); 9] = [
+    ((0, 153, 204), 10),
+    ((0, 85, 136), 10),
+    ((125, 207, 70), 25),
+    ((27, 168, 36), 25),
+    ((245, 245, 63), 60),
+    ((240, 189, 49), 60),
+    ((255, 125, 37), 100),
+    ((242, 0, 0), 200),
+    ((255, 69, 255), 200),
+];
+
+fn floor_five(now: DateTime<Utc>) -> DateTime<Utc> {
+    now - Duration::minutes((now.minute() % 5) as i64) - Duration::seconds(now.second() as i64)
+}
+
+/// Latest available `cmp_cap` slot: the capabilities `time` dimension default
+/// for the layer, falling back to the previous 5-minute slot.
+fn latest_past_slot(now: DateTime<Utc>) -> DateTime<Utc> {
+    let params = [
+        ("service", "WMS".to_string()),
+        ("request", "GetCapabilities".to_string()),
+        ("version", "1.3.0".to_string()),
+    ];
+    cached_get_bytes(WMS_URL, &params, 256 * 1024, RADAR_TTL)
+        .ok()
+        .and_then(|bytes| {
+            let xml = String::from_utf8_lossy(&bytes);
+            crate::provider::wms_layer_default_time(&xml, "cmp_cap")
+        })
+        .map(floor_five)
+        .filter(|t| *t <= floor_five(now))
+        .unwrap_or_else(|| floor_five(now) - Duration::minutes(5))
+}
+
+/// Map one `opera_radar` pixel to the shared palette; transparent (dry or
+/// nodata `#C0C0C0`) pixels stay transparent.
+fn ee_value(r: u8, g: u8, b: u8, alpha: u8) -> Option<i16> {
+    if alpha == 0 || (r, g, b) == (192, 192, 192) {
+        return None;
+    }
+    if let Some((_, value)) = RADAR_STOPS.iter().find(|(rgb, _)| *rgb == (r, g, b)) {
+        return Some(*value);
+    }
+    // Anti-aliased edge pixels between two stops: nearest stop within a
+    // small colour distance still counts as rain.
+    crate::provider::nearest_palette_value((r, g, b), &RADAR_STOPS, 3 * 40 * 40)
+}
+
+fn recolor_ee_png(
+    bytes: &[u8],
+    north: f64,
+    south: f64,
+    west: f64,
+    east: f64,
+) -> Option<RadarOverlayImage> {
+    let (width, height, rgba) = decode_png_rgba(bytes).ok()?;
+    let mut out = vec![0u8; rgba.len()];
+    for (src, dst) in rgba.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+        if let Some(value) = ee_value(src[0], src[1], src[2], src[3]) {
+            dst.copy_from_slice(&color_rgba_for(value));
+        }
+    }
+    Some(RadarOverlayImage { width, height, north, south, west, east, rgba: out })
+}
+
+fn wms_url(layer: &str, time: DateTime<Utc>, bbox: (f64, f64, f64, f64)) -> String {
+    format!(
+        "{WMS_URL}?service=WMS&version=1.3.0&request=GetMap&layers={layer}&styles=opera_radar&format=image/png&transparent=true&crs=EPSG:3857&bbox={:.1},{:.1},{:.1},{:.1}&width=512&height=512&time={}",
+        bbox.0, bbox.1, bbox.2, bbox.3,
+        time.format("%Y-%m-%dT%H:%M:%SZ")
+    )
+}
+
+fn fetch_frames(
+    lat: f64,
+    lon: f64,
+    jobs: &[(DateTime<Utc>, &'static str)],
+    radius_m: f64,
+) -> Vec<(DateTime<Utc>, RadarOverlayImage)> {
+    let (min_x, min_y, max_x, max_y, north, south, west, east) =
+        crate::provider::wms_mercator_box(lat, lon, radius_m);
+    let bbox = (min_x, min_y, max_x, max_y);
+    map_ordered(jobs, 6, |(time, layer)| {
+        let url = wms_url(layer, *time, bbox);
+        let bytes = cached_get_bytes(&url, &[], RADAR_TILE_LIMIT, RADAR_TTL).ok()?;
+        recolor_ee_png(&bytes, north, south, west, east).map(|img| (*time, img))
+    })
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Frame jobs anchored at the newest composite slot: `PAST_FRAMES` past slots
+/// (5-minute steps) plus `FORECAST_FRAMES` nowcast slots (+5..+90 min).
+fn frame_jobs(latest: DateTime<Utc>) -> Vec<(DateTime<Utc>, &'static str)> {
+    let mut jobs: Vec<(DateTime<Utc>, &'static str)> = (0..PAST_FRAMES)
+        .rev()
+        .map(|i| (latest - Duration::minutes(i * 5), PAST_LAYER))
+        .collect();
+    jobs.extend((1..=FORECAST_FRAMES).map(|i| (latest + Duration::minutes(i * 5), FORECAST_LAYER)));
+    jobs
+}
+
+pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    let latest = latest_past_slot(Utc::now());
+    let jobs = frame_jobs(latest);
+    let radius = crate::settings::radar_radius_m(coverage) as f64;
+    let fetched = fetch_frames(lat, lon, &jobs, radius);
+    let has_forecast = fetched.iter().any(|(t, _)| *t > latest);
+    let frames: Vec<(String, RadarFrameData)> = fetched
+        .into_iter()
+        .map(|(time, img)| {
+            (
+                crate::provider::to_local_rfc3339(&time.to_rfc3339(), ProviderId::Ilmateenistus, lat, lon),
+                RadarFrameData::Overlay(img),
+            )
+        })
+        .collect();
+    if frames.is_empty() {
+        return Err("Ilmateenistus radar frames unavailable".to_string());
+    }
+    Ok(RadarFrames { frames, has_forecast, quota: None })
+}
+
+/// Rain nowcast from the newest composite plus the nowcast frames. The
+/// forecast horizon (+90 min) is shorter than the shared two-hour wording,
+/// so a dry outlook stays hidden (`None`) instead of claiming two dry hours.
+pub fn rain_nowcast(
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+    coverage: &str,
+) -> ApiResult<Option<Nowcast>> {
+    let latest = latest_past_slot(now);
+    let mut jobs: Vec<(DateTime<Utc>, &'static str)> = (0..3)
+        .rev()
+        .map(|i| (latest - Duration::minutes(i * 5), PAST_LAYER))
+        .collect();
+    jobs.extend((1..=FORECAST_FRAMES).map(|i| (latest + Duration::minutes(i * 5), FORECAST_LAYER)));
+    let radius = crate::settings::radar_radius_m(coverage) as f64;
+    let fetched = fetch_frames(lat, lon, &jobs, radius);
+    if fetched.is_empty() {
+        return Err("Ilmateenistus radar frames unavailable".to_string());
+    }
+    Ok(nowcast_from_frames(&fetched, lat, lon, now))
+}
+
+fn nowcast_from_frames(
+    fetched: &[(DateTime<Utc>, RadarOverlayImage)],
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> Option<Nowcast> {
+    let mut samples: Vec<(DateTime<FixedOffset>, i16)> = fetched
+        .iter()
+        .filter_map(|(time, img)| {
+            let wet = crate::radar::overlay_is_wet(img, lat, lon)?;
+            let ts = crate::provider::to_local_dt(*time, ProviderId::Ilmateenistus, lat, lon);
+            Some((ts, if wet { 10 } else { 0 }))
+        })
+        .collect();
+    if samples.is_empty() {
+        return None;
+    }
+    samples.sort_by_key(|(ts, _)| *ts);
+    match crate::radar::nowcast_from_samples(samples, now) {
+        Some(Nowcast::Raining { ends_at }) => Some(Nowcast::Raining { ends_at }),
+        Some(Nowcast::Starting { starts_in_min, ends_at }) => {
+            Some(Nowcast::Starting { starts_in_min, ends_at })
+        }
+        Some(Nowcast::Dry) | None => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -782,6 +1035,16 @@ mod tests {
     }
 
     #[test]
+    fn parses_forecast_daily_from_xml() {
+        let xml = r#"<forecasts><forecast date="2026-12-22"><night><tempmin>-4</tempmin></night><day><phenomenon>Light snow</phenomenon><tempmax>1</tempmax></day></forecast></forecasts>"#;
+        let daily = parse_forecast_daily(xml);
+        assert_eq!(daily.len(), 1);
+        assert_eq!(daily[0].tmin, Some(-4.0));
+        assert_eq!(daily[0].tmax, Some(1.0));
+        assert_eq!(daily[0].icon.as_deref(), Some("snow"));
+    }
+
+    #[test]
     fn parses_forecast_report_days_and_parts() {
         let xml = include_str!("../../../../tests/fixtures/ilmateenistus_forecast.xml");
         let report = parse_forecast_report(xml).unwrap();
@@ -845,6 +1108,81 @@ mod tests {
     }
 
     #[test]
+    fn capabilities_default_time_gives_latest_cmp_slot() {
+        let xml = include_str!("../../../../tests/fixtures/ee_wms_capabilities.xml");
+        let latest = crate::provider::wms_layer_default_time(xml, "cmp_cap").expect("cmp default");
+        assert_eq!(latest.to_rfc3339(), "2026-12-21T09:25:00+00:00");
+        let forecast_end = crate::provider::wms_layer_default_time(xml, "nowcasting").expect("nowcasting default");
+        assert_eq!(forecast_end.to_rfc3339(), "2026-12-21T10:55:00+00:00");
+        // Forecast jobs run +5..+90 min after the newest composite slot.
+        let jobs = frame_jobs(latest);
+        assert_eq!(jobs.len() as i64, PAST_FRAMES + FORECAST_FRAMES);
+        assert_eq!(jobs.first().unwrap().0, latest - Duration::minutes((PAST_FRAMES - 1) * 5));
+        assert_eq!(jobs.last().unwrap(), &(latest + Duration::minutes(90), FORECAST_LAYER));
+        assert!(crate::provider::wms_layer_default_time("<WMS_Capabilities/>", "cmp_cap").is_none());
+    }
+
+    #[test]
+    fn opera_radar_palette_maps_exactly_and_skips_nodata() {
+        assert_eq!(ee_value(0, 153, 204, 255), Some(10));
+        assert_eq!(ee_value(0, 85, 136, 255), Some(10));
+        assert_eq!(ee_value(125, 207, 70, 255), Some(25));
+        assert_eq!(ee_value(27, 168, 36, 255), Some(25));
+        assert_eq!(ee_value(245, 245, 63, 255), Some(60));
+        assert_eq!(ee_value(240, 189, 49, 255), Some(60));
+        assert_eq!(ee_value(255, 125, 37, 255), Some(100));
+        assert_eq!(ee_value(242, 0, 0, 255), Some(200));
+        assert_eq!(ee_value(255, 69, 255, 255), Some(200));
+        // Dry (<0.1 mm/h, alpha 0) and nodata (#C0C0C0) stay transparent.
+        assert_eq!(ee_value(0, 153, 204, 0), None);
+        assert_eq!(ee_value(192, 192, 192, 76), None);
+        assert_eq!(ee_value(192, 192, 192, 255), None);
+        // Anti-aliased edge pixel near the green stop still counts.
+        assert_eq!(ee_value(113, 195, 77, 255), Some(25));
+    }
+
+    #[test]
+    fn radar_frame_fixture_recolors_to_shared_palette() {
+        let bytes = include_bytes!("../../../../tests/fixtures/ee_radar_frame.png");
+        let img = recolor_ee_png(bytes, 59.9, 59.0, 24.0, 25.5).expect("frame");
+        assert_eq!((img.width, img.height), (512, 512));
+        assert!(img.rgba.chunks_exact(4).any(|p| p == color_rgba_for(10).as_slice()));
+        assert!(img.rgba.chunks_exact(4).any(|p| p == color_rgba_for(25).as_slice()));
+        assert!(img.rgba.chunks_exact(4).all(|p| p != [192, 192, 192, 76]), "no nodata grey");
+        assert_eq!(img.north, 59.9);
+    }
+
+    #[test]
+    fn radar_nowcast_samples_only_report_rain() {
+        let make = |wet: bool| RadarOverlayImage {
+            width: 4, height: 4, north: 60.0, south: 59.0, west: 24.0, east: 25.0,
+            rgba: if wet {
+                (0..64).map(|i| if i % 4 == 3 { 255 } else { 0 }).collect()
+            } else {
+                vec![0u8; 64]
+            },
+        };
+        let now = parse_ts("2026-12-21T09:25:00Z").unwrap().with_timezone(&Utc);
+        let frame = |min: i64, wet: bool| (now + Duration::minutes(min), make(wet));
+        let rainy = nowcast_from_frames(
+            &[frame(-10, true), frame(-5, true), frame(0, true), frame(30, true)],
+            59.5, 24.5, now,
+        );
+        assert!(matches!(rainy, Some(Nowcast::Raining { .. })), "{rainy:?}");
+        let starting = nowcast_from_frames(
+            &[frame(-10, false), frame(-5, false), frame(0, false), frame(30, true)],
+            59.5, 24.5, now,
+        );
+        assert!(matches!(starting, Some(Nowcast::Starting { starts_in_min: 30, .. })), "{starting:?}");
+        // Dry throughout the +90 min horizon: hidden (no 2-hour dry claim).
+        let dry = nowcast_from_frames(
+            &[frame(-10, false), frame(0, false), frame(90, false)],
+            59.5, 24.5, now,
+        );
+        assert_eq!(dry, None);
+    }
+
+    #[test]
     #[ignore = "network: live Ilmateenistus, Open-Meteo and MeteoAlarm endpoints"]
     fn live_observations_forecast_report_uv_and_alerts() {
         let current = current_weather(59.437, 24.754).expect("live current");
@@ -856,5 +1194,8 @@ mod tests {
         let _ = official_uv(59.437, 24.754).expect("live uv");
         let _ = crate::provider::alerts(59.437, 24.754, "Europe/Tallinn").expect("live alerts");
         let _ = crate::provider::warning_map(59.437, 24.754, Utc::now()).expect("live map");
+        let frames = radar_frames(59.437, 24.754, "150km").expect("live radar");
+        assert!(!frames.is_empty() && frames.has_forecast);
+        let _ = rain_nowcast(59.437, 24.754, Utc::now(), "100km").expect("live nowcast");
     }
 }

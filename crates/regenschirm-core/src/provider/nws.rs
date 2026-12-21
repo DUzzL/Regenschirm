@@ -771,10 +771,14 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
 /// RIDGE2 WMS splits coverage into Alaska, Hawaii and CONUS layers; these
 /// bounding boxes pick the right one.
 fn wms_layer(lat: f64, lon: f64) -> &'static str {
-    if lon < -129.0 && lat > 51.0 {
+    if lat < 25.0 && lon > 140.0 {
+        "guam/guam_bref_qcd:guam_bref_qcd"
+    } else if lat > 51.0 && (lon < -130.0 || lon > 140.0) {
         "alaska/alaska_bref_qcd:alaska_bref_qcd"
     } else if (18.0..=23.0).contains(&lat) && (-161.0..=-154.0).contains(&lon) {
         "hawaii/hawaii_bref_qcd:hawaii_bref_qcd"
+    } else if lat < 20.0 && lon > -70.0 {
+        "carib/carib_bref_qcd:carib_bref_qcd"
     } else {
         "conus/conus_bref_qcd:conus_bref_qcd"
     }
@@ -809,7 +813,7 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
     if frames.is_empty() {
         return Err("NWS radar unavailable".into());
     }
-    Ok(RadarFrames { frames, has_forecast: false })
+    Ok(RadarFrames { frames, has_forecast: false, quota: None })
 }
 
 #[cfg(test)]
@@ -839,6 +843,17 @@ mod tests {
         assert!(records[0].timestamp.ends_with("-06:00"));
         // The 3-day probability block must cover more than the first hour.
         assert!(records.iter().take(24).filter(|r| r.precipitation_probability.is_some()).count() > 12);
+    }
+
+    #[test]
+    fn wms_layers_cover_outlying_territories() {
+        assert_eq!(wms_layer(13.444, 144.794), "guam/guam_bref_qcd:guam_bref_qcd");
+        assert_eq!(wms_layer(15.185, 145.747), "guam/guam_bref_qcd:guam_bref_qcd");
+        assert_eq!(wms_layer(52.0, 172.0), "alaska/alaska_bref_qcd:alaska_bref_qcd");
+        assert_eq!(wms_layer(21.3, -157.8), "hawaii/hawaii_bref_qcd:hawaii_bref_qcd");
+        assert_eq!(wms_layer(18.338, -64.894), "carib/carib_bref_qcd:carib_bref_qcd");
+        assert_eq!(wms_layer(18.4655, -66.1057), "carib/carib_bref_qcd:carib_bref_qcd");
+        assert_eq!(wms_layer(39.05, -95.68), "conus/conus_bref_qcd:conus_bref_qcd");
     }
 
     #[test]

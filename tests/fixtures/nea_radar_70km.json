@@ -1,0 +1,60 @@
+{
+ "code": 0,
+ "data": {
+  "projection": {
+   "type": "Azimuthal Equidistant",
+   "center": {
+    "longitude": 103.972583,
+    "latitude": 1.34911
+   }
+  },
+  "boundaryBox": {
+   "upperLeft": {
+    "longitude": 103.342685,
+    "latitude": 1.97854
+   },
+   "lowerRight": {
+    "longitude": 104.602315,
+    "latitude": 0.719515
+   },
+   "crs": "EPSG:4326"
+  },
+  "records": [
+   {
+    "timestamp": "2026-12-21T17:30:00+08:00",
+    "updatedTimestamp": "2026-12-21T17:29:17+08:00",
+    "image": {
+     "url": "https://dgs-backend-app-assets-production.s3.ap-southeast-1.amazonaws.com/nea-rain-radar-images/png/70km/2026/12/21/rain_70km_202612211730.png?X-Amz-Signature=fixture",
+     "urlExpiresAt": "2026-12-21T17:54:09+08:00",
+     "label": "Transparent_RainAreas_70km_2026122109300000dBR.png",
+     "range": "70km",
+     "format": "png"
+    }
+   },
+   {
+    "timestamp": "2026-12-21T17:25:00+08:00",
+    "updatedTimestamp": "2026-12-21T17:24:17+08:00",
+    "image": {
+     "url": "https://dgs-backend-app-assets-production.s3.ap-southeast-1.amazonaws.com/nea-rain-radar-images/png/70km/2026/12/21/rain_70km_202612211725.png?X-Amz-Signature=fixture",
+     "urlExpiresAt": "2026-12-21T17:54:09+08:00",
+     "label": "Transparent_RainAreas_70km_2026122109250000dBR.png",
+     "range": "70km",
+     "format": "png"
+    }
+   },
+   {
+    "timestamp": "2026-12-21T17:20:00+08:00",
+    "updatedTimestamp": "2026-12-21T17:19:18+08:00",
+    "image": {
+     "url": "https://dgs-backend-app-assets-production.s3.ap-southeast-1.amazonaws.com/nea-rain-radar-images/png/70km/2026/12/21/rain_70km_202612211720.png?X-Amz-Signature=fixture",
+     "urlExpiresAt": "2026-12-21T17:54:09+08:00",
+     "label": "Transparent_RainAreas_70km_2026122109200000dBR.png",
+     "range": "70km",
+     "format": "png"
+    }
+   }
+  ],
+  "paginationToken": "dGltZXN0YW1wPTIwMjYtMTItMjFUMDc6MzA6MDAuMDAwWixkYXRlPXJhaW5SYWRhcjcwa21fMjAyNi0xMi0yMQ=="
+ },
+ "errorMsg": ""
+}

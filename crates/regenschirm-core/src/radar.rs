@@ -805,12 +805,44 @@ pub enum RadarFrameData {
     Png { bytes: Vec<u8>, north: f64, south: f64, west: f64, east: f64 },
 }
 
+/// Shared anonymous-API quota snapshot (KNMI): requests still allowed in
+/// the current window, the window size, and when it resets (epoch seconds).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RadarQuota {
+    pub remaining: i64,
+    pub limit: i64,
+    pub reset_epoch: i64,
+}
+
+/// Short human note about a shared radar quota, e.g. for the map footer.
+pub fn format_quota_note(quota: RadarQuota) -> String {
+    let reset = chrono::DateTime::<chrono::Utc>::from_timestamp(quota.reset_epoch, 0)
+        .map(|t| t.format("%H:%M").to_string())
+        .unwrap_or_else(|| "??:??".to_string());
+    if quota.limit <= 0 {
+        return crate::i18n::tr_fmt(
+            "Radar quota exhausted (shared, resets {reset} UTC)",
+            &[("reset", &reset)],
+        );
+    }
+    crate::i18n::tr_fmt(
+        "Radar quota: {remaining} of {limit} left (shared, resets {reset} UTC)",
+        &[
+            ("remaining", &quota.remaining.to_string()),
+            ("limit", &quota.limit.to_string()),
+            ("reset", &reset),
+        ],
+    )
+}
+
 /// A provider's radar animation: frames oldest-first plus whether the tail
 /// reaches into the forecast.
 #[derive(Clone, Default)]
 pub struct RadarFrames {
     pub frames: Vec<(String, RadarFrameData)>,
     pub has_forecast: bool,
+    /// Shared-API quota state when the provider reports one (KNMI).
+    pub quota: Option<RadarQuota>,
 }
 
 impl RadarFrames {
@@ -822,9 +854,9 @@ impl RadarFrames {
     }
 }
 
-/// Decode an 8-bit non-interlaced PNG to RGBA8. Hand-rolled on top of the
-/// existing flate2 zlib decoder so no new dependency lands in the Flatpak
-/// offline build.
+/// Decode an 8-bit (or 1/2/4-bit palette/grey) non-interlaced PNG to RGBA8.
+/// Hand-rolled on top of the existing flate2 zlib decoder so no new dependency
+/// lands in the Flatpak offline build.
 /// shortcut: interlaced/16-bit PNGs are rejected; upgrade to the `png`
 /// crate if a provider starts serving those.
 pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
@@ -870,8 +902,9 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
         }
         pos = end + 4;
     }
-    if w == 0 || h == 0 || bit_depth != 8 || interlace != 0 {
-        return Err("unsupported PNG (need 8-bit non-interlaced)".into());
+    let subbyte = matches!(bit_depth, 1 | 2 | 4) && matches!(color_type, 0 | 3);
+    if w == 0 || h == 0 || interlace != 0 || !(bit_depth == 8 || subbyte) {
+        return Err("unsupported PNG (need 8-bit or 1/2/4-bit palette/grey, non-interlaced)".into());
     }
     let channels: usize = match color_type {
         0 => 1,
@@ -881,7 +914,14 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
         6 => 4,
         _ => return Err(format!("unsupported PNG color type {color_type}")),
     };
-    let stride = w as usize * channels;
+    // Packed scanline bytes: sub-byte samples share bytes (MSB first).
+    let stride = if subbyte {
+        (w as usize * bit_depth as usize).div_ceil(8)
+    } else {
+        w as usize * channels
+    };
+    // Filter neighbour distance in bytes (1 for sub-byte rows).
+    let bpp = if subbyte { 1 } else { channels };
     let expected = (stride + 1).checked_mul(h as usize).ok_or("PNG overflow")?;
     // Remote header values: cap the output before inflating (a 20k x 20k
     // header would otherwise allow a multi-GB allocation).
@@ -908,9 +948,9 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
         let prev: &[u8] = if y == 0 { &[] } else { &above[(y - 1) * stride..] };
         let dst = &mut current_and_below[..stride];
         for x in 0..stride {
-            let a: i32 = if x >= channels { dst[x - channels] as i32 } else { 0 };
+            let a: i32 = if x >= bpp { dst[x - bpp] as i32 } else { 0 };
             let b: i32 = if y > 0 { prev[x] as i32 } else { 0 };
-            let c: i32 = if x >= channels && y > 0 { prev[x - channels] as i32 } else { 0 };
+            let c: i32 = if x >= bpp && y > 0 { prev[x - bpp] as i32 } else { 0 };
             let pred: i32 = match filter {
                 0 => 0,
                 1 => a,
@@ -926,11 +966,29 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
             dst[x] = src[x].wrapping_add(pred as u8);
         }
     }
-    // Expand to RGBA8.
+    // Expand to RGBA8. Sub-byte samples are unpacked MSB-first per byte.
     let mut rgba = vec![0u8; w as usize * h as usize * 4];
-    for i in 0..(w * h) as usize {
-        let s = &out[i * channels..(i + 1) * channels];
+    let width = w as usize;
+    for i in 0..width * h as usize {
         let d = &mut rgba[i * 4..i * 4 + 4];
+        if subbyte {
+            let bd = bit_depth as usize;
+            let x = i % width;
+            let byte = out[(i / width) * stride + (x * bd) / 8];
+            let shift = 8 - bd - ((x * bd) % 8);
+            let sample = (byte >> shift) & ((1u16 << bd) - 1) as u8;
+            if color_type == 3 {
+                let idx = sample as usize;
+                let rgb = palette.get(idx).copied().unwrap_or([0, 0, 0]);
+                d[0] = rgb[0]; d[1] = rgb[1]; d[2] = rgb[2];
+                d[3] = trns.get(idx).copied().unwrap_or(255);
+            } else {
+                let v = (u16::from(sample) * 255 / ((1u16 << bd) - 1)) as u8;
+                d[0] = v; d[1] = v; d[2] = v; d[3] = 255;
+            }
+            continue;
+        }
+        let s = &out[i * channels..(i + 1) * channels];
         match color_type {
             0 => { d[0] = s[0]; d[1] = s[0]; d[2] = s[0]; d[3] = 255; }
             2 => { d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = 255; }
@@ -1268,11 +1326,72 @@ pub fn overlay_is_wet(img: &RadarOverlayImage, lat: f64, lon: f64) -> Option<boo
     }
     let width = img.width as usize;
     let px = (((mx - xmin) / (xmax - xmin)) * img.width as f64) as usize;
-    let py = (((ymax - my) / (ymax - ymin)) * img.height as f64) as usize;
+    // Normalized Mercator y grows southward: the north edge is `ymin` and the
+    // first image row, so the row index grows with `my - ymin`.
+    let py = (((my - ymin) / (ymax - ymin)) * img.height as f64) as usize;
     let px = px.min(width - 1);
     let py = py.min(img.height as usize - 1);
     let alpha = img.rgba.get((py * width + px) * 4 + 3).copied().unwrap_or(0);
     Some(alpha >= 128)
+}
+
+/// Crop an overlay to `radius_m` (ground metres) around `(lat, lon)` and
+/// downscale the result so its long edge is at most `max_dim` pixels.
+/// National composites (SMHI, CHMI, NEA) are not centred on the user, so a
+/// plain downscale would shrink the local rain area to a few pixels; the
+/// widget snapshot crops first. Returns `None` outside the overlay.
+pub fn crop_overlay_around(
+    img: &RadarOverlayImage,
+    lat: f64,
+    lon: f64,
+    radius_m: f64,
+    max_dim: u32,
+) -> Option<RadarOverlayImage> {
+    if img.width == 0 || img.height == 0 || !(radius_m > 0.0) {
+        return None;
+    }
+    let (mx, my) = mercator_xy(lat, lon);
+    let (xmin, ymin, xmax, ymax) = overlay_mercator_bounds(img);
+    if mx < xmin || mx > xmax || my < ymin || my > ymax {
+        return None;
+    }
+    // Ground metres -> normalized Mercator units (the projected metre is
+    // stretched by 1/cos(lat) away from the equator).
+    const CIRC: f64 = 2.0 * std::f64::consts::PI * 6378137.0;
+    let half = radius_m / lat.to_radians().cos().abs().max(0.15) / CIRC;
+    let (cx0, cy0) = ((mx - half).max(xmin), (my - half).max(ymin));
+    let (cx1, cy1) = ((mx + half).min(xmax), (my + half).min(ymax));
+    if cx1 <= cx0 || cy1 <= cy0 {
+        return None;
+    }
+    let px0 = (((cx0 - xmin) / (xmax - xmin)) * img.width as f64).floor() as usize;
+    let py0 = (((cy0 - ymin) / (ymax - ymin)) * img.height as f64).floor() as usize;
+    let px1 = (((cx1 - xmin) / (xmax - xmin)) * img.width as f64).ceil() as usize;
+    let py1 = (((cy1 - ymin) / (ymax - ymin)) * img.height as f64).ceil() as usize;
+    let (px0, py0) = (px0.min(img.width as usize - 1), py0.min(img.height as usize - 1));
+    let (px1, py1) = (
+        (px1.max(px0 + 1)).min(img.width as usize),
+        (py1.max(py0 + 1)).min(img.height as usize),
+    );
+    let crop_w = (px1 - px0) as u32;
+    let crop_h = (py1 - py0) as u32;
+    let src_stride = img.width as usize * 4;
+    let mut rgba = vec![0u8; crop_w as usize * crop_h as usize * 4];
+    for row in 0..crop_h as usize {
+        let src = img.rgba.get((py0 + row) * src_stride + px0 * 4..(py0 + row) * src_stride + px1 * 4);
+        let Some(src) = src else { return None };
+        rgba[row * crop_w as usize * 4..(row + 1) * crop_w as usize * 4].copy_from_slice(src);
+    }
+    // Bounds of the cropped pixel rectangle, not the requested circle: the
+    // pixel edges may sit slightly inside the requested radius.
+    let fx0 = xmin + (px0 as f64 / img.width as f64) * (xmax - xmin);
+    let fx1 = xmin + (px1 as f64 / img.width as f64) * (xmax - xmin);
+    let fy0 = ymin + (py0 as f64 / img.height as f64) * (ymax - ymin);
+    let fy1 = ymin + (py1 as f64 / img.height as f64) * (ymax - ymin);
+    let (north, west) = mercator_latlon(fx0, fy0);
+    let (south, east) = mercator_latlon(fx1, fy1);
+    let (width, height, rgba) = downscale_rgba(&rgba, crop_w, crop_h, max_dim);
+    Some(RadarOverlayImage { width, height, north, south, west, east, rgba })
 }
 
 /// Sample a radar response at one coordinate without cloning it, decoding only
@@ -1365,6 +1484,49 @@ mod mobile_tests {
         assert_eq!(overlay_is_wet(&img, 43.64949, -79.37815), Some(true), "rain pixel");
         assert_eq!(overlay_is_wet(&img, 43.40334, -80.08623), Some(false), "transparent pixel");
         assert_eq!(overlay_is_wet(&img, 40.0, -79.0), None, "outside the crop");
+    }
+
+    #[test]
+    fn overlay_is_wet_reads_the_northern_row_above_the_centre() {
+        // Wet band only in the top (northern) rows: a point north of centre
+        // must hit it, a point south of centre must stay dry (regression for
+        // the flipped Y axis, which mirrored the sampling row).
+        let mut rgba = vec![0u8; 100 * 100 * 4];
+        for py in 0..10 {
+            for px in 0..100 {
+                rgba[(py * 100 + px) * 4 + 3] = 255;
+            }
+        }
+        let img = RadarOverlayImage {
+            width: 100, height: 100, north: 50.0, south: 40.0, west: 0.0, east: 10.0, rgba,
+        };
+        assert_eq!(overlay_is_wet(&img, 49.5, 5.0), Some(true), "north band");
+        assert_eq!(overlay_is_wet(&img, 40.5, 5.0), Some(false), "south dry");
+        assert_eq!(overlay_is_wet(&img, 60.0, 5.0), None, "outside");
+    }
+
+    #[test]
+    fn crop_overlay_around_centres_on_point_and_caps_size() {
+        let mut rgba = vec![0u8; 200 * 200 * 4];
+        // Wet 2x2 block where (45°, 5°) lands in Mercator space (the exact
+        // centre sits on a pixel boundary, so cover both neighbours).
+        for py in 104..=105 {
+            for px in 99..=100 {
+                rgba[(py * 200 + px) * 4 + 3] = 255;
+            }
+        }
+        let img = RadarOverlayImage {
+            width: 200, height: 200, north: 50.0, south: 40.0, west: 0.0, east: 10.0, rgba,
+        };
+        let cropped = crop_overlay_around(&img, 45.0, 5.0, 20_000.0, 50).expect("crop");
+        assert!(cropped.width.max(cropped.height) <= 50, "{}x{}", cropped.width, cropped.height);
+        assert!(cropped.south < 45.0 && 45.0 < cropped.north, "{:?}", (cropped.south, cropped.north));
+        assert!(cropped.west < 5.0 && 5.0 < cropped.east);
+        assert_eq!(overlay_is_wet(&cropped, 45.0, 5.0), Some(true), "centre pixel survives");
+        assert!(crop_overlay_around(&img, 60.0, 5.0, 20_000.0, 50).is_none());
+        // A radius covering the whole overlay keeps the bounds (downscaled).
+        let whole = crop_overlay_around(&img, 45.0, 5.0, 5_000_000.0, 200).expect("whole");
+        assert_eq!((whole.width, whole.height), (200, 200));
     }
 
     #[test]
@@ -1463,6 +1625,71 @@ mod overlay_tests {
         assert_eq!((w, h), (4, 4));
         let expected: Vec<u8> = rows.concat();
         assert_eq!(rgba, expected);
+    }
+
+    #[test]
+    fn decodes_subbyte_palette_pngs_and_rejects_16bit_or_interlaced() {
+        use std::io::Write;
+        fn make_png(w: u32, h: u32, bd: u8, ct: u8, interlace: u8, plte: &[u8], trns: &[u8], rows: &[Vec<u8>]) -> Vec<u8> {
+            let mut raw = Vec::new();
+            for row in rows {
+                raw.push(0);
+                raw.extend_from_slice(row);
+            }
+            let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+            z.write_all(&raw).unwrap();
+            let idat = z.finish().unwrap();
+            let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+            let mut chunk = |kind: &[u8; 4], data: &[u8]| {
+                png.extend_from_slice(&(data.len() as u32).to_be_bytes());
+                png.extend_from_slice(kind);
+                png.extend_from_slice(data);
+                png.extend_from_slice(&[0, 0, 0, 0]);
+            };
+            let mut ihdr = Vec::new();
+            ihdr.extend_from_slice(&w.to_be_bytes());
+            ihdr.extend_from_slice(&h.to_be_bytes());
+            ihdr.extend_from_slice(&[bd, ct, 0, 0, interlace]);
+            chunk(b"IHDR", &ihdr);
+            if !plte.is_empty() { chunk(b"PLTE", plte); }
+            if !trns.is_empty() { chunk(b"tRNS", trns); }
+            chunk(b"IDAT", &idat);
+            chunk(b"IEND", &[]);
+            png
+        }
+        // 1-bit palette (MSB-first): 1, 0, 1, 1 -> 0b1011_0000
+        let p1 = make_png(4, 1, 1, 3, 0, &[10, 20, 30, 40, 50, 60], &[0, 255], &[vec![0b1011_0000]]);
+        let (_, _, rgba1) = decode_png_rgba(&p1).expect("1-bit palette");
+        assert_eq!(&rgba1[0..4], &[40, 50, 60, 255]);
+        assert_eq!(&rgba1[4..8], &[10, 20, 30, 0]);
+        assert_eq!(&rgba1[8..12], &[40, 50, 60, 255]);
+        assert_eq!(&rgba1[12..16], &[40, 50, 60, 255]);
+        // 2-bit palette (MSB-first): 3, 2, 1, 0 -> 0b11_10_01_00
+        let pal = &[0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3];
+        let p2 = make_png(4, 1, 2, 3, 0, pal, &[0, 128, 200, 255], &[vec![0b11_10_01_00]]);
+        let (_, _, rgba2) = decode_png_rgba(&p2).expect("2-bit palette");
+        assert_eq!(&rgba2[0..4], &[3, 3, 3, 255]);
+        assert_eq!(&rgba2[4..8], &[2, 2, 2, 200]);
+        assert_eq!(&rgba2[8..12], &[1, 1, 1, 128]);
+        assert_eq!(&rgba2[12..16], &[0, 0, 0, 0]);
+        // 4-bit palette (MSB-first): 2, 1, 3 -> [0x21, 0x30]
+        let p4 = make_png(3, 1, 4, 3, 0, pal, &[0, 255, 255, 255], &[vec![0x21, 0x30]]);
+        let (_, _, rgba4) = decode_png_rgba(&p4).expect("4-bit palette");
+        assert_eq!(&rgba4[0..4], &[2, 2, 2, 255]);
+        assert_eq!(&rgba4[4..8], &[1, 1, 1, 255]);
+        assert_eq!(&rgba4[8..12], &[3, 3, 3, 255]);
+        // 4-bit greyscale (MSB-first): 0, 8, 15 -> [0x08, 0xF0]; sample >= 2
+        // used to overflow u8 in `sample * 255`.
+        let g4 = make_png(3, 1, 4, 0, 0, &[], &[], &[vec![0x08, 0xF0]]);
+        let (_, _, rgba_g4) = decode_png_rgba(&g4).expect("4-bit greyscale");
+        assert_eq!(&rgba_g4[0..4], &[0, 0, 0, 255]);
+        assert_eq!(&rgba_g4[4..8], &[136, 136, 136, 255]);
+        assert_eq!(&rgba_g4[8..12], &[255, 255, 255, 255]);
+        // 16-bit and interlaced PNGs stay rejected.
+        let p16 = make_png(1, 1, 16, 6, 0, &[], &[], &[vec![0; 8]]);
+        assert!(decode_png_rgba(&p16).is_err(), "16-bit rejected");
+        let pi = make_png(1, 1, 8, 6, 1, &[], &[], &[vec![0; 4]]);
+        assert!(decode_png_rgba(&pi).is_err(), "interlaced rejected");
     }
 
     #[test]

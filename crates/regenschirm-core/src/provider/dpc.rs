@@ -1,23 +1,27 @@
-//! Italian Civil Protection Department (DPC) Radar-DPC.
+//! Italian Civil Protection Department (DPC) Radar-DPC + Servizio Meteo AM.
 //!
-//! Supplies the SRI precipitation radar through a GeoWebCache WMS endpoint
-//! (WMS 1.1.1, EPSG:3857, fixed zoom-6 2x2 tile window, 5-minute frames).
-//! There are no station observations; the forecast and ERA5 history come
-//! from Open-Meteo and warnings from the shared MeteoAlarm Italy feed. The
-//! product JSON endpoint is called with the public radar site's `Origin`
-//! header.
+//! Supplies the SRI precipitation radar through DPC's GeoWebCache WMS
+//! endpoint (WMS 1.1.1, EPSG:3857, fixed zoom-6 2x2 tile window, 5-minute
+//! frames). Current station observations and 5-day hourly forecasts come from
+//! Servizio Meteo AM (`api.meteoam.it`, attribution required; note that
+//! commercial value-added services require an agreement with Difesa Servizi
+//! SpA), falling back to Open-Meteo on error. ERA5 history comes from
+//! Open-Meteo and warnings from the shared MeteoAlarm Italy feed.
 
-use crate::api::{ApiResult, CurrentResponse, WeatherResponse};
-use crate::provider::{ProviderId, cached_get_bytes, map_ordered};
+use crate::api::{ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse, WeatherSource};
+use crate::provider::{ProviderId, cached_get_bytes, map_ordered, to_local_rfc3339};
 use crate::radar::{RadarFrameData, RadarFrames, RadarOverlayImage, color_rgba_for, decode_png_rgba};
 use chrono::{DateTime, Duration, Timelike, Utc};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::collections::HashMap;
 use std::time::Duration as StdDuration;
 
 const API_URL: &str = "https://radar-api.protezionecivile.it/findLastProductByType";
 const WMS_URL: &str = "https://radar-geowebcache.protezionecivile.it/service/wms";
 const ORIGIN: &str = "https://radar.protezionecivile.it";
+const METEOAM_BASE: &str = "https://api.meteoam.it";
 const LAYER: &str = "radar:sri";
 const TILE_LIMIT: u64 = 256 * 1024;
 const TILE_TTL: StdDuration = StdDuration::from_secs(180);
@@ -34,15 +38,178 @@ const HEIGHT: usize = TILE_SIZE * 2;
 const EARTH_RADIUS: f64 = 6_378_137.0;
 const CIRCUMFERENCE: f64 = 2.0 * std::f64::consts::PI * EARTH_RADIUS;
 
-/// DPC publishes no station data; current conditions come from Open-Meteo.
-pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
-    crate::provider::open_meteo::current_weather(lat, lon)
+#[derive(Deserialize)]
+struct MeteoAmResp {
+    #[serde(default)]
+    timeseries: Value,
+    #[serde(default)]
+    paramlist: Vec<String>,
+    #[serde(default)]
+    extrainfo: Option<MeteoAmExtra>,
+    #[serde(default)]
+    datasets: HashMap<String, HashMap<String, HashMap<String, Value>>>,
 }
 
+#[derive(Default, Deserialize)]
+struct MeteoAmExtra {
+    #[serde(default)]
+    station_name: Vec<String>,
+}
+
+fn meteoam_val(
+    ds: &HashMap<String, HashMap<String, Value>>,
+    param_idx: Option<usize>,
+    time_idx: usize,
+) -> Option<f64> {
+    let pi = param_idx?.to_string();
+    let ti = time_idx.to_string();
+    ds.get(&pi)?.get(&ti)?.as_f64().filter(|v| v.is_finite())
+}
+
+fn meteoam_str(
+    ds: &HashMap<String, HashMap<String, Value>>,
+    param_idx: Option<usize>,
+    time_idx: usize,
+) -> Option<String> {
+    let pi = param_idx?.to_string();
+    let ti = time_idx.to_string();
+    ds.get(&pi)?.get(&ti)?.as_str().map(str::to_string)
+}
+
+/// Servizio Meteo AM weather pictograms (day 01–19, night 31–36; source:
+/// <https://www.meteoam.it/it/legenda-simboli>). Icons 06 and 07 are duplicates.
+fn meteoam_icon(code: Option<&str>) -> (&'static str, &'static str) {
+    match code.unwrap_or("") {
+        "01" => ("dry", "clear-day"),
+        "31" => ("dry", "clear-night"),
+        "02" | "03" | "04" => ("dry", "partly-cloudy-day"),
+        "32" | "33" | "34" => ("dry", "partly-cloudy-night"),
+        "05" | "06" | "07" | "35" => ("dry", "cloudy"),
+        "08" | "09" => ("rain", "rain"),
+        "10" => ("thunderstorm", "thunderstorm"),
+        "11" | "12" => ("sleet", "sleet"),
+        "13" | "14" | "18" | "36" => ("fog", "fog"),
+        "15" => ("hail", "hail"),
+        "16" => ("snow", "snow"),
+        "17" | "19" => ("dry", "wind"),
+        _ => ("dry", "cloudy"),
+    }
+}
+
+fn parse_meteoam_current(bytes: &[u8], lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
+    let resp: MeteoAmResp =
+        serde_json::from_slice(bytes).map_err(|e| format!("MeteoAM obs parse: {e}"))?;
+    let idx = |name: &str| resp.paramlist.iter().position(|p| p == name);
+    let i_temp = idx("2t");
+    for i in 0..resp.datasets.len() {
+        let Some(ds) = resp.datasets.get(&i.to_string()) else { continue };
+        let Some(temp) = meteoam_val(ds, i_temp, 0) else { continue };
+        let Some(ts) = resp
+            .timeseries
+            .get(i)
+            .and_then(|v| v.get(0).or(Some(v)))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let (condition, icon) = meteoam_icon(meteoam_str(ds, idx("icon"), 0).as_deref());
+        let station_name = resp
+            .extrainfo
+            .as_ref()
+            .and_then(|e| e.station_name.get(i))
+            .filter(|s| !s.is_empty())
+            .cloned();
+        return Ok(CurrentResponse {
+            weather: CurrentWeather {
+                timestamp: to_local_rfc3339(ts, ProviderId::Dpc, lat, lon),
+                source_id: None,
+                temperature: Some(temp),
+                dew_point: None,
+                relative_humidity: meteoam_val(ds, idx("r"), 0),
+                pressure_msl: meteoam_val(ds, idx("pmsl"), 0),
+                visibility: None,
+                cloud_cover: None,
+                precipitation_60: None,
+                wind_speed_10: meteoam_val(ds, idx("wkmh"), 0),
+                wind_direction_10: meteoam_val(ds, idx("wdir"), 0),
+                wind_gust_speed_10: None,
+                condition: Some(condition.to_string()),
+                icon: Some(icon.to_string()),
+                sunshine_60: None,
+                solar_60: None,
+            },
+            sources: vec![WeatherSource {
+                id: 0,
+                station_name,
+                height: None,
+                distance: None,
+            }],
+            fallback: false,
+        });
+    }
+    Err("MeteoAM obs missing temperature".to_string())
+}
+
+fn parse_meteoam_weather(bytes: &[u8], lat: f64, lon: f64) -> ApiResult<Vec<WeatherRecord>> {
+    let resp: MeteoAmResp =
+        serde_json::from_slice(bytes).map_err(|e| format!("MeteoAM forecast parse: {e}"))?;
+    let ds = resp.datasets.get("0").ok_or("MeteoAM forecast missing dataset 0")?;
+    let times = resp
+        .timeseries
+        .as_array()
+        .ok_or("MeteoAM forecast missing timeseries")?;
+    let idx = |name: &str| resp.paramlist.iter().position(|p| p == name);
+    let (i_t, i_r, i_tpp, i_wd, i_wk, i_ic) = (
+        idx("2t"), idx("r"), idx("tpp"), idx("wdir"), idx("wkmh"), idx("icon"),
+    );
+    let mut out = Vec::with_capacity(times.len());
+    for (ti, tv) in times.iter().enumerate() {
+        let Some(ts) = tv.as_str() else { continue };
+        let (condition, icon) = meteoam_icon(meteoam_str(ds, i_ic, ti).as_deref());
+        out.push(WeatherRecord {
+            timestamp: to_local_rfc3339(ts, ProviderId::Dpc, lat, lon),
+            temperature: meteoam_val(ds, i_t, ti),
+            precipitation: None,
+            precipitation_probability: meteoam_val(ds, i_tpp, ti),
+            relative_humidity: meteoam_val(ds, i_r, ti),
+            condition: Some(condition.to_string()),
+            icon: Some(icon.to_string()),
+            solar: None,
+            sunshine: None,
+            wind_speed: meteoam_val(ds, i_wk, ti),
+            wind_direction: meteoam_val(ds, i_wd, ti),
+            wind_gust_speed: None,
+        });
+    }
+    if out.is_empty() {
+        return Err("MeteoAM forecast empty".to_string());
+    }
+    Ok(out)
+}
+
+/// Nearest Meteo AM station observation; Open-Meteo fallback and its
+/// `fallback` marker are applied by the shared fetch facade.
+pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
+    let url = format!("{METEOAM_BASE}/deda-ows/api/GetStationRadius/{lat:.4}/{lon:.4}");
+    let bytes = cached_get_bytes(&url, &[], 512 * 1024, StdDuration::from_secs(600))?;
+    parse_meteoam_current(&bytes, lat, lon)
+}
+
+/// 5-day Meteo AM hourly forecast; Open-Meteo fallback is applied by the
+/// shared fetch facade.
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
-    let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
-    resp.hourly_open_meteo = true;
-    Ok(resp)
+    let url = format!("{METEOAM_BASE}/deda-meteograms/api/GetMeteogram/preset1/{lat:.4},{lon:.4}");
+    let bytes = cached_get_bytes(&url, &[], 1024 * 1024, StdDuration::from_secs(1800))?;
+    let records = parse_meteoam_weather(&bytes, lat, lon)?;
+    Ok(WeatherResponse {
+        weather: records,
+        daily: Vec::new(),
+        fallback: false,
+        days4_10_open_meteo: false,
+        hourly_open_meteo: false,
+        confidence: Vec::new(),
+        confidence_open_meteo: false,
+    })
 }
 
 pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherResponse>> {
@@ -368,7 +535,7 @@ pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
     if frames.is_empty() {
         return Err("DPC radar frames unavailable".to_string());
     }
-    Ok(RadarFrames { frames, has_forecast: false })
+    Ok(RadarFrames { frames, has_forecast: false, quota: None })
 }
 
 #[cfg(test)]
@@ -405,6 +572,31 @@ mod tests {
         assert!(max_x2 > max_x && min_y2 < min_y && min_x2 > min_x && max_y2 < max_y);
         assert!((max_x2 - (max_x + (max_x - min_x))).abs() < 1e-3);
         assert!((min_y2 - (min_y - (max_y - min_y))).abs() < 1e-3);
+    }
+
+    #[test]
+    fn parses_meteoam_weather_and_current() {
+        let fc = br#"{"timeseries":["2026-12-21T00:00:00Z"],"paramlist":["2t","r","pmsl","tpp","wdir","wcar","wspd","wkmh","2tf","icon"],"datasets":{"0":{"0":{"0":13},"1":{"0":80},"2":{"0":1012},"3":{"0":40},"4":{"0":180},"7":{"0":12},"9":{"0":"06"}}}}"#;
+        let recs = parse_meteoam_weather(fc, 41.9, 12.5).expect("meteoam fc");
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0].temperature, Some(13.0));
+        assert_eq!(recs[0].precipitation_probability, Some(40.0));
+        assert_eq!(recs[0].wind_speed, Some(12.0));
+        let obs = br#"{"timeseries":[["2026-12-21T11:00:00Z"]],"paramlist":["2t","r","pmsl","wdir","wcar","wspd","wkmh","2tf","icon"],"extrainfo":{"station_name":["Roma - Urbe"]},"datasets":{"0":{"0":{"0":14},"1":{"0":81},"2":{"0":1007},"3":{"0":200},"6":{"0":11},"8":{"0":"03"}}}}"#;
+        let cur = parse_meteoam_current(obs, 41.9, 12.5).expect("meteoam obs");
+        assert_eq!(cur.weather.temperature, Some(14.0));
+        assert_eq!(cur.sources[0].station_name.as_deref(), Some("Roma - Urbe"));
+    }
+
+    #[test]
+    fn meteoam_current_falls_through_to_the_next_station() {
+        let obs = br#"{"timeseries":[["2026-12-21T11:00:00Z"],["2026-12-21T12:00:00Z"]],"paramlist":["2t","r","pmsl","wdir","wcar","wspd","wkmh","2tf","icon"],"extrainfo":{"station_name":["Broken","Roma - Ciampino"]},"datasets":{"0":{"1":{"0":81}},"1":{"0":{"0":12},"8":{"0":"01"}}}}"#;
+        let cur = parse_meteoam_current(obs, 41.9, 12.5).expect("second station");
+        assert_eq!(cur.weather.temperature, Some(12.0));
+        assert_eq!(cur.sources[0].station_name.as_deref(), Some("Roma - Ciampino"));
+        assert_eq!(cur.weather.icon.as_deref(), Some("clear-day"));
+        assert!(cur.weather.timestamp.contains("13:00:00+01:00"), "{}", cur.weather.timestamp);
+        assert!(parse_meteoam_current(br#"{"datasets":{"0":{}}}"#, 41.9, 12.5).is_err());
     }
 
     #[test]

@@ -1715,3 +1715,18 @@ msgstr "El medidor fluvial NOAA NWPS más cercano, mostrado solo mientras inform
 
 msgid "The nearest river gauge, shown only while an official flood warning or high-water threshold applies in your area. The value is the water level at the gauge, not a forecast."
 msgstr "El medidor fluvial más cercano, mostrado solo mientras se aplique una alerta oficial de inundaciones o un umbral de crecida en tu zona. El valor es el nivel del agua en el medidor, no un pronóstico."
+
+msgid "Olive"
+msgstr "Olivo"
+
+msgid "Radar quota: {remaining} of {limit} left (shared, resets {reset} UTC)"
+msgstr "Cupo de radar: quedan {remaining} de {limit} (compartido, se reinicia a las {reset} UTC)"
+
+msgid "Radar quota exhausted (shared, resets {reset} UTC)"
+msgstr "Cupo de radar agotado (compartido, se reinicia a las {reset} UTC)"
+
+msgid "Pollenrapporten (Naturhistoriska riksmuseet) publishes daily pollen levels for Sweden. The tile maps the reported level; it is an orientation, not a medical diagnosis."
+msgstr "Pollenrapporten (Naturhistoriska riksmuseet) publica niveles diarios de polen para Suecia. El mosaico asigna el nivel indicado a una clase; es una orientación, no un diagnóstico médico."
+
+msgid "The Open-Meteo / CAMS pollen forecast shows daily concentrations of six pollen types across Europe. The tile maps the concentration to a load class; it is an orientation, not a medical diagnosis."
+msgstr "El pronóstico de polen de Open-Meteo / CAMS muestra concentraciones diarias de seis tipos de polen en Europa. El mosaico asigna la concentración a una clase de carga; es una orientación, no un diagnóstico médico."

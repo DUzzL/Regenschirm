@@ -966,16 +966,27 @@ private fun SunArcGauge(sunrise: String?, sunset: String?) {
     }
 }
 
-private fun sunProgress(sunrise: String?, sunset: String?): Pair<Double, Boolean>? {
+internal fun sunProgress(
+    sunrise: String?,
+    sunset: String?,
+    now: OffsetDateTime = OffsetDateTime.now(),
+): Pair<Double, Boolean>? {
     val sr = sunrise?.let { runCatching { OffsetDateTime.parse(it) }.getOrNull() } ?: return null
     val ss = sunset?.let { runCatching { OffsetDateTime.parse(it) }.getOrNull() } ?: return null
     val srSec = sr.toLocalTime().toSecondOfDay().toDouble()
     val ssSec = ss.toLocalTime().toSecondOfDay().toDouble()
     if (srSec <= 0.0 || ssSec <= srSec || ssSec >= 86_400.0) return null
-    val nowSec = OffsetDateTime.now(sr.offset).toLocalTime().toSecondOfDay().toDouble()
+    val srEpoch = sr.toEpochSecond()
+    val ssEpoch = ss.toEpochSecond()
+    val nowEpoch = now.toEpochSecond()
+    val daySecs = (ssEpoch - srEpoch).toDouble()
+    if (daySecs <= 0.0) return null
     return when {
-        nowSec < srSec -> (0.25 * (nowSec / srSec).coerceIn(0.0, 1.0)) to false
-        nowSec <= ssSec -> (0.25 + 0.50 * ((nowSec - srSec) / (ssSec - srSec))) to true
-        else -> (0.75 + 0.25 * ((nowSec - ssSec) / (86_400.0 - ssSec)).coerceIn(0.0, 1.0)) to false
+        nowEpoch < srEpoch ->
+            (0.25 * (1.0 - (srEpoch - nowEpoch).toDouble() / srSec).coerceIn(0.0, 1.0)) to false
+        nowEpoch <= ssEpoch ->
+            (0.25 + 0.50 * ((nowEpoch - srEpoch).toDouble() / daySecs)) to true
+        else ->
+            (0.75 + 0.25 * ((nowEpoch - ssEpoch).toDouble() / (86_400.0 - ssSec)).coerceIn(0.0, 1.0)) to false
     }
 }

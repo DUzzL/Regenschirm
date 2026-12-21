@@ -21,6 +21,8 @@
 
 pub mod anm;
 pub mod arso;
+pub mod bmkg;
+pub(crate) mod cap_feed;
 pub mod chmi;
 pub mod dhmz;
 pub mod dmi;
@@ -29,6 +31,9 @@ pub mod dwd;
 pub mod eccc;
 pub mod ilmateenistus;
 pub mod imo;
+pub mod ims;
+pub mod ipma;
+pub mod lvgmc;
 pub mod rmi;
 pub(crate) mod emma;
 pub mod fmi;
@@ -39,7 +44,10 @@ pub mod geo;
 pub mod geo_regions;
 pub mod geosphere;
 pub mod hko;
+pub mod hungaromet;
 pub(crate) mod http_cache;
+pub mod jma;
+pub mod knmi;
 pub mod lhmt;
 pub mod metno;
 pub(crate) mod meteoalarm;
@@ -63,19 +71,20 @@ mod time;
 #[cfg(test)]
 mod tests;
 
-pub use attribution::{active_attribution, attribution, UsedSources};
+pub use attribution::{active_attribution, alert_attribution_for, attribution, UsedSources};
 pub use capabilities::{capabilities, capabilities_for, Capabilities};
 pub use fetch::{
-    alerts, alerts_cached, biowetter, cached_alerts, current_weather, fire_danger, flood,
-    history_day, official_uv, pollen, radar_frames, rain_nowcast, report, storms, storms_local,
-    supports_official_uv, warning_map, warning_region_changed, weather,
+    air_quality, alerts, alerts_cached, biowetter, cached_alerts, current_weather, fire_danger,
+    flood, history_day, official_uv, pollen, radar_frames, rain_nowcast, report, storms,
+    storms_local, supports_official_uv, warning_map, warning_map_cached, warning_region_changed,
+    weather,
 };
 pub use id::{resolve, ProviderId};
 pub use time::{local_date, place_offset};
 pub(crate) use fetch::{current_icon, current_icon_at, wms_mercator_box};
 pub(crate) use http_cache::cached_get_bytes;
 pub(crate) use time::{
-    is_eu_dst, is_solar_day_ts, local_date_offset, local_offset, local_stamp,
+    is_eu_dst, is_israel_dst, is_solar_day_ts, local_date_offset, local_offset, local_stamp,
     to_local_dt, to_local_rfc3339,
 };
 
@@ -222,6 +231,55 @@ pub(crate) fn ensure_today_daily(
     daily
 }
 
+/// Append hourly-aggregated days after the provider's national daily rows up
+/// to `max_days`. Returns the combined rows and whether any tail day was
+/// added (so callers can mark the Open-Meteo horizon extension).
+pub(crate) fn append_aggregated_daily_tail(
+    mut daily: Vec<crate::api::DailyForecast>,
+    records: &[crate::api::WeatherRecord],
+    max_days: usize,
+) -> (Vec<crate::api::DailyForecast>, bool) {
+    if daily.len() >= max_days {
+        return (daily, false);
+    }
+    let last = daily
+        .iter()
+        .filter_map(|d| d.date.get(..10))
+        .max()
+        .map(str::to_string);
+    let mut added = false;
+    for day in crate::daily::aggregate(records) {
+        if daily.len() >= max_days {
+            break;
+        }
+        let date = day.date.format("%Y-%m-%d").to_string();
+        if daily.iter().any(|d| d.date == date)
+            || last.as_deref().is_some_and(|last| date.as_str() <= last)
+        {
+            continue;
+        }
+        if day.tmin.is_none() && day.tmax.is_none() && day.icon.is_none() {
+            continue;
+        }
+        daily.push(crate::api::DailyForecast {
+            date,
+            tmin: day.tmin,
+            tmax: day.tmax,
+            precipitation: day.precip_known.then_some(day.precip_sum),
+            precipitation_q10: None,
+            precipitation_q90: None,
+            sunshine_min: day.sunshine_min,
+            condition: condition_from_icon(day.icon.as_deref()),
+            icon: day.icon,
+        });
+        added = true;
+    }
+    if added {
+        daily.sort_by(|a, b| a.date.cmp(&b.date));
+    }
+    (daily, added)
+}
+
 /// Shared precipitation/cloud icon for the OGC-EDR providers (DMI, FMI).
 /// Missing temperature assumes 10 °C and missing cloud cover 50 %. Returns
 /// `(condition, icon)`; precipitation above 0.05 mm is shown as snow below 1 °C.
@@ -305,4 +363,34 @@ pub(crate) fn cov_series<'a>(resp: &'a CovResp, name: &str) -> &'a [Option<f64>]
 /// Read index `i` of a range, mapping missing and out-of-range entries to `None`.
 pub(crate) fn cov_at(data: &[Option<f64>], i: usize) -> Option<f64> {
     data.get(i).copied().flatten()
+}
+
+/// Closest palette stop for an anti-aliased RGB pixel, within squared colour
+/// distance `max_dist2`. Shared by the radar providers that map a published
+/// palette onto the app's mm/h bands.
+pub(crate) fn nearest_palette_value(
+    (r, g, b): (u8, u8, u8),
+    stops: &[((u8, u8, u8), i16)],
+    max_dist2: i32,
+) -> Option<i16> {
+    let mut best: Option<(i32, i16)> = None;
+    for &((sr, sg, sb), value) in stops {
+        let d = (i32::from(r) - i32::from(sr)).pow(2)
+            + (i32::from(g) - i32::from(sg)).pow(2)
+            + (i32::from(b) - i32::from(sb)).pow(2);
+        if best.is_none_or(|(bd, _)| d < bd) {
+            best = Some((d, value));
+        }
+    }
+    best.filter(|(d, _)| *d <= max_dist2).map(|(_, value)| value)
+}
+
+/// Newest available slot from a WMS layer's `time` dimension: the
+/// `default="..."` attribute following the layer's closing `</Name>` tag.
+pub(crate) fn wms_layer_default_time(xml: &str, layer: &str) -> Option<DateTime<Utc>> {
+    let marker = format!(">{layer}</Name>");
+    let rest = &xml[xml.find(&marker)?..];
+    let value = &rest[rest.find("default=\"")? + "default=\"".len()..];
+    let end = value.find('"')?;
+    crate::api::parse_ts(value[..end].trim()).map(|t| t.with_timezone(&Utc))
 }

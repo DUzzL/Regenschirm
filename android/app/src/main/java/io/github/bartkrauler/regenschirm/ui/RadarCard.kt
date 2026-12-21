@@ -222,6 +222,7 @@ fun RadarCard(
     hasWarnings: Boolean,
     hasSatellite: Boolean,
     radarVersion: Int,
+    quotaNote: String? = null,
     focusToken: Int,
     dataVersion: Int,
     tr: (String) -> String,
@@ -515,6 +516,7 @@ fun RadarCard(
                 showAreas = hasStormAreas,
                 showWarnings = showWarnings && hasWarnings,
                 decimalComma = decimalComma,
+                quotaNote = quotaNote,
                 tr = tr,
             )
             Text(
@@ -564,6 +566,7 @@ private fun RadarLegend(
     showAreas: Boolean,
     showWarnings: Boolean,
     decimalComma: Boolean,
+    quotaNote: String?,
     tr: (String) -> String,
 ) {
     val sep = if (decimalComma) "," else "."
@@ -650,6 +653,14 @@ private fun RadarLegend(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+    if (showRadar && !quotaNote.isNullOrEmpty()) {
+        Text(
+            text = quotaNote,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp),
         )
     }
 }

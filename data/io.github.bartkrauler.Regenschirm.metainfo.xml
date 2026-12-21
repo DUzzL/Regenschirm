@@ -91,6 +91,11 @@
   </supports>
 
   <releases>
+    <release version="1.9" date="2026-12-21">
+      <description>
+        <p>Add seven national weather services (Japan, Hungary, the Netherlands, Portugal, Latvia, Indonesia and Israel) plus official CAP v1.2 warnings from 25 African national meteorological services, with new radar layers for Estonia, Singapore, Japan, Hungary and the Netherlands. Add FMI SILAM and MET Norway air quality, Sweden's Pollenrapporten and an Open-Meteo/CAMS pollen forecast across Europe, IMO Iceland forecasts, Servizio Meteo AM for Italy, more accurate sun and moon calculations, and timezone and radar fixes.</p>
+      </description>
+    </release>
     <release version="1.8.4" date="2026-12-20">
       <description>
         <p>Improve code comments across the shared Rust core, all national provider adapters, the UniFFI bridge, the Linux GTK app, the Android and Wear OS apps, and the GNOME Shell extension. Clarify architecture, caching, provider routing, threading and platform integration while correcting outdated comments; no behavior changes.</p>

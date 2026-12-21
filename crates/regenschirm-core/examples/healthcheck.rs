@@ -42,8 +42,17 @@ const BE: (f64, f64) = (50.8503, 4.3517); // Brussels
 const EE: (f64, f64) = (59.4370, 24.7536); // Tallinn
 const RO: (f64, f64) = (44.4268, 26.1025); // Bucharest
 const IT: (f64, f64) = (41.9028, 12.4964); // Rome
+const JP: (f64, f64) = (35.68, 139.69); // Tokyo
+const HU: (f64, f64) = (47.4979, 19.0402); // Budapest
+const NL: (f64, f64) = (52.370, 4.900); // Amsterdam
 const FR: (f64, f64) = (48.8566, 2.3522); // Paris
 const GB: (f64, f64) = (51.5074, -0.1278); // London
+const KE: (f64, f64) = (-1.286, 36.817); // Nairobi
+const DZ: (f64, f64) = (36.753, 3.058); // Algiers
+const PT: (f64, f64) = (38.7223, -9.1393); // Lisbon
+const LV: (f64, f64) = (56.9496, 24.1052); // Riga
+const ID: (f64, f64) = (-6.1754, 106.8272); // Jakarta
+const IL: (f64, f64) = (31.7683, 35.2137); // Jerusalem
 
 const BODY_LIMIT: u64 = 4 * 1024 * 1024;
 
@@ -219,6 +228,13 @@ fn main() {
     run(&mut rows, "SMHI", "GET radar day listing + 1 PNG frame", || {
         smhi_radar_probe(now)
     });
+    run(&mut rows, "NRM Pollenrapporten", "GET regions + forecasts", || {
+        match provider::smhi::pollen(SE.0, SE.1) {
+            Ok(Some(r)) => Outcome::Pass(format!("{} species", r.series.len())),
+            Ok(None) => Outcome::Warn("off-season: no active pollen forecast".to_string()),
+            Err(e) => Outcome::Fail(e),
+        }
+    });
     run(&mut rows, "Sveriges Radio", "GET api/v3/alerts (VMA)", || {
         match http_get("https://vmaapi.sr.se/api/v3/alerts", &[], BODY_LIMIT)
             .and_then(|b| as_json(&b))
@@ -240,6 +256,11 @@ fn main() {
     });
     run(&mut rows, "MET Norway", "GET metalerts/2.0/current.json", || {
         alerts_outcome(provider::metno::alerts(NO.0, NO.1))
+    });
+    run(&mut rows, "MET Norway", "GET airqualityforecast/0.1", || {
+        ok_or_fail(provider::metno::air_quality(NO.0, NO.1), |a| {
+            format!("AQI {}", a.current.european_aqi.unwrap_or_default().round())
+        })
     });
 
     // ---- Denmark & Greenland: DMI ----
@@ -292,6 +313,11 @@ fn main() {
             Ok(_) => Outcome::Fail("response is not a CAP Atom feed".to_string()),
             Err(e) => Outcome::Fail(e),
         }
+    });
+    run(&mut rows, "FMI", "GET WFS SILAM air quality", || {
+        ok_or_fail(provider::fmi::air_quality(FI.0, FI.1), |a| {
+            format!("AQI {}", a.current.european_aqi.unwrap_or_default().round())
+        })
     });
 
     // ---- Ireland: Met Éireann ----
@@ -408,6 +434,11 @@ fn main() {
             "no current UV data",
         )
     });
+    run(&mut rows, "NEA / MSS", "GET weather-radar-images manifest + PNGs", || {
+        ok_or_fail(provider::nea::radar_frames(SG.0, SG.1, "100km"), |f| {
+            format!("{} radar frames", f.frames.len())
+        })
+    });
     run(&mut rows, "NEA / MSS", "GET Open-Meteo ERA5 history", || {
         optional_doc(
             provider::nea::history_day(SG.0, SG.1, &history_date),
@@ -515,7 +546,7 @@ fn main() {
     run(&mut rows, "IMO", "GET stations + AWS 10min/hour latest", || {
         current_outcome(provider::imo::current_weather(IS.0, IS.1))
     });
-    run(&mut rows, "IMO", "GET Open-Meteo hourly forecast", || {
+    run(&mut rows, "IMO", "GET xmlweather.vedur.is hourly forecast", || {
         weather_outcome(provider::imo::weather(IS.0, IS.1))
     });
     run(&mut rows, "IMO", "GET AWS hourly history", || {
@@ -578,6 +609,14 @@ fn main() {
             format!("{} warning areas", m.areas.len())
         })
     });
+    run(&mut rows, "Ilmateenistus", "GET radar WMS composites + nowcasting", || {
+        ok_or_fail(provider::ilmateenistus::radar_frames(EE.0, EE.1, "150km"), |f| {
+            format!("{} radar frames", f.frames.len())
+        })
+    });
+    run(&mut rows, "Ilmateenistus", "GET radar rain nowcast", || {
+        nowcast_outcome(provider::ilmateenistus::rain_nowcast(EE.0, EE.1, now, "100km"))
+    });
 
     // ---- Romania: ANM ----
     run(&mut rows, "ANM", "GET Open-Meteo hourly forecast", || {
@@ -618,6 +657,101 @@ fn main() {
         ok_or_fail(provider::warning_map(IT.0, IT.1, now), |m| {
             format!("{} warning areas", m.areas.len())
         })
+    });
+
+    // ---- Japan: JMA ----
+    run(&mut rows, "JMA", "GET Open-Meteo hourly forecast", || {
+        weather_outcome(provider::jma::weather(JP.0, JP.1))
+    });
+    run(&mut rows, "JMA", "GET nowcast tiles (targetTimes + hrpns)", || {
+        ok_or_fail(provider::jma::radar_frames(JP.0, JP.1, "150km"), |f| {
+            format!("{} radar frames", f.frames.len())
+        })
+    });
+    run(&mut rows, "JMA", "GET radar rain nowcast", || {
+        nowcast_outcome(provider::jma::rain_nowcast(JP.0, JP.1, now))
+    });
+    run(&mut rows, "JMA", "GET AMeDAS latest + station observation", || {
+        current_outcome(provider::jma::current_weather(JP.0, JP.1))
+    });
+    run(&mut rows, "JMA", "GET weather warnings + overview", || {
+        let alerts = alerts_outcome(provider::jma::alerts(JP.0, JP.1));
+        if matches!(alerts, Outcome::Fail(_)) {
+            return alerts;
+        }
+        report_outcome(provider::jma::report(JP.0, JP.1))
+    });
+
+    // ---- Hungary: HungaroMet ----
+    run(&mut rows, "HungaroMet", "GET Open-Meteo hourly forecast", || {
+        weather_outcome(provider::hungaromet::weather(HU.0, HU.1))
+    });
+    run(&mut rows, "HungaroMet", "GET radar composite NetCDF-ZIP", || {
+        ok_or_fail(provider::hungaromet::radar_frames(HU.0, HU.1, "150km"), |f| {
+            format!("{} radar frames", f.frames.len())
+        })
+    });
+    run(&mut rows, "HungaroMet / MeteoAlarm", "GET Hungary alerts + map", || {
+        alerts_outcome(provider::alerts(HU.0, HU.1, "Europe/Budapest"))
+    });
+
+    // ---- Netherlands: KNMI ----
+    run(&mut rows, "KNMI", "GET Open-Meteo hourly forecast", || {
+        weather_outcome(provider::knmi::weather(NL.0, NL.1))
+    });
+    run(&mut rows, "KNMI", "GET anonymous WMS radar (shared quota)", || {
+        ok_or_fail(provider::knmi::radar_frames(NL.0, NL.1, "150km"), |f| {
+            match f.quota.map(regenschirm_core::radar::format_quota_note) {
+                Some(note) => format!("{} radar frames; {note}", f.frames.len()),
+                None => format!("{} radar frames", f.frames.len()),
+            }
+        })
+    });
+    run(&mut rows, "KNMI / MeteoAlarm", "GET Netherlands alerts + map", || {
+        alerts_outcome(provider::alerts(NL.0, NL.1, "Europe/Amsterdam"))
+    });
+
+    // ---- Portugal: IPMA ----
+    run(&mut rows, "IPMA", "GET Open-Meteo hourly + 5-day daily", || {
+        weather_outcome(provider::ipma::weather(PT.0, PT.1))
+    });
+    run(&mut rows, "IPMA", "GET stations + observations", || {
+        current_outcome(provider::ipma::current_weather(PT.0, PT.1))
+    });
+    run(&mut rows, "IPMA / MeteoAlarm", "GET Portugal alerts + map", || {
+        alerts_outcome(provider::alerts(PT.0, PT.1, "Europe/Lisbon"))
+    });
+
+    // ---- Latvia: LVĢMC ----
+    run(&mut rows, "LVĢMC", "GET Open-Meteo hourly + datastore daily", || {
+        weather_outcome(provider::lvgmc::weather(LV.0, LV.1))
+    });
+    run(&mut rows, "LVĢMC", "GET station CSV + observations CSV", || {
+        current_outcome(provider::lvgmc::current_weather(LV.0, LV.1))
+    });
+    run(&mut rows, "LVĢMC / MeteoAlarm", "GET Latvia alerts + map", || {
+        alerts_outcome(provider::alerts(LV.0, LV.1, "Europe/Riga"))
+    });
+
+    // ---- Indonesia: BMKG ----
+    run(&mut rows, "BMKG", "GET publik/cuaca 3-day forecast", || {
+        weather_outcome(provider::bmkg::weather(ID.0, ID.1))
+    });
+    run(&mut rows, "BMKG CAP", "GET alerter RSS + alerts", || {
+        alerts_outcome(provider::alerts(ID.0, ID.1, "Asia/Jakarta"))
+    });
+    run(&mut rows, "BMKG CAP", "GET warning map", || {
+        ok_or_fail(provider::warning_map(ID.0, ID.1, now), |m| {
+            format!("{} warning areas", m.areas.len())
+        })
+    });
+
+    // ---- Israel: IMS ----
+    run(&mut rows, "IMS", "GET Open-Meteo hourly + city daily XML", || {
+        weather_outcome(provider::ims::weather(IL.0, IL.1))
+    });
+    run(&mut rows, "IMS / MeteoAlarm", "GET Israel alerts + map", || {
+        alerts_outcome(provider::alerts(IL.0, IL.1, "Asia/Jerusalem"))
     });
 
     // ---- USA: NOAA / NWS ----
@@ -688,6 +822,24 @@ fn main() {
             Ok(None) => Outcome::Warn("off-season: no recent pollen rows".to_string()),
             Err(e) => Outcome::Fail(e),
         }
+    });
+
+    // ---- Africa: national CAP v1.2 warning feeds (Open-Meteo forecasts) ----
+    run(&mut rows, "KMD / ClimWeb", "GET Kenya CAP RSS + alerts", || {
+        alerts_outcome(provider::alerts(KE.0, KE.1, "Africa/Nairobi"))
+    });
+    run(&mut rows, "KMD / ClimWeb", "GET Kenya CAP warning map", || {
+        ok_or_fail(provider::warning_map(KE.0, KE.1, now), |m| {
+            format!("{} warning areas", m.areas.len())
+        })
+    });
+    run(&mut rows, "ONM Algeria", "GET Atom CAP feed + alerts", || {
+        alerts_outcome(provider::alerts(DZ.0, DZ.1, "Africa/Algiers"))
+    });
+    run(&mut rows, "ONM Algeria", "GET CAP warning map", || {
+        ok_or_fail(provider::warning_map(DZ.0, DZ.1, now), |m| {
+            format!("{} warning areas", m.areas.len())
+        })
     });
 
     // ---- Europe: MeteoAlarm ----
@@ -895,9 +1047,7 @@ fn uv_outcome(
     match result {
         Ok(Some(report)) => Outcome::Pass(format!("UV {} at {}", report.today, report.station)),
         Ok(None) => {
-            let offset = provider::place_offset(lat, lon, now);
-            let date = provider::local_date(lat, lon, now);
-            if sun::is_daytime(&sun::compute(lat, lon, date, offset), now) {
+            if sun::is_daytime(&sun::compute_at(lat, lon, now), now) {
                 Outcome::Warn("no UV data (daytime)".to_string())
             } else {
                 Outcome::Pass("endpoint ok (no UV at night)".to_string())

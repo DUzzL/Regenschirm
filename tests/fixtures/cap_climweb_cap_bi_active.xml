@@ -1,0 +1,27 @@
+<?xml version='1.0' encoding='utf-8'?>
+<cap:alert xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <cap:identifier>urn:oid:bi-alert-1</cap:identifier>
+  <cap:sender>meteo.burundi@gmail.com</cap:sender>
+  <cap:sent>2099-12-14T11:28:00+02:00</cap:sent>
+  <cap:status>Actual</cap:status>
+  <cap:msgType>Alert</cap:msgType>
+  <cap:scope>Public</cap:scope>
+  <cap:info>
+    <cap:language>fr</cap:language>
+    <cap:event>Pluie/période humide</cap:event>
+    <cap:urgency>Expected</cap:urgency>
+    <cap:severity>Moderate</cap:severity>
+    <cap:certainty>Observed</cap:certainty>
+    <cap:effective>2099-12-14T13:20:00+02:00</cap:effective>
+    <cap:onset>2099-12-20T13:20:00+02:00</cap:onset>
+    <cap:expires>2099-12-31T23:59:59+02:00</cap:expires>
+    <cap:senderName>Institut Géographique du Burundi</cap:senderName>
+    <cap:headline>Fortes précipitations dans une partie du pays</cap:headline>
+    <cap:description>De fortes précipitations sont attendues dans certaines régions naturelles.</cap:description>
+    <cap:instruction>Restez informé et évitez les zones à risque.</cap:instruction>
+    <cap:area>
+      <cap:areaDesc>Bujumbura et environs</cap:areaDesc>
+      <cap:polygon>-3.8,29.0 -3.8,29.8 -3.0,29.8 -3.0,29.0 -3.8,29.0</cap:polygon>
+    </cap:area>
+  </cap:info>
+</cap:alert>

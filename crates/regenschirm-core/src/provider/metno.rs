@@ -436,6 +436,92 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
     Ok(WarningMap { areas })
 }
 
+// ---- Air quality (airqualityforecast/0.1, CC BY 4.0) ----
+
+#[derive(Debug, Deserialize)]
+struct AqResp {
+    #[serde(default)]
+    data: AqData,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct AqData {
+    #[serde(default)]
+    time: Vec<AqStep>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AqStep {
+    #[serde(default)]
+    from: String,
+    #[serde(default)]
+    variables: std::collections::HashMap<String, AqVar>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AqVar {
+    #[serde(default)]
+    value: Option<f64>,
+}
+
+fn parse_air_quality(body: &str) -> ApiResult<crate::air::AirResponse> {
+    parse_air_quality_at(body, Utc::now())
+}
+
+fn parse_air_quality_at(body: &str, now: DateTime<Utc>) -> ApiResult<crate::air::AirResponse> {
+    let resp: AqResp = serde_json::from_str(body).map_err(|e| format!("METNO AQ parse: {e}"))?;
+    let step = resp
+        .data
+        .time
+        .iter()
+        .filter_map(|s| {
+            crate::api::parse_ts(&s.from)
+                .map(|t| t.with_timezone(&Utc))
+                .filter(|t| *t <= now)
+                .map(|t| (t, s))
+        })
+        .max_by_key(|(t, _)| *t)
+        .map(|(_, s)| s)
+        .or_else(|| resp.data.time.first())
+        .ok_or("METNO AQ empty timeseries")?;
+    let get = |k: &str| {
+        step.variables
+            .get(k)
+            .and_then(|v| v.value)
+            .filter(|v| v.is_finite() && *v >= 0.0)
+    };
+    let pm2_5 = get("pm25_concentration");
+    let pm10 = get("pm10_concentration");
+    let ozone = get("o3_concentration");
+    let no2 = get("no2_concentration");
+    let european_aqi = crate::air::european_aqi_from_pollutants(pm2_5, pm10, ozone, no2);
+    if european_aqi.is_none() && pm2_5.is_none() && pm10.is_none() {
+        return Err("METNO AQ missing pollutant readings".to_string());
+    }
+    Ok(crate::air::AirResponse {
+        current: crate::air::AirCurrent {
+            european_aqi,
+            pm2_5,
+            pm10,
+            ozone,
+            nitrogen_dioxide: no2,
+            uv_index: None,
+        },
+        hourly: None,
+        source: Some("metno".to_string()),
+    })
+}
+
+/// Official Norwegian air-quality forecast (CC BY 4.0, revalidating cache).
+pub fn air_quality(lat: f64, lon: f64) -> ApiResult<crate::air::AirResponse> {
+    let (la, lo) = latlon_parts(lat, lon);
+    let body = crate::provider::http_cache::revalidating_get(
+        &format!("{BASE}/airqualityforecast/0.1/?lat={la}&lon={lo}"),
+        BODY_LIMIT,
+    )?;
+    parse_air_quality(&body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -514,6 +600,27 @@ mod tests {
     #[test]
     fn coords_truncate_to_four_decimals() {
         assert_eq!(latlon_parts(59.91395, 10.75224), ("59.9139".into(), "10.7522".into()));
+    }
+
+    #[test]
+    fn metno_air_quality_parses_pollutants_and_aqi() {
+        let body = r#"{"data":{"time":[{"variables":{"pm25_concentration":{"value":15.0},"pm10_concentration":{"value":20.0},"o3_concentration":{"value":40.0},"no2_concentration":{"value":30.0}}}]}}"#;
+        let aq = parse_air_quality(body).expect("MET Norway AQ");
+        assert_eq!(aq.source.as_deref(), Some("metno"));
+        assert_eq!(aq.current.pm2_5, Some(15.0));
+        assert!(aq.current.european_aqi.unwrap() > 20.0);
+    }
+
+    #[test]
+    fn metno_air_quality_picks_latest_past_step() {
+        let body = r#"{"data":{"time":[
+            {"from":"2026-12-21T06:00:00Z","variables":{"pm25_concentration":{"value":5.0}}},
+            {"from":"2026-12-21T12:00:00Z","variables":{"pm25_concentration":{"value":20.0}}},
+            {"from":"2026-12-21T18:00:00Z","variables":{"pm25_concentration":{"value":99.0}}}
+        ]}}"#;
+        let now = crate::api::parse_ts("2026-12-21T13:00:00Z").unwrap().with_timezone(&Utc);
+        let aq = parse_air_quality_at(body, now).expect("MET Norway AQ");
+        assert_eq!(aq.current.pm2_5, Some(20.0));
     }
 
     #[test]

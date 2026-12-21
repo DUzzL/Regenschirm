@@ -21,9 +21,9 @@
 
 use super::time::{dwd_day_window, is_solar_day, DWD_TZ};
 use super::{
-    anm, arso, chmi, dhmz, dmi, dpc, dwd, eccc, emma, fmi, geo, geosphere, hko, ilmateenistus,
-    imgw, imo, lhmt, met_eireann, meteoalarm, meteolux, meteoswiss, metno, nea, nws, open_meteo,
-    rmi, resolve, smhi, ProviderId,
+    anm, arso, bmkg, cap_feed, chmi, dhmz, dmi, dpc, dwd, eccc, emma, fmi, geo, geosphere, hko,
+    hungaromet, ilmateenistus, imgw, imo, ims, ipma, jma, knmi, lhmt, lvgmc, met_eireann,
+    meteoalarm, meteolux, meteoswiss, metno, nea, nws, open_meteo, rmi, resolve, smhi, ProviderId,
 };
 use crate::api::{AlertsResponse, ApiResult, CurrentResponse, WeatherResponse};
 use crate::biowetter::BiowetterReport;
@@ -163,10 +163,21 @@ pub fn current_weather(lat: f64, lon: f64, _tz: &str) -> ApiResult<CurrentRespon
         ProviderId::Ilmateenistus => ilmateenistus::current_weather(lat, lon),
         ProviderId::Anm => anm::current_weather(lat, lon),
         ProviderId::Dpc => dpc::current_weather(lat, lon),
-        ProviderId::OpenMeteo => open_meteo::current_weather(lat, lon),
+        ProviderId::Jma => jma::current_weather(lat, lon),
+        ProviderId::HungaroMet => hungaromet::current_weather(lat, lon),
+        ProviderId::Knmi => knmi::current_weather(lat, lon),
+        ProviderId::Ipma => ipma::current_weather(lat, lon),
+        ProviderId::Lvgmc => lvgmc::current_weather(lat, lon),
+        ProviderId::Bmkg | ProviderId::Ims | ProviderId::OpenMeteo => {
+            open_meteo::current_weather(lat, lon)
+        }
     };
-    // DPC has no station network and already uses Open-Meteo for current conditions.
-    if matches!(id, ProviderId::OpenMeteo | ProviderId::Dpc) {
+    // These providers already use Open-Meteo for current conditions by design.
+    if matches!(
+        id,
+        ProviderId::OpenMeteo | ProviderId::HungaroMet | ProviderId::Knmi
+            | ProviderId::Bmkg | ProviderId::Ims
+    ) {
         return primary;
     }
     with_open_meteo_fallback(primary, || open_meteo::current_weather(lat, lon))
@@ -216,6 +227,13 @@ pub fn weather(
         ProviderId::Ilmateenistus => ilmateenistus::weather(lat, lon),
         ProviderId::Anm => anm::weather(lat, lon),
         ProviderId::Dpc => dpc::weather(lat, lon),
+        ProviderId::Jma => jma::weather(lat, lon),
+        ProviderId::HungaroMet => hungaromet::weather(lat, lon),
+        ProviderId::Knmi => knmi::weather(lat, lon),
+        ProviderId::Ipma => ipma::weather(lat, lon),
+        ProviderId::Lvgmc => lvgmc::weather(lat, lon),
+        ProviderId::Bmkg => bmkg::weather(lat, lon),
+        ProviderId::Ims => ims::weather(lat, lon),
         ProviderId::OpenMeteo => open_meteo::weather(lat, lon),
     };
     // These providers use Open-Meteo for the hourly forecast by design; no second fallback.
@@ -224,16 +242,20 @@ pub fn weather(
         ProviderId::OpenMeteo
             | ProviderId::Imgw
             | ProviderId::Chmi
-            | ProviderId::Imo
             | ProviderId::Rmi
             | ProviderId::Ilmateenistus
             | ProviderId::Anm
-            | ProviderId::Dpc
+            | ProviderId::Jma
+            | ProviderId::HungaroMet
+            | ProviderId::Knmi
+            | ProviderId::Ipma
+            | ProviderId::Lvgmc
+            | ProviderId::Ims
     ) {
         primary
     } else {
         let primary = with_open_meteo_fallback(primary, || open_meteo::weather(lat, lon));
-        if !extend || !matches!(id, ProviderId::GeoSphere | ProviderId::Dmi) {
+        if !extend || !matches!(id, ProviderId::GeoSphere | ProviderId::Dmi | ProviderId::Bmkg) {
             if id == ProviderId::Arso && extend {
                 match primary {
                     Ok(response) if !response.fallback => {
@@ -341,12 +363,21 @@ pub fn history_day(
         ProviderId::Imo => imo::history_day(lat, lon, day),
         ProviderId::Rmi => rmi::history_day(lat, lon, day),
         ProviderId::Dpc => dpc::history_day(lat, lon, day),
+        ProviderId::Jma => jma::history_day(lat, lon, day),
+        ProviderId::HungaroMet => hungaromet::history_day(lat, lon, day),
+        ProviderId::Knmi => knmi::history_day(lat, lon, day),
+        ProviderId::Ipma => ipma::history_day(lat, lon, day),
+        ProviderId::Lvgmc => lvgmc::history_day(lat, lon, day),
+        ProviderId::Bmkg => bmkg::history_day(lat, lon, day),
+        ProviderId::Ims => ims::history_day(lat, lon, day),
         ProviderId::OpenMeteo => open_meteo::history_day(lat, lon, day),
     };
     // These providers already use Open-Meteo for history by design; no second fallback.
     if matches!(
         id,
         ProviderId::OpenMeteo | ProviderId::Nws | ProviderId::Hko | ProviderId::Nea | ProviderId::Dpc
+            | ProviderId::Jma | ProviderId::HungaroMet | ProviderId::Knmi
+            | ProviderId::Ipma | ProviderId::Lvgmc | ProviderId::Bmkg | ProviderId::Ims
     ) {
         return primary;
     }
@@ -379,9 +410,18 @@ pub fn alerts(lat: f64, lon: f64, _tz: &str) -> ApiResult<AlertsResponse> {
         ProviderId::Nws => nws::alerts(lat, lon),
         ProviderId::Eccc => eccc::alerts(lat, lon),
         ProviderId::MetNo => metno::alerts(lat, lon),
-        ProviderId::Dmi | ProviderId::OpenMeteo | ProviderId::MeteoSwiss | ProviderId::Lhmt
+        ProviderId::OpenMeteo => {
+            if cap_feed::has_feed_for_point(lat, lon) {
+                cap_feed::alerts(lat, lon)
+            } else {
+                meteoalarm::alerts(lat, lon)
+            }
+        }
+        ProviderId::Bmkg => cap_feed::alerts(lat, lon),
+        ProviderId::Dmi | ProviderId::MeteoSwiss | ProviderId::Lhmt
         | ProviderId::Chmi | ProviderId::Dhmz | ProviderId::Arso | ProviderId::Rmi
-        | ProviderId::Anm | ProviderId::Dpc => {
+        | ProviderId::Anm | ProviderId::Dpc | ProviderId::HungaroMet | ProviderId::Knmi
+        | ProviderId::Lvgmc | ProviderId::Ims | ProviderId::Ipma => {
             meteoalarm::alerts(lat, lon)
         }
         ProviderId::MetEireann => met_eireann::alerts(lat, lon),
@@ -391,6 +431,7 @@ pub fn alerts(lat: f64, lon: f64, _tz: &str) -> ApiResult<AlertsResponse> {
         ProviderId::Ilmateenistus => ilmateenistus::alerts(lat, lon),
         ProviderId::Hko => hko::alerts(lat, lon),
         ProviderId::Imo => imo::alerts(lat, lon),
+        ProviderId::Jma => jma::alerts(lat, lon),
         ProviderId::Nea => Ok(AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false }),
     }
 }
@@ -410,12 +451,17 @@ pub fn warning_region_changed(from_lat: f64, from_lon: f64, to_lat: f64, to_lon:
     if from_iso != to_iso {
         return true;
     }
+    if from_provider == ProviderId::OpenMeteo && from_iso.is_some_and(cap_feed::has_feed) {
+        return false;
+    }
     if matches!(
         from_provider,
         ProviderId::Dmi | ProviderId::OpenMeteo | ProviderId::MeteoSwiss
             | ProviderId::Lhmt | ProviderId::MeteoLux | ProviderId::Chmi
             | ProviderId::Dhmz | ProviderId::Arso | ProviderId::Rmi
             | ProviderId::Ilmateenistus | ProviderId::Anm | ProviderId::Dpc
+            | ProviderId::HungaroMet | ProviderId::Knmi | ProviderId::Lvgmc | ProviderId::Ims
+            | ProviderId::Ipma
     ) {
         let Some(iso) = to_iso else { return false; };
         return emma::codes_for_point(iso, from_lat, from_lon)
@@ -429,9 +475,14 @@ pub fn warning_region_changed(from_lat: f64, from_lon: f64, to_lat: f64, to_lon:
 /// exact current point; other providers keep their legacy `alerts` entry.
 pub fn alerts_cached(cache: &Cache, lat: f64, lon: f64, tz: &str) -> ApiResult<AlertsResponse> {
     match resolve(lat, lon) {
+        ProviderId::OpenMeteo if cap_feed::has_feed_for_point(lat, lon) => {
+            cap_feed::alerts_cached(cache, lat, lon)
+        }
+        ProviderId::Bmkg => cap_feed::alerts_cached(cache, lat, lon),
         ProviderId::Dmi | ProviderId::OpenMeteo | ProviderId::MeteoSwiss | ProviderId::Lhmt
         | ProviderId::Chmi | ProviderId::Dhmz | ProviderId::Arso | ProviderId::Rmi
-        | ProviderId::Anm | ProviderId::Dpc => {
+        | ProviderId::Anm | ProviderId::Dpc | ProviderId::HungaroMet | ProviderId::Knmi
+        | ProviderId::Lvgmc | ProviderId::Ims | ProviderId::Ipma => {
             meteoalarm::alerts_cached(cache, lat, lon)
         }
         _ => {
@@ -448,9 +499,14 @@ pub fn cached_alerts(
     cache: &Cache, lat: f64, lon: f64, max_age_secs: i64,
 ) -> Option<(AlertsResponse, std::time::SystemTime)> {
     match resolve(lat, lon) {
+        ProviderId::OpenMeteo if cap_feed::has_feed_for_point(lat, lon) => {
+            cap_feed::cached_alerts(cache, lat, lon, max_age_secs)
+        }
+        ProviderId::Bmkg => cap_feed::cached_alerts(cache, lat, lon, max_age_secs),
         ProviderId::Dmi | ProviderId::OpenMeteo | ProviderId::MeteoSwiss | ProviderId::Lhmt
         | ProviderId::Chmi | ProviderId::Dhmz | ProviderId::Arso | ProviderId::Rmi
-        | ProviderId::Anm | ProviderId::Dpc => {
+        | ProviderId::Anm | ProviderId::Dpc | ProviderId::HungaroMet | ProviderId::Knmi
+        | ProviderId::Lvgmc | ProviderId::Ims | ProviderId::Ipma => {
             meteoalarm::cached_alerts(cache, lat, lon, max_age_secs)
         }
         _ => cache.load("alerts", lat, lon, max_age_secs),
@@ -491,15 +547,44 @@ pub fn warning_map(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningM
         ProviderId::Eccc => eccc::warning_map(lat, lon),
         ProviderId::MetNo => metno::warning_map(lat, lon),
         ProviderId::Fmi => fmi::warning_map(lat, lon),
-        ProviderId::Dmi | ProviderId::OpenMeteo | ProviderId::MeteoSwiss
+        ProviderId::OpenMeteo => {
+            if cap_feed::has_feed_for_point(lat, lon) {
+                cap_feed::warning_map(lat, lon, now)
+            } else {
+                meteoalarm::warning_map(lat, lon, now)
+            }
+        }
+        ProviderId::Bmkg => cap_feed::warning_map(lat, lon, now),
+        ProviderId::Dmi | ProviderId::MeteoSwiss
         | ProviderId::Lhmt | ProviderId::MeteoLux | ProviderId::Chmi
         | ProviderId::Dhmz | ProviderId::Arso | ProviderId::Rmi
-        | ProviderId::Ilmateenistus | ProviderId::Anm | ProviderId::Dpc => {
+        | ProviderId::Ilmateenistus | ProviderId::Anm | ProviderId::Dpc
+        | ProviderId::HungaroMet | ProviderId::Knmi | ProviderId::Lvgmc | ProviderId::Ims
+        | ProviderId::Ipma => {
             meteoalarm::warning_map(lat, lon, now)
         }
         ProviderId::MetEireann => met_eireann::warning_map(lat, lon),
         ProviderId::Imo => imo::warning_map(lat, lon, now),
-        ProviderId::Imgw | ProviderId::Hko | ProviderId::Nea => Ok(WarningMap::default()),
+        ProviderId::Imgw | ProviderId::Hko | ProviderId::Nea | ProviderId::Jma => {
+            Ok(WarningMap::default())
+        }
+    }
+}
+
+/// Like [`warning_map`], but lets the CAP feed route persist and reuse the
+/// parsed country feed cache across launches.
+pub fn warning_map_cached(
+    cache: &Cache,
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> ApiResult<WarningMap> {
+    if matches!(resolve(lat, lon), ProviderId::OpenMeteo | ProviderId::Bmkg)
+        && cap_feed::has_feed_for_point(lat, lon)
+    {
+        cap_feed::warning_map_cached(cache, lat, lon, now)
+    } else {
+        warning_map(lat, lon, now)
     }
 }
 
@@ -534,13 +619,54 @@ pub fn official_uv(lat: f64, lon: f64) -> ApiResult<Option<OfficialUvReport>> {
     }
 }
 
-/// Official pollen report where the provider offers one (DWD, MeteoSwiss);
-/// otherwise `Ok(None)`.
+/// Air quality with national providers preferred over Open-Meteo/CAMS.
+/// FMI (SILAM) and MET Norway (`airqualityforecast/0.1`) supply the pollutant
+/// concentrations; the UV index and today's UV peak still come from Open-Meteo
+/// / CAMS, so they are merged in and credited separately. A national failure
+/// falls back to the full Open-Meteo/CAMS response.
+pub fn air_quality(lat: f64, lon: f64) -> ApiResult<crate::air::AirResponse> {
+    let primary: Option<fn(f64, f64) -> ApiResult<crate::air::AirResponse>> =
+        match resolve(lat, lon) {
+            ProviderId::Fmi => Some(fmi::air_quality),
+            ProviderId::MetNo => Some(metno::air_quality),
+            _ => None,
+        };
+    let Some(fetch_primary) = primary else {
+        return crate::air::fetch(lat, lon);
+    };
+    let (national, om) = std::thread::scope(|scope| {
+        let handle = scope.spawn(move || fetch_primary(lat, lon));
+        let om = crate::air::fetch(lat, lon);
+        (
+            handle
+                .join()
+                .unwrap_or_else(|_| Err("national air quality fetch panicked".to_string())),
+            om,
+        )
+    });
+    match national {
+        Ok(mut resp) => {
+            if let Ok(om) = om {
+                resp.current.uv_index = om.current.uv_index;
+                resp.hourly = om.hourly;
+            }
+            Ok(resp)
+        }
+        Err(_) => om,
+    }
+}
+
+/// Official pollen report where the provider offers one (DWD, MeteoSwiss,
+/// Sweden Pollenrapporten); falls back to Open-Meteo / CAMS inside Europe.
 pub fn pollen(lat: f64, lon: f64) -> ApiResult<Option<PollenReport>> {
     match resolve(lat, lon) {
         ProviderId::Dwd => dwd::pollen(lat, lon),
         ProviderId::MeteoSwiss => meteoswiss::pollen(lat, lon),
-        _ => Ok(None),
+        ProviderId::Smhi => match smhi::pollen(lat, lon) {
+            Ok(report) => Ok(report),
+            Err(_) => crate::pollen::fetch_open_meteo(lat, lon),
+        },
+        _ => crate::pollen::fetch_open_meteo(lat, lon),
     }
 }
 
@@ -579,6 +705,7 @@ pub fn report(lat: f64, lon: f64, state: Option<&str>) -> ApiResult<Option<DwdRe
         ProviderId::Chmi => chmi::report(lat, lon),
         ProviderId::Arso => arso::report(lat, lon),
         ProviderId::Ilmateenistus => ilmateenistus::report(lat, lon),
+        ProviderId::Jma => jma::report(lat, lon),
         _ => Ok(None),
     }
 }
@@ -617,7 +744,9 @@ pub fn rain_nowcast(
         ProviderId::MetNo => metno::rain_nowcast(lat, lon, now),
         ProviderId::Eccc => eccc::rain_nowcast(lat, lon, coverage, now),
         ProviderId::Nea => nea::rain_nowcast(lat, lon, now),
+        ProviderId::Ilmateenistus => ilmateenistus::rain_nowcast(lat, lon, now, coverage),
         ProviderId::Chmi => chmi::rain_nowcast(lat, lon, now),
+        ProviderId::Jma => jma::rain_nowcast(lat, lon, now),
         _ => Ok(None),
     }
 }
@@ -656,6 +785,11 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
         ProviderId::Chmi => chmi::radar_frames(lat, lon),
         ProviderId::Arso => arso::radar_frames(lat, lon),
         ProviderId::Dpc => dpc::radar_frames(lat, lon),
+        ProviderId::Ilmateenistus => ilmateenistus::radar_frames(lat, lon, coverage),
+        ProviderId::Nea => nea::radar_frames(lat, lon, coverage),
+        ProviderId::Jma => jma::radar_frames(lat, lon, coverage),
+        ProviderId::HungaroMet => hungaromet::radar_frames(lat, lon, coverage),
+        ProviderId::Knmi => knmi::radar_frames(lat, lon, coverage),
         _ => Ok(RadarFrames::default()),
     }
 }

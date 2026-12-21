@@ -11,20 +11,24 @@ pub const URL: &str = "https://air-quality-api.open-meteo.com/v1/air-quality";
 
 /// Fetch current air-quality values and today's hourly UV forecast.
 pub fn fetch(lat: f64, lon: f64) -> ApiResult<AirResponse> {
-    get_json_url(URL, &[
+    let mut resp: AirResponse = get_json_url(URL, &[
         ("latitude", lat.to_string()),
         ("longitude", lon.to_string()),
         ("current", "european_aqi,pm2_5,pm10,ozone,nitrogen_dioxide,uv_index".to_string()),
         ("hourly", "uv_index".to_string()),
         ("forecast_days", "1".to_string()),
         ("timezone", "auto".to_string()),
-    ])
+    ])?;
+    resp.source = Some("open-meteo".to_string());
+    Ok(resp)
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AirResponse {
     pub current: AirCurrent,
     #[serde(default)] pub hourly: Option<AirHourly>,
+    /// Data source tag (`"open-meteo"`, `"fmi"`, `"metno"`, etc.); `None` for older cache files.
+    #[serde(default)] pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -125,6 +129,38 @@ impl AqiLevel {
 
 }
 
+/// Compute an approximate European AQI (0–100+ EEA scale) from pollutant
+/// concentrations in µg/m³ when a national provider reports raw concentrations
+/// without an EU index. Takes the worst (maximum) pollutant sub-index.
+pub(crate) fn european_aqi_from_pollutants(
+    pm2_5: Option<f64>,
+    pm10: Option<f64>,
+    o3: Option<f64>,
+    no2: Option<f64>,
+) -> Option<f64> {
+    let sub = |val: Option<f64>, b: [f64; 5]| -> Option<f64> {
+        let v = val.filter(|x| x.is_finite() && *x >= 0.0)?;
+        let aqi = [0.0, 20.0, 40.0, 60.0, 80.0, 100.0];
+        let mut prev = 0.0;
+        for (i, &hi) in b.iter().enumerate() {
+            if v <= hi {
+                return Some(aqi[i] + (v - prev) / (hi - prev) * 20.0);
+            }
+            prev = hi;
+        }
+        Some(100.0 + (v - b[4]) / b[4] * 20.0)
+    };
+    [
+        sub(pm2_5, [10.0, 20.0, 25.0, 50.0, 75.0]),
+        sub(pm10, [20.0, 40.0, 50.0, 100.0, 150.0]),
+        sub(o3, [50.0, 100.0, 130.0, 240.0, 380.0]),
+        sub(no2, [40.0, 90.0, 120.0, 230.0, 340.0]),
+    ]
+    .into_iter()
+    .flatten()
+    .reduce(f64::max)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +225,13 @@ mod tests {
             uv_index: vec![Some(9.0), Some(9.0), Some(4.0)],
         });
         assert_eq!(r.today_uv_peak(), Some((4.0, "14:00".into())));
+    }
+
+    #[test]
+    fn european_aqi_picks_worst_pollutant_subindex() {
+        assert_eq!(european_aqi_from_pollutants(None, None, None, None), None);
+        // PM2.5 = 20 -> 40.0; NO2 = 40 -> 20.0 => max is 40.0
+        let aqi = european_aqi_from_pollutants(Some(20.0), None, None, Some(40.0)).unwrap();
+        assert!((aqi - 40.0).abs() < 1e-6);
     }
 }

@@ -19,7 +19,7 @@ use crate::pollen::distance_km;
 use crate::provider::{ProviderId, trusted_provider_url};
 use crate::radar::{RadarFrameData, RadarFrames, decode_png_rgba, smhi_tm_to_mercator};
 use crate::warning_map::{WarningArea, WarningMap};
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -916,7 +916,182 @@ pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
     if frames.is_empty() {
         return Err("SMHI radar frames unavailable".into());
     }
-    Ok(RadarFrames { frames, has_forecast: false })
+    Ok(RadarFrames { frames, has_forecast: false, quota: None })
+}
+
+// ---- Pollen (Pollenrapporten / Naturhistoriska riksmuseet, CC BY-SA 4.0) ----
+
+const POLLEN_BASE: &str = "https://api.pollenrapporten.se/v1";
+
+#[derive(Debug, Clone, Deserialize)]
+struct PollenRegionsResp {
+    #[serde(default)]
+    items: Vec<PollenRegion>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct PollenRegion {
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    latitude: String,
+    #[serde(default)]
+    longitude: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct PollenForecastResp {
+    #[serde(default)]
+    items: Vec<PollenForecastItem>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PollenForecastItem {
+    #[serde(default)]
+    start_date: String,
+    #[serde(default)]
+    is_end_of_season: bool,
+    #[serde(default)]
+    level_series: Vec<PollenLevelPoint>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PollenLevelPoint {
+    #[serde(default)]
+    pollen_id: String,
+    #[serde(default)]
+    level: i32,
+    #[serde(default)]
+    time: String,
+}
+
+fn sweden_pollen_kind(id: &str) -> Option<crate::pollen::PollenKind> {
+    use crate::pollen::PollenKind;
+    // Fixed IDs from https://api.pollenrapporten.se/v1/pollen-types.
+    match id {
+        "2a2a2a2a-2a2a-4a2a-aa2a-2a313a323233" => Some(PollenKind::Hasel),
+        "2a2a2a2a-2a2a-4a2a-aa2a-2a313a323236" => Some(PollenKind::Erle),
+        "2a2a2a2a-2a2a-4a2a-aa2a-2a313a323332" => Some(PollenKind::Birke),
+        "2a2a2a2a-2a2a-4a2a-aa2a-2a313a323335" => Some(PollenKind::Buche),
+        "2a2a2a2a-2a2a-4a2a-aa2a-2a313a323337" => Some(PollenKind::Eiche),
+        "2a2a2a2a-2a2a-4a2a-aa2a-2a313a323433" => Some(PollenKind::Graeser),
+        "2a2a2a2a-2a2a-4a2a-aa2a-2a313a323530" => Some(PollenKind::Beifuss),
+        "2a2a2a2a-2a2a-4a2a-aa2a-2a313a323533" => Some(PollenKind::Ambrosia),
+        _ => None,
+    }
+}
+
+fn sweden_pollen_level(level: i32) -> Option<crate::pollen::PollenLevel> {
+    use crate::pollen::PollenLevel;
+    match level {
+        0 => Some(PollenLevel::None),
+        1 => Some(PollenLevel::Low),
+        2 => Some(PollenLevel::LowToModerate),
+        3 => Some(PollenLevel::Moderate),
+        4 => Some(PollenLevel::ModerateToHigh),
+        5..=7 => Some(PollenLevel::High),
+        _ => None,
+    }
+}
+
+fn parse_pollen_report(
+    region_name: &str,
+    resp: PollenForecastResp,
+    today: chrono::NaiveDate,
+) -> Option<crate::pollen::PollenReport> {
+    use crate::pollen::{PollenKind, PollenReport, PollenSeries};
+    use std::collections::BTreeMap;
+    let item = resp.items.into_iter().next()?;
+    if item.is_end_of_season || item.level_series.is_empty() {
+        return None;
+    }
+    let mut by_kind: BTreeMap<PollenKind, [Option<crate::pollen::PollenLevel>; 3]> = BTreeMap::new();
+    for point in &item.level_series {
+        let Some(kind) = sweden_pollen_kind(&point.pollen_id) else { continue };
+        let Some(level) = sweden_pollen_level(point.level) else { continue };
+        let Some(date) = point
+            .time
+            .get(..10)
+            .and_then(|text| NaiveDate::parse_from_str(text, "%Y-%m-%d").ok())
+        else {
+            continue;
+        };
+        let offset = (date - today).num_days();
+        let Some(idx) = usize::try_from(offset).ok().filter(|&i| i < 3) else {
+            continue;
+        };
+        let slot = by_kind.entry(kind).or_insert([None, None, None]);
+        slot[idx] = Some(slot[idx].map_or(level, |cur| cur.max(level)));
+    }
+    if by_kind.is_empty() {
+        return None;
+    }
+    let series = by_kind
+        .into_iter()
+        .map(|(k, v)| {
+            (
+                k,
+                PollenSeries {
+                    today: v[0],
+                    tomorrow: v[1],
+                    dayafter: v[2],
+                },
+            )
+        })
+        .collect();
+    Some(PollenReport {
+        last_update: item.start_date,
+        region: region_name.to_string(),
+        partregion: "Pollenrapporten (NRM)".to_string(),
+        series,
+        source: Some("pollenrapporten".to_string()),
+    })
+}
+
+fn valid_pollen_region_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// Official Swedish pollen forecast (`api.pollenrapporten.se`, CC BY-SA 4.0).
+/// Returns `Ok(None)` outside season or when no supported species is active.
+pub fn pollen(lat: f64, lon: f64) -> ApiResult<Option<crate::pollen::PollenReport>> {
+    let regions_bytes = crate::provider::cached_get_bytes(
+        &format!("{POLLEN_BASE}/regions"),
+        &[],
+        512 * 1024,
+        Duration::from_secs(24 * 3600),
+    )?;
+    let regions: PollenRegionsResp =
+        serde_json::from_slice(&regions_bytes).map_err(|e| format!("SE pollen regions: {e}"))?;
+    let nearest = regions
+        .items
+        .into_iter()
+        .filter_map(|r| {
+            let rlat = r.latitude.parse::<f64>().ok()?;
+            let rlon = r.longitude.parse::<f64>().ok()?;
+            let dist = crate::pollen::distance_km(lat, lon, rlat, rlon);
+            Some((dist, r))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .filter(|(d, _)| *d <= 350.0)
+        .map(|(_, r)| r);
+    let Some(region) = nearest else { return Ok(None) };
+    if !valid_pollen_region_id(&region.id) {
+        return Err("invalid pollen region id".to_string());
+    }
+    let bytes = crate::provider::cached_get_bytes(
+        &format!("{POLLEN_BASE}/forecasts"),
+        &[("region_id", region.id), ("current", "true".to_string())],
+        1024 * 1024,
+        Duration::from_secs(3600),
+    )?;
+    let resp: PollenForecastResp =
+        serde_json::from_slice(&bytes).map_err(|e| format!("SE pollen forecast: {e}"))?;
+    let today = crate::provider::local_date(lat, lon, Utc::now());
+    Ok(parse_pollen_report(&region.name, resp, today))
 }
 
 #[cfg(test)]
@@ -1006,6 +1181,45 @@ mod tests {
         assert_eq!(normalize_name("ÖREBRO LÄN"), normalize_name("Örebro län"));
         assert!(normalize_name("VÄSTRA GÖTALANDS LÄN")
             .contains(&normalize_name("Västra Götalands län")));
+    }
+
+    #[test]
+    fn sweden_pollen_parses_active_and_skips_end_of_season() {
+        let off: PollenForecastResp = serde_json::from_str(
+            r#"{"items":[{"startDate":"2026-11-23","isEndOfSeason":true,"levelSeries":[]}]}"#,
+        ).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 5, 1).unwrap();
+        assert!(parse_pollen_report("Stockholm", off, today).is_none());
+        let active: PollenForecastResp = serde_json::from_str(
+            r#"{"items":[{"startDate":"2026-05-01","isEndOfSeason":false,"levelSeries":[{"pollenId":"2a2a2a2a-2a2a-4a2a-aa2a-2a313a323332","level":5,"time":"2026-05-01T00:00:00Z"},{"pollenId":"2a2a2a2a-2a2a-4a2a-aa2a-2a313a323332","level":3,"time":"2026-05-02T00:00:00Z"}]}]}"#,
+        ).unwrap();
+        let report = parse_pollen_report("Stockholm", active, today).expect("active pollen");
+        assert_eq!(report.source.as_deref(), Some("pollenrapporten"));
+        assert_eq!(report.series[0].0, crate::pollen::PollenKind::Birke);
+        assert_eq!(report.series[0].1.today, Some(crate::pollen::PollenLevel::High));
+        assert_eq!(report.series[0].1.tomorrow, Some(crate::pollen::PollenLevel::Moderate));
+        assert!(valid_pollen_region_id("2a2a2a2a-2a2a-4a2a-aa2a-2a2a2a303a32"));
+        assert!(!valid_pollen_region_id(""));
+        assert!(!valid_pollen_region_id("id?x=1"));
+    }
+
+    #[test]
+    fn sweden_pollen_maps_long_weekend_forecast_by_local_date() {
+        let active: PollenForecastResp = serde_json::from_str(
+            r#"{"items":[{"startDate":"2026-07-17","isEndOfSeason":false,"levelSeries":[
+                {"pollenId":"2a2a2a2a-2a2a-4a2a-aa2a-2a313a323332","level":5,"time":"2026-07-17T00:00:00"},
+                {"pollenId":"2a2a2a2a-2a2a-4a2a-aa2a-2a313a323332","level":4,"time":"2026-07-18T00:00:00"},
+                {"pollenId":"2a2a2a2a-2a2a-4a2a-aa2a-2a313a323332","level":3,"time":"2026-07-19T00:00:00"},
+                {"pollenId":"2a2a2a2a-2a2a-4a2a-aa2a-2a313a323332","level":2,"time":"2026-07-20T00:00:00"},
+                {"pollenId":"2a2a2a2a-2a2a-4a2a-aa2a-2a313a323332","level":1,"time":"2026-07-21T00:00:00"}
+            ]}]}"#,
+        ).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 7, 20).unwrap();
+        let report = parse_pollen_report("Stockholm", active, today).expect("weekend pollen");
+        let birch = &report.series[0].1;
+        assert_eq!(birch.today, Some(crate::pollen::PollenLevel::LowToModerate));
+        assert_eq!(birch.tomorrow, Some(crate::pollen::PollenLevel::Low));
+        assert_eq!(birch.dayafter, None);
     }
 
     #[test]

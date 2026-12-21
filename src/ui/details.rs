@@ -21,7 +21,9 @@ use crate::units::{Units, WindUnit};
 use crate::uv::DwdUvReport;
 use adw::prelude::*;
 
-pub use regenschirm_core::viewmodel::{description_for, good_to_know_for, MetricKind};
+pub use regenschirm_core::viewmodel::{
+    description_for_with_source, good_to_know_for, MetricKind,
+};
 
 /// All data needed to render a tile's popup, captured at tile-build time.
 #[derive(Clone)]
@@ -33,6 +35,7 @@ pub struct MetricDetail {
     pub dew_point: Option<f64>,
     pub sun: Option<SunResponse>,
     pub air: Option<AirCurrent>,
+    pub air_source: Option<String>,
     pub pressure: Option<Analysis>,
     pub pollen: Option<crate::pollen::PollenReport>,
     pub solar_wm2: Option<f64>,
@@ -250,7 +253,11 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
 
     let meaning = adw::PreferencesGroup::new();
     meaning.set_title(&tr("What does it mean?"));
-    meaning.add(&text_label(&description_for(detail.kind, detail.provider)));
+    meaning.add(&text_label(&description_for_with_source(
+        detail.kind,
+        detail.provider,
+        detail.pollen.as_ref().and_then(|p| p.source.as_deref()),
+    )));
     page.add(&meaning);
 
     let bands = scale_for(detail.kind, units);
@@ -636,10 +643,12 @@ fn pollen_level_text(level: Option<crate::pollen::PollenLevel>) -> String {
 }
 
 fn source_text(detail: &MetricDetail) -> String {
-    regenschirm_core::viewmodel::source_text_for(
+    regenschirm_core::viewmodel::source_text_for_sources(
         detail.kind,
         detail.dwd_uv.is_some(),
         detail.provider,
+        detail.air_source.as_deref(),
+        detail.pollen.as_ref().and_then(|p| p.source.as_deref()),
     )
 }
 
@@ -1425,6 +1434,7 @@ mod tests {
             dew_point: None,
             sun: None,
             air: None,
+            air_source: None,
             pressure: None,
             pollen: None,
             solar_wm2: None,
