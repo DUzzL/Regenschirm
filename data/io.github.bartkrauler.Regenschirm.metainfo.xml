@@ -91,6 +91,11 @@
   </supports>
 
   <releases>
+    <release version="1.9.1" date="2026-12-21">
+      <description>
+        <p>Add a self-hosted F-Droid repository on GitHub Pages for automatic Android phone updates and fix Linux air-quality fetches to use the shared regenschirm-core provider.</p>
+      </description>
+    </release>
     <release version="1.9" date="2026-12-21">
       <description>
         <p>Add seven national weather services (Japan, Hungary, the Netherlands, Portugal, Latvia, Indonesia and Israel) plus official CAP v1.2 warnings from 25 African national meteorological services, with new radar layers for Estonia, Singapore, Japan, Hungary and the Netherlands. Add FMI SILAM and MET Norway air quality, Sweden's Pollenrapporten and an Open-Meteo/CAMS pollen forecast across Europe, IMO Iceland forecasts, Servizio Meteo AM for Italy, more accurate sun and moon calculations, and timezone and radar fixes.</p>

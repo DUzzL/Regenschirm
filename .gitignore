@@ -8,3 +8,10 @@
 *.mo
 __pycache__/
 /crates/regenschirm-ffi/target
+/fdroid/repo
+/fdroid/archive
+/fdroid/tmp
+/fdroid/stats
+*.jks
+*.keystore
+*.p12

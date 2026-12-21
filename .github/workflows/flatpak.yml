@@ -36,13 +36,13 @@ jobs:
           flatpak build-update-repo public/repo
           touch public/.nojekyll
 
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload GitHub Pages site
-        uses: actions/upload-pages-artifact@v3
+      - name: Upload Flatpak Pages content
+        uses: actions/upload-artifact@v4
         with:
+          name: flatpak-pages
           path: public
+          include-hidden-files: true
+          if-no-files-found: error
 
   android:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -188,10 +188,170 @@ jobs:
           path: Regenschirm-${{ github.ref_name }}-symbols-*.so
           if-no-files-found: error
 
+  fdroid:
+    if: startsWith(github.ref, 'refs/tags/v') && needs.android.result == 'success'
+    name: Build F-Droid repository
+    needs: [android]
+    runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.check.outputs.ready }}
+    steps:
+      # Configure FDROID_KEYSTORE_BASE64 (base64 of a dedicated repo .jks,
+      # separate from the Android app keystore), plus FDROID_KEYSTORE_PASSWORD,
+      # FDROID_KEY_ALIAS and FDROID_KEY_PASSWORD to publish /fdroid/repo on
+      # GitHub Pages. Keep the .jks backed up: losing it forces users to
+      # re-add the F-Droid repository with the new fingerprint.
+      - name: Check F-Droid signing secrets
+        id: check
+        env:
+          KEYSTORE_BASE64: ${{ secrets.FDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.FDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.FDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.FDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::No F-Droid repository keystore configured; skipping /fdroid/repo. Configure FDROID_KEYSTORE_* secrets to publish the F-Droid repository."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          for value in "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD"; do
+            if [ -z "$value" ]; then
+              echo "::error::F-Droid signing secrets are incomplete."
+              exit 1
+            fi
+          done
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::Refusing to publish a debug-signed APK to F-Droid; configure ANDROID_KEYSTORE_* secrets."
+            exit 1
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check out source
+        if: steps.check.outputs.ready == 'true'
+        uses: actions/checkout@v4
+
+      - name: Download APKs
+        if: steps.check.outputs.ready == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: apks
+          path: apks
+
+      - name: Set up JDK 21
+        if: steps.check.outputs.ready == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Android build-tools
+        if: steps.check.outputs.ready == 'true'
+        uses: android-actions/setup-android@v3
+        with:
+          packages: build-tools;35.0.0
+
+      - name: Install fdroidserver and SVG renderer
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends librsvg2-bin
+          python3 -m venv "$RUNNER_TEMP/fdroid-venv"
+          "$RUNNER_TEMP/fdroid-venv/bin/pip" install --quiet --no-cache-dir "fdroidserver>=2.4,<3"
+
+      - name: Build and verify F-Droid repository
+        if: steps.check.outputs.ready == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.FDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.FDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.FDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.FDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/fdroid-work"
+          keystore="$RUNNER_TEMP/fdroid-repo.keystore"
+          phone_apk="Regenschirm-${GITHUB_REF_NAME}-android.apk"
+          test -f "apks/$phone_apk"
+
+          mkdir -p "$work/repo"
+          cp fdroid/config.yml "$work/config.yml"
+          cp -r fdroid/metadata "$work/metadata"
+          cp "apks/$phone_apk" "$work/repo/$phone_apk"
+
+          rsvg-convert -w 512 -h 512 \
+            data/icons/hicolor/scalable/apps/io.github.bartkrauler.Regenschirm.svg \
+            -o "$work/icon.png"
+          mkdir -p "$work/metadata/io.github.bartkrauler.regenschirm/en-US/phoneScreenshots"
+          cp "$work/icon.png" "$work/metadata/io.github.bartkrauler.regenschirm/en-US/icon.png"
+          cp screenshots/android-nina-warning.png \
+            "$work/metadata/io.github.bartkrauler.regenschirm/en-US/phoneScreenshots/1.png"
+          cp screenshots/android-widgets.png \
+            "$work/metadata/io.github.bartkrauler.regenschirm/en-US/phoneScreenshots/2.png"
+
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+
+          "$RUNNER_TEMP/fdroid-venv/bin/python3" - "$work/config.yml" "$keystore" <<'PY'
+          import os, sys, yaml
+          cfg_path, ks_path = sys.argv[1], sys.argv[2]
+          with open(cfg_path, "r", encoding="utf-8") as f:
+              cfg = yaml.safe_load(f) or {}
+          cfg.update({
+              "keystore": ks_path,
+              "keystorepass": os.environ["KEYSTORE_PASSWORD"],
+              "keypass": os.environ["KEY_PASSWORD"],
+              "repo_keyalias": os.environ["KEY_ALIAS"],
+          })
+          with open(cfg_path, "w", encoding="utf-8") as f:
+              yaml.safe_dump(cfg, f, sort_keys=False)
+          PY
+          chmod 600 "$work/config.yml"
+
+          export PATH="$RUNNER_TEMP/fdroid-venv/bin:$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          cd "$work"
+          fdroid readmeta
+          fdroid lint io.github.bartkrauler.regenschirm
+          # shortcut: stateless CI indexes only the current release APK; add archive/history sync if multi-version rollback in F-Droid is ever needed.
+          fdroid update --use-date-from-apk --verbose
+
+          test -f repo/index-v2.json
+          test -f repo/entry.jar
+          test -f repo/index-v1.jar
+          apksigner verify --min-sdk-version 23 --max-sdk-version 24 repo/entry.jar
+          python3 - "$phone_apk" <<'PY'
+          import json, sys
+          phone_apk = sys.argv[1]
+          with open("repo/index-v2.json", "r", encoding="utf-8") as f:
+              idx = json.load(f)
+          pkg = idx["packages"]["io.github.bartkrauler.regenschirm"]
+          assert pkg["metadata"]["name"]["de-DE"] == "Regenschirm"
+          assert pkg["metadata"]["name"]["en-US"] == "Umbrella"
+          files = [v["file"]["name"] for v in pkg["versions"].values()]
+          assert f"/{phone_apk}" in files, f"Missing {phone_apk} in {files}"
+          assert not any("wear" in name for name in files), f"Unexpected Wear APK in {files}"
+          PY
+
+          fingerprint=$(apksigner verify --min-sdk-version 23 --max-sdk-version 24 --print-certs repo/entry.jar \
+            | awk '/SHA-256 digest:/ { print toupper($NF); exit }')
+          {
+            echo "### F-Droid repository"
+            echo "- URL: \`https://bartkrauler.github.io/Regenschirm/fdroid/repo\`"
+            echo "- Fingerprint (SHA-256): \`$fingerprint\`"
+            echo "- APK: \`$phone_apk\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload F-Droid Pages content
+        if: steps.check.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fdroid-pages
+          path: ${{ runner.temp }}/fdroid-work/repo
+          if-no-files-found: error
+
   publish:
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     name: Publish Pages and Release
-    needs: [build, android]
+    needs: [build, android, fdroid]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -201,6 +361,36 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Download Flatpak Pages content
+        uses: actions/download-artifact@v4
+        with:
+          name: flatpak-pages
+          path: public
+
+      - name: Download F-Droid Pages content
+        if: needs.fdroid.result == 'success' && needs.fdroid.outputs.published == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: fdroid-pages
+          path: public/fdroid/repo
+
+      - name: Note missing F-Droid repository
+        if: needs.fdroid.result != 'success' || needs.fdroid.outputs.published != 'true'
+        run: |
+          echo "::warning::F-Droid repository was not included in this GitHub Pages deployment (fdroid job: ${{ needs.fdroid.result }})."
+          echo "> **Warning:** The F-Droid repository (\`/fdroid/repo\`) was not included in this GitHub Pages deployment." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Ensure .nojekyll
+        run: touch public/.nojekyll
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
       - name: Publish GitHub Pages site
         id: deployment
         uses: actions/deploy-pages@v4

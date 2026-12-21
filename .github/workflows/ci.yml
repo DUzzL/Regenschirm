@@ -92,3 +92,19 @@ jobs:
         run: |
           ./gradlew :wear:testDebugUnitTest :wear:assembleRelease :wear:bundleRelease \
             -PallowDebugReleaseSigning --console=plain
+
+  fdroid-metadata:
+    name: F-Droid metadata
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Lint F-Droid metadata
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fdroid-venv"
+          "$RUNNER_TEMP/fdroid-venv/bin/pip" install --quiet --no-cache-dir "fdroidserver>=2.4,<3"
+          cp -r fdroid "$RUNNER_TEMP/fdroid-check"
+          chmod 600 "$RUNNER_TEMP/fdroid-check/config.yml"
+          cd "$RUNNER_TEMP/fdroid-check"
+          "$RUNNER_TEMP/fdroid-venv/bin/fdroid" readmeta
+          "$RUNNER_TEMP/fdroid-venv/bin/fdroid" lint io.github.bartkrauler.regenschirm

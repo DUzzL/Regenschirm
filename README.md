@@ -147,7 +147,7 @@ Tap a pill for the full view, pull down to refresh, and turn the rotary crown to
 | **Accounts & tracking** | None — no API keys, no Google Play Services, no Firebase, no Google Maps |
 | **Providers** | 30 national meteorological services (Germany / DWD as reference) + 25 African national CAP v1.2 warning services + Open-Meteo & MeteoAlarm fallback |
 | **Languages** | 9 UI languages: Deutsch, English, Español, Français, Svenska, Norsk (Bokmål), Dansk, Suomi, Polski |
-| **Distribution** | Flatpak via GitHub repo (automatic updates) or bundle; Android & Wear OS APKs on [GitHub Releases](https://github.com/bartkrauler/Regenschirm/releases) |
+| **Distribution** | Flatpak and F-Droid via GitHub Pages (automatic updates); Flatpak bundle and Android & Wear OS APKs on [GitHub Releases](https://github.com/bartkrauler/Regenschirm/releases) |
 | **License** | [GPL-3.0-or-later](LICENSE) — independent project, not affiliated with any weather service |
 
 ## Install
@@ -168,7 +168,8 @@ Afterwards, `flatpak update` or GNOME Software installs new releases automatical
 
 ### Android & Wear OS
 
-- **Android:** download `Regenschirm-v<version>-android.apk` from [Releases](https://github.com/bartkrauler/Regenschirm/releases) and open it on your device (allow installing unknown apps for your browser or file manager). Distributed on GitHub, not Google Play.
+- **Android (F-Droid repository, automatic updates):** add `https://bartkrauler.github.io/Regenschirm/fdroid/repo` in your F-Droid client (SHA-256 fingerprint: `95346747C7E8DFBCF25FFA195FC4458218B63F852CAECDAF89C0CE4BCD319196`; QR code and direct link on the [repository page](https://bartkrauler.github.io/Regenschirm/fdroid/repo/index.html)). Serves the Android phone APK signed with the same release key as GitHub Releases.
+- **Android (manual APK):** download `Regenschirm-v<version>-android.apk` from [Releases](https://github.com/bartkrauler/Regenschirm/releases) and open it on your device (allow installing unknown apps for your browser or file manager). Distributed on GitHub, not Google Play.
 - **Wear OS:** download `Regenschirm-v<version>-wear.apk` from [Releases](https://github.com/bartkrauler/Regenschirm/releases) and install it on the watch, for example with `adb install -r Regenschirm-v<version>-wear.apk`.
 
 <details>
@@ -203,7 +204,7 @@ cd android
 ./gradlew :wear:assembleDebug
 ```
 
-Release builds are R8-minified. CI builds and tests both apps (`.github/workflows/ci.yml`). The release workflow signs the APK with the key from the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` repository secrets when they are set; otherwise it falls back to a debug key, which is installable but requires uninstalling an existing app before updating.
+Release builds are R8-minified. CI builds and tests both apps (`.github/workflows/ci.yml`). The release workflow signs the APK with the key from the `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` repository secrets when they are set; otherwise it falls back to a debug key, which is installable but requires uninstalling an existing app before updating. When the separate `FDROID_KEYSTORE_BASE64`, `FDROID_KEYSTORE_PASSWORD`, `FDROID_KEY_ALIAS` and `FDROID_KEY_PASSWORD` secrets are configured, the release workflow also publishes the Android phone APK to the self-hosted F-Droid repository on GitHub Pages (`/fdroid/repo`).
 
 </details>
 

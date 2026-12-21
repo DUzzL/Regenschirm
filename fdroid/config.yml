@@ -1,0 +1,10 @@
+# Non-secret F-Droid repository configuration.
+# Signing credentials (keystore, keystorepass, keypass, repo_keyalias) are
+# injected at CI runtime from the FDROID_KEYSTORE_* repository secrets.
+repo_url: https://bartkrauler.github.io/Regenschirm/fdroid/repo
+repo_name: Regenschirm
+repo_description: Official F-Droid repository for Regenschirm, hosted on GitHub Pages.
+repo_icon: icon.png
+archive_older: 0
+categories:
+  - Internet

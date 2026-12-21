@@ -1,0 +1,14 @@
+Regenschirm ist eine Open-Source-Wetter-App auf Basis offizieller nationaler Wetterdienste statt einer einzelnen globalen API.
+
+Deutschland (DWD) ist der Referenzanbieter mit vollem Funktionsumfang, ergänzt durch 29 weitere nationale Wetterdienste in Europa, Nordamerika, Asien und Indonesien sowie offizielle CAP-v1.2-Wetterwarnungen von 25 afrikanischen Wetterdiensten – überall sonst mit Open-Meteo und MeteoAlarm als Rückfall.
+
+Funktionen:
+- Aktuelles Wetter, 48-Stunden-Wetter- und Winddiagramm sowie bis zu 10-Tage-Ausblick
+- Interaktives OpenFreeMap-Regenradar mit Warnpolygonen, Gewitterzellen und Blitzen
+- Offizielle Wetterwarnungen, Bevölkerungsschutz-Warnungen (NINA, VMA, CAP) und regionale Wetterberichte
+- 16 konfigurierbare Messwert-Kacheln, Ensemble-Konfidenzband, Klimanormalwerte (1991-2020) und Rückblick
+- Sechs Jetpack-Glance-Startbildschirm-Widgets mit automatischer Aktualisierung
+- Gespeicherte Orte mit Live-Vorschau, Ortsvergleich und lokalem Offline-Cache
+- Hintergrund-Benachrichtigungen per WorkManager und 9 Oberflächensprachen
+
+Keine API-Schlüssel, keine Konten, keine Google Play Services, kein Firebase und kein Google Maps. Unabhängiges Projekt, nicht mit den genannten Wetterdiensten verbunden.

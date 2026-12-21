@@ -1,0 +1,14 @@
+Umbrella (Regenschirm) is an open-source weather app built on official national meteorological services instead of one global API.
+
+Germany (DWD) is the full-featured reference provider, joined by 29 other national weather services across Europe, North America, Asia and Indonesia, plus official CAP v1.2 weather warnings from 25 African national meteorological services — with Open-Meteo and MeteoAlarm as fallback everywhere else.
+
+Features:
+- Current conditions, 48-hour weather and wind chart, and up to 10-day outlook
+- Interactive OpenFreeMap rain radar with warning polygons, thunderstorm cells and lightning layers
+- Official weather warnings, civil-protection alerts (NINA, VMA, CAP) and regional text reports
+- 16 configurable metric tiles, forecast confidence band, 1991-2020 climate normals and past weather
+- Six Jetpack Glance homescreen widgets refreshed in the background
+- Saved places with live previews, side-by-side comparison and offline JSON cache
+- Background notifications via WorkManager and 9 UI languages
+
+No API keys, no accounts, and no Google Play Services, Firebase or Google Maps. Not affiliated with any national weather service.
