@@ -548,7 +548,7 @@ impl Ctx {
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || {
-                let resp = crate::provider::air_quality(lat, lon)?;
+                let resp = regenschirm_core::provider::air_quality(lat, lon)?;
                 Ok::<_, String>(resp)
             }).await;
             c.fetch_gen.finish(&c.fetch_gen.air_flying, generation);
